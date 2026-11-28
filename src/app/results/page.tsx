@@ -377,6 +377,9 @@ function ResultsContent() {
                     {scanData.recyclability_score == null && (
                       <p className="text-sm text-gray-600">The research step failed for this scan, so no score is available.</p>
                     )}
+                    {scanData.recyclability_score != null && (
+                      <p className="text-sm text-gray-600">Estimated score based on the detected materials.</p>
+                    )}
                   </div>
                 </div>
 

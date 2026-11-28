@@ -57,11 +57,14 @@ Respond ONLY with a JSON array in this exact format:
 }
 
 // One retry, but only when the first attempt failed FAST (under
-// 10s): a fast 503/429 is transient and worth one more try, while
-// a 25s timeout means the model is slow — retrying that would add
-// another 25s and push the scan past the route's 60s limit (vision
-// alone can take 40s, so the budget is already tight). The retry
-// costs nothing when the first attempt succeeds.
+// 10s) AND transiently (5xx or a fast exception): a 429 means the
+// quota is exhausted and will not recover in 1.5s — retrying it
+// just burns budget the Groq fallback needs. (Gemini has been
+// quota-out since Nov 14, so the retry was pure waste on every
+// scan.) A 25s timeout means the model is slow — retrying that
+// would add another 25s and push the scan past the route's 60s
+// limit (vision alone can take 40s, so the budget is already
+// tight). The retry costs nothing when the first attempt succeeds.
 async function generateIdeasWithGemini(
   packagingType: string,
   detectedMaterials: string[],
@@ -71,6 +74,9 @@ async function generateIdeasWithGemini(
   if (!apiKey) return null;
   const remainingMs = () =>
     deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
+  // Last HTTP status seen, so the retry below can tell a quota
+  // failure (429, never worth retrying) from a transient one.
+  let lastStatus: number | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const attemptStarted = Date.now();
     try {
@@ -98,6 +104,7 @@ async function generateIdeasWithGemini(
         },
       );
       if (!response.ok) {
+        lastStatus = response.status;
         console.error('Gemini DIY status:', response.status);
       } else {
         const json = await response.json();
@@ -115,10 +122,12 @@ async function generateIdeasWithGemini(
     } catch (err) {
       console.error('Gemini DIY error:', err);
     }
-    // Retry only a fast failure (see above): a slow timeout means
-    // the model is busy, and another 25s would blow the 60s budget.
-    // Also only when the shared budget still has room for it.
-    if (attempt === 0 && Date.now() - attemptStarted < 10000 && remainingMs() > 25000) {
+    // Retry only a fast transient failure (see above): a slow
+    // timeout means the model is busy, and another 25s would blow
+    // the 60s budget. Also only when the shared budget still has
+    // room for it.
+    const retryable = lastStatus === null || lastStatus >= 500;
+    if (attempt === 0 && retryable && Date.now() - attemptStarted < 10000 && remainingMs() > 25000) {
       await new Promise((r) => setTimeout(r, 1500));
     } else {
       break;
@@ -166,8 +175,14 @@ export async function runDIYAgent(
       throw new Error('DIY generation ran out of time (Gemini failed and too little time remains for a second attempt)');
     }
 
+    // Up to 25s for the Groq ideas call, clamped to the shared
+    // budget so a slow call still ends inside the scan deadline.
     const groqIdeas = validateIdeas(
-      await generateIdeasWithGroq(packagingType, detectedMaterials),
+      await generateIdeasWithGroq(
+        packagingType,
+        detectedMaterials,
+        Math.min(25000, Math.max(5000, remainingMs() - 5000)),
+      ),
     );
     if (groqIdeas) return { ideas: groqIdeas, error: null };
 

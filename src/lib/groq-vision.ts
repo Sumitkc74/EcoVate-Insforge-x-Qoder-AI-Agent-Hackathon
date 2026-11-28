@@ -110,9 +110,14 @@ async function callGroqText(
 export async function generateIdeasWithGroq(
   packagingType: string,
   materials: readonly string[],
+  // Up to 25s (was 15s): the 15s cap aborted slow first attempts
+  // outright — the Nov 26–27 probe failures died on exactly this
+  // call. The caller clamps it to the scan's shared budget.
+  timeoutMs = 25000,
 ): Promise<unknown[] | null> {
   const parsed = await callGroqText(
     `You are a creative DIY upcycling expert. Given this packaging — type: ${packagingType}, materials: ${materials.join(', ') || 'unknown'} — generate 3 creative upcycling ideas that transform this packaging waste into useful items. For each idea, provide: a catchy title, difficulty level (easy, medium, or hard), materials needed (besides the packaging itself), step-by-step instructions (3-5 steps), and an estimated CO2 saved in kg (realistic, under 5 kg — a single project saves well under that). Make them practical and appealing. Reply with a JSON object only: {"ideas": [{"title": "string", "difficulty": "easy|medium|hard", "materials_needed": ["item1"], "steps": ["step 1"], "estimated_co2_saved_kg": number}]}`,
+    timeoutMs,
   );
   if (!parsed || typeof parsed !== 'object') return null;
   const ideas = (parsed as { ideas?: unknown }).ideas;
