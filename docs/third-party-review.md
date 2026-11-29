@@ -11,8 +11,13 @@ Provider terms change; re-check before relying on any of this.
   storage. It holds names, email addresses, profile photos, uploaded
   photos, scan history, and DIY projects.
 - **Google Gemini API (unpaid tier)** — photos are sent to it for
-  vision, material guesses, and DIY ideas. Called server-side with an
-  API key; the key never reaches the browser.
+  vision, material guesses, DIY ideas, and project verification (the
+  challenge-code and match checks). Called server-side with an API
+  key; the key never reaches the browser. Since 29 November 2026 a
+  quota rejection makes EcoVate skip Gemini for 30 minutes and go
+  straight to Groq — that changes nothing in the terms picture: the
+  same data goes to the same services, only fewer dead calls are
+  made.
 - **Groq** — photos are sent to it as the fallback when Gemini is
   unavailable, for the same vision work. Called server-side with an
   API key; the key never reaches the browser.

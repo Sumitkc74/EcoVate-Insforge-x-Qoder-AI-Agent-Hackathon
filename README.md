@@ -23,23 +23,53 @@ I implemented the multi-agent coordination workflow, connecting item scanning wi
 - **Automatic analysis** — the photo is read in stages: on-device label text (OCR), on-device packaging shape, then AI vision. The vision model stays the authority when it is specific; the on-device checks fill in where it is vague.
 - **Material, recyclability, and carbon** — each scan reports the detected materials, a recyclability score, and the estimated carbon footprint of the packaging.
 - **DIY upcycling ideas** — every scan returns three reuse projects with a difficulty level, materials needed, step-by-step instructions, and estimated CO2 saved.
-- **Verify and earn points** — pick a project, do it, and verify it with a photo. Verified projects earn points on the leaderboard.
-- **Dashboard and history** — past scans, impact totals, and the leaderboard, with custom display names and avatars.
+- **Verify and earn points** — pick a project, do it, and verify it with a photo of the finished project beside a handwritten 4-character code shown in the app (the code lasts 15 minutes; one award per project). Verified projects earn points on the leaderboard. A chosen DIY can be left with "Complete later" and finished from History, or ended.
+- **18+ and photo consent** — every sign-in path (Google and guest) requires confirming 18 or older, and guests confirm again before each photo upload. The automatic pre-check waits for those confirmations, so no photo is uploaded before consent.
+
+![Scan consent](docs/screenshots/scan-consent.png)
+
+- **Failed scans can be retried** — if the AI cannot analyse a photo, the scan is saved in History as failed, with the photo kept and a Retry action that re-runs the analysis on the same photo. No generic template ideas are ever shown.
+- **Dashboard and history** — past scans, impact totals, and the leaderboard, with custom display names and avatars. Deleting a scan or project updates the list at once (see [Instant History deletes](#instant-history-deletes)).
 - **Guest or Google sign-in** — use it as a guest, or sign in with Google to keep history across devices. A guest account is deleted when it signs out, and inactive guests are swept after 7 days.
 
 ## How it works
 
 1. A photo is uploaded from the scan page.
-2. A pre-check runs on the device: label text is read with OCR, and the packaging shape is detected.
-3. AI vision identifies the product, materials, and packaging type — Gemini first, Groq as the fallback.
+2. Once the 18+ and photo-consent confirmations are given, a pre-check runs: label text is read on-device with OCR, the packaging shape is detected on-device, and the server guesses the material — the shape guess rides along in that first guess call for the vision model to confirm or correct.
+3. AI vision identifies the product, materials, and packaging type — Gemini first, Groq as the fallback. Gemini's free-tier quota has been out since 14 November 2026, so most calls currently go to Groq (see [Gemini quota backoff](#gemini-quota-backoff)).
 4. The results page shows the material breakdown, recyclability score, carbon footprint, and three DIY ideas.
-5. The user picks a project, completes it, and verifies it with a photo to score points.
+5. The user picks a project, completes it, and verifies it with a photo of the finished project beside the handwritten challenge code to score points.
 
-The agents live in `src/lib/agents`: the coordinator runs the scan, the vision agent reads the photo, the research agent looks up sustainability facts, and the DIY agent writes the reuse projects. If the AI services are unavailable, a scan is saved as pending instead of failing.
+![Verify with the challenge code](docs/screenshots/verify-challenge.png)
+
+The agents live in `src/lib/agents`: the coordinator runs the scan, the vision agent reads the photo, the research agent looks up sustainability facts, and the DIY agent writes the reuse projects. If the AI cannot analyse a photo, the scan is saved in History as a failed scan — the photo is kept, the error is shown, and Retry re-runs the analysis on the same photo. There are deliberately no fallback template ideas: a scan with no AI-made ideas is not a scan at all.
+
+## Gemini quota backoff
+
+Gemini's free-tier quota has been out since 14 November 2026, but every scan, guess, and verification still tried Gemini first and burned seconds on the dead attempt before the Groq fallback answered. After a quota rejection (HTTP 429), EcoVate now skips Gemini for 30 minutes and goes straight to Groq. A successful Gemini answer clears the backoff at once, so a recovered quota is picked back up without waiting out the window. Only a 429 arms it — a 5xx, a timeout, or a bad reply never does. The state lives per server instance (a cold start spends one wasted attempt re-learning it), and when Gemini is skipped, Groq gets the full first-attempt timeout instead of the shorter second-opinion one. Implemented in `src/lib/gemini-backoff.ts`, wired into all five Gemini-first call sites: vision, DIY ideas, detail recheck, material guess, and verification.
+
+## Instant History deletes
+
+Deleting a scan or project from History used to wait on a full refetch of the list (auth plus three Supabase queries, about 1.3 seconds even with no history), so the deleted card sat there with a spinner long after the delete had landed. Now the card drops from the list as soon as the delete succeeds, and the totals adjust from the delete response. A silent background refetch still runs to resync the project and pending counts, which are computed from the full actions list and cannot be derived from one page. Implemented in `src/app/history/page.tsx` (`applyLocalDelete`).
+
+![End a project from History](docs/screenshots/history-delete.png)
+
+Confirming drops the card from the list at once — no waiting spinner.
+
+## Backups
+
+The database and the stored photos are backed up weekly, encrypted with age. Two token-only endpoints serve them: `GET /api/backup` dumps all four tables as JSON, and `GET /api/backup/photos` streams every file in the private bucket as one ZIP. Both require the `X-Backup-Token` header to match the `BACKUP_TOKEN` env var (see `src/lib/backup-auth.ts`). Photo files themselves are not in the JSON — rows and storage keys only.
+
+## Privacy and legal
+
+- [Privacy Policy](https://ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app/privacy) — what is collected, per-item reasons, and the 18+ rule.
+- [Terms of Service](https://ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app/terms)
+- [Cookie Policy](https://ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app/cookie) — the real cookies only; no advertising or analytics cookies.
+- Third-party terms: see [docs/third-party-review.md](docs/third-party-review.md).
 
 ## Screenshots
 
-Captured from the live demo.
+Captured from the live demo. The screenshots below predate the 18+ and consent UI added on 26 November 2026 — the scan screen now also shows the age and photo-consent checkboxes (see `docs/screenshots/scan-consent.png` above, to be added).
 
 **Welcome**
 
@@ -100,6 +130,9 @@ GEMINI_API_KEY=your_gemini_api_key
 GROQ_API_KEY=your_groq_api_key
 # Optional: override the Groq vision model (default is qwen/qwen3.8-27b)
 GROQ_VISION_MODEL=qwen/qwen3.8-27b
+# Optional: needed only for the backup endpoints (GET /api/backup,
+# GET /api/backup/photos)
+BACKUP_TOKEN=a-long-random-value
 ```
 
 Keep `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, and `GROQ_API_KEY` server-side and do not expose or commit them.
@@ -129,19 +162,30 @@ npm run start
 
 ## Usage and limits
 
-- Guests: 2 scans per day. Signed-in users: 30 scans and verifications per day. Guests share a pool of 40 scans per day.
-- Photo uploads: JPEG, PNG, or WebP, up to 5 MB.
+Daily caps (counted attempts, fail-closed on database errors):
+
+| | Guests | Signed in |
+| --- | --- | --- |
+| Scans | 2 | 30 |
+| Verifications | 2 | 30 |
+| Material guesses | 10 | 30 |
+| DIY refreshes ("Get different ideas") | 10 | 30 |
+
+All guests together also share a pool of 40 attempts per day across scans, verifications, material guesses, and DIY refreshes. A failed scan attempt is refunded and does not count against the scan cap.
+
+- Photo uploads: the picker accepts images; photos are downscaled to 1024px on the device before upload, and the server rejects oversized uploads (base64 over 3,000,000 characters, about 2.25 MB).
 - The leaderboard lists only scores above 0.
-- The live demo runs on free tiers: the Supabase project pauses after ~7 days of low database activity, and if the Gemini quota runs out, scans fall back to Groq.
+- The live demo runs on free tiers: the Supabase project pauses after ~7 days of low database activity, and if the Gemini quota runs out, scans fall back to Groq — after a quota rejection Gemini is skipped for 30 minutes (see [Gemini quota backoff](#gemini-quota-backoff)).
 
 ## Project structure
 
 ```
 src/
   app/            Pages and API routes
-    api/          actions, anon-session, dashboard, diy-ideas, guest,
-                  history, leaderboard, material-guess, migrate-guest,
-                  profile, scan, verify
+    api/          account, actions, adopt-legacy-account, anon-session,
+                  backup, dashboard, diy-ideas, guest, history, image,
+                  leaderboard, material-guess, migrate-guest, profile,
+                  scan (+ retry), verify (+ challenge)
     scan/         Scan page
     results/      Scan results page
     verify/       Project verification page
@@ -149,11 +193,18 @@ src/
     history/      Scan history
     auth/         Auth callback
     login/        Sign-in page
-  components/     LeafLogo, UserMenu
+    privacy/ terms/ cookie/   Legal pages
+  components/     CameraCapture, ConfirmModal, LeafLogo, UserMenu,
+                  action-buttons
   lib/
     agents/       coordinator-agent, vision-agent, research-agent, diy-agent
-    free-vision.ts, groq-vision.ts, vision-merge.ts, detail-check.ts
-    insforge.ts, storage.ts
-    auth.ts, server-auth.ts, client-auth.ts
-    image-resize.ts, diy-continue.ts
+    free-vision.ts, groq-vision.ts, gemini-backoff.ts, vision-merge.ts,
+    detail-check.ts, pick-product-name.ts
+    verify-challenge.ts, verify-prompts.ts, diy-continue.ts
+    storage.ts, backup-auth.ts, zip-stream.ts
+    auth.ts, server-auth.ts, client-auth.ts, supabase.ts
+    image-resize.ts, use-modal-focus.ts
+docs/
+  third-party-review.md   Terms check for Supabase, Gemini, Groq, Google Sign-In
+  screenshots/            Screenshots from the live demo
 ```
