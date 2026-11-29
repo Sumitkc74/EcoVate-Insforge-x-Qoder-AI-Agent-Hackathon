@@ -20,9 +20,9 @@
  * template ideas.
  */
 
-import { generateIdeasWithGroq } from '../groq-vision';
-import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../gemini-backoff';
-import type { DIYIdea } from '../supabase';
+import { generateIdeasWithGroq } from '../vision/groq-vision';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vision/gemini-backoff';
+import type { DIYIdea } from '../data/supabase';
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 

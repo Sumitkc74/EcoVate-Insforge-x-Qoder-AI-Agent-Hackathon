@@ -20,10 +20,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb, serverStorage } from '@/lib/supabase';
-import { verifyChallengeWithGroq, verifyMatchWithGroq, ChallengeVerdict } from '@/lib/groq-vision';
-import { matchAsk } from '@/lib/verify-prompts';
-import { uploadImage, storageKeyFromUrl, imageUrlForDisplay } from '@/lib/storage';
+import { serverDb, serverStorage } from '@/lib/data/supabase';
+import { verifyChallengeWithGroq, verifyMatchWithGroq, ChallengeVerdict } from '@/lib/vision/groq-vision';
+import { matchAsk } from '@/lib/verify/verify-prompts';
+import { uploadImage, storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
@@ -34,9 +34,9 @@ import {
   GUEST_POOL_MESSAGE,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
-import { validateChallengeToken, normalizeCode } from '@/lib/verify-challenge';
-import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/gemini-backoff';
+} from '@/lib/auth/server-auth';
+import { validateChallengeToken, normalizeCode } from '@/lib/verify/verify-challenge';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 

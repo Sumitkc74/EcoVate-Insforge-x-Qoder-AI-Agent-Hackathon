@@ -8,7 +8,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/client-auth';
+import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { getScanDiyState, buildVerifyUrl, openAddDiy } from '@/lib/diy-continue';
 import ConfirmModal from '@/components/ConfirmModal';
 import {

@@ -10,12 +10,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb } from '@/lib/supabase';
+import { serverDb } from '@/lib/data/supabase';
 import {
   requireUser,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 export async function POST(request: NextRequest) {
   try {

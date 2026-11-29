@@ -15,7 +15,7 @@ import {
   clearAnonSession,
   type AnonSession,
   readApiJson,
-} from '@/lib/client-auth';
+} from '@/lib/auth/client-auth';
 import LeafLogo from '@/components/LeafLogo';
 import UserMenu from '@/components/UserMenu';
 import ConfirmModal from '@/components/ConfirmModal';

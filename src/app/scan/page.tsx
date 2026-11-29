@@ -8,9 +8,9 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/client-auth';
-import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/image-resize';
-import { pickProductNameFromLabel, hasReadableLabelText } from '@/lib/pick-product-name';
+import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
+import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/vision/image-resize';
+import { pickProductNameFromLabel, hasReadableLabelText } from '@/lib/vision/pick-product-name';
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
 import UserMenu from '@/components/UserMenu';
 

@@ -34,10 +34,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverStorage } from '@/lib/supabase';
-import { assertServiceKey, handleRouteError } from '@/lib/server-auth';
-import { backupTokenMatches } from '@/lib/backup-auth';
-import { zipArchive, type ZipEntryInput } from '@/lib/zip-stream';
+import { serverStorage } from '@/lib/data/supabase';
+import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
+import { backupTokenMatches } from '@/lib/backup/backup-auth';
+import { zipArchive, type ZipEntryInput } from '@/lib/backup/zip-stream';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;

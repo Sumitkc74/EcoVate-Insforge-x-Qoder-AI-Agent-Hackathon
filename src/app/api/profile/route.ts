@@ -26,15 +26,15 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb, serverStorage } from '@/lib/supabase';
-import { uploadImage, storageKeyFromUrl, imageUrlForDisplay } from '@/lib/storage';
+import { serverDb, serverStorage } from '@/lib/data/supabase';
+import { uploadImage, storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
   unauthorizedResponse,
   normalizeDisplayName,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 const BUCKET_NAME = 'user-uploads';
 

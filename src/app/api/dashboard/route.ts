@@ -5,8 +5,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb } from '@/lib/supabase';
-import { imageUrlForDisplay } from '@/lib/storage';
+import { serverDb } from '@/lib/data/supabase';
+import { imageUrlForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
@@ -16,7 +16,7 @@ import {
   GUEST_DAILY_POOL,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 async function getDashboardData(userId: string) {
   // The four reads are independent, so they run together instead of

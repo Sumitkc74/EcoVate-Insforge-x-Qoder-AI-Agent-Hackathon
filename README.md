@@ -46,7 +46,7 @@ The agents live in `src/lib/agents`: the coordinator runs the scan, the vision a
 
 ## Gemini quota backoff
 
-Gemini's free-tier quota has been out since 14 November 2026, but every scan, guess, and verification still tried Gemini first and burned seconds on the dead attempt before the Groq fallback answered. After a quota rejection (HTTP 429), EcoVate now skips Gemini for 30 minutes and goes straight to Groq. A successful Gemini answer clears the backoff at once, so a recovered quota is picked back up without waiting out the window. Only a 429 arms it — a 5xx, a timeout, or a bad reply never does. The state lives per server instance (a cold start spends one wasted attempt re-learning it), and when Gemini is skipped, Groq gets the full first-attempt timeout instead of the shorter second-opinion one. Implemented in `src/lib/gemini-backoff.ts`, wired into all five Gemini-first call sites: vision, DIY ideas, detail recheck, material guess, and verification.
+Gemini's free-tier quota has been out since 14 November 2026, but every scan, guess, and verification still tried Gemini first and burned seconds on the dead attempt before the Groq fallback answered. After a quota rejection (HTTP 429), EcoVate now skips Gemini for 30 minutes and goes straight to Groq. A successful Gemini answer clears the backoff at once, so a recovered quota is picked back up without waiting out the window. Only a 429 arms it — a 5xx, a timeout, or a bad reply never does. The state lives per server instance (a cold start spends one wasted attempt re-learning it), and when Gemini is skipped, Groq gets the full first-attempt timeout instead of the shorter second-opinion one. Implemented in `src/lib/vision/gemini-backoff.ts`, wired into all five Gemini-first call sites: vision, DIY ideas, detail recheck, material guess, and verification.
 
 ## Instant History deletes
 
@@ -58,7 +58,7 @@ Confirming drops the card from the list at once — no waiting spinner.
 
 ## Backups
 
-The database and the stored photos are backed up weekly, encrypted with age. Two token-only endpoints serve them: `GET /api/backup` dumps all four tables as JSON, and `GET /api/backup/photos` streams every file in the private bucket as one ZIP. Both require the `X-Backup-Token` header to match the `BACKUP_TOKEN` env var (see `src/lib/backup-auth.ts`). Photo files themselves are not in the JSON — rows and storage keys only.
+The database and the stored photos are backed up weekly, encrypted with age. Two token-only endpoints serve them: `GET /api/backup` dumps all four tables as JSON, and `GET /api/backup/photos` streams every file in the private bucket as one ZIP. Both require the `X-Backup-Token` header to match the `BACKUP_TOKEN` env var (see `src/lib/backup/backup-auth.ts`). Photo files themselves are not in the JSON — rows and storage keys only.
 
 ## Privacy and legal
 
@@ -198,12 +198,13 @@ src/
                   action-buttons
   lib/
     agents/       coordinator-agent, vision-agent, research-agent, diy-agent
-    free-vision.ts, groq-vision.ts, gemini-backoff.ts, vision-merge.ts,
-    detail-check.ts, pick-product-name.ts
-    verify-challenge.ts, verify-prompts.ts, diy-continue.ts
-    storage.ts, backup-auth.ts, zip-stream.ts
-    auth.ts, server-auth.ts, client-auth.ts, supabase.ts
-    image-resize.ts, use-modal-focus.ts
+    auth/         auth, server-auth, client-auth
+    vision/       free-vision, groq-vision, gemini-backoff, vision-merge,
+                  detail-check, pick-product-name, image-resize
+    verify/       verify-challenge, verify-prompts
+    backup/       backup-auth, zip-stream
+    data/         supabase, storage
+    ai.ts (unused stub), diy-continue.ts, use-modal-focus.ts
 docs/
   third-party-review.md   Terms check for Supabase, Gemini, Groq, Google Sign-In
   screenshots/            Screenshots from the live demo

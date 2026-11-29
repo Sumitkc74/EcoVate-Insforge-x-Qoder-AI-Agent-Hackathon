@@ -28,14 +28,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb } from '@/lib/supabase';
-import { imageUrlForDisplay } from '@/lib/storage';
+import { serverDb } from '@/lib/data/supabase';
+import { imageUrlForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 // Rewrite stored image URLs to their display form (signed proxy
 // URLs for scan/verification photos) in a page of rows.

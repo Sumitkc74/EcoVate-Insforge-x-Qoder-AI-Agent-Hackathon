@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/groq-vision';
-import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/gemini-backoff';
-import { serverDb } from '@/lib/supabase';
+import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/vision/groq-vision';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
+import { serverDb } from '@/lib/data/supabase';
 import {
   requireUser,
   overAttemptCap,
@@ -10,7 +10,7 @@ import {
   GUEST_DAILY_POOL,
   GUEST_POOL_MESSAGE,
   unauthorizedResponse,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 // Two free attempts must fit inside the free-plan function
 // limit of 60s, so each gets 25s: Gemini first, then Groq.

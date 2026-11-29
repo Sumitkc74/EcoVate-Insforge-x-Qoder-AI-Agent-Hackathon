@@ -8,8 +8,8 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { type ScanResult, type DIYIdea } from '@/lib/supabase';
-import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/client-auth';
+import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
+import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
 

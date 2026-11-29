@@ -16,7 +16,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb } from '@/lib/supabase';
+import { serverDb } from '@/lib/data/supabase';
 import {
   assertServiceKey,
   createAnonToken,
@@ -30,7 +30,7 @@ import {
   GUEST_DAILY_POOL,
   GUEST_POOL_MESSAGE,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 export async function POST(request: NextRequest) {
   try {

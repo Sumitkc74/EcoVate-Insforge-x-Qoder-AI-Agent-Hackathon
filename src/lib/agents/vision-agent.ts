@@ -7,7 +7,7 @@
  * AI gateway, which failed with "Invalid anon key" on the free plan.
  */
 
-import { analyzePackagingWithFreeVision } from '../free-vision';
+import { analyzePackagingWithFreeVision } from '../vision/free-vision';
 
 export interface VisionResult {
   product_name: string;

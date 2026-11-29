@@ -22,8 +22,8 @@
  * results page on the DIY tab; "Choose again" asks for a fresh set.
  */
 
-import type { DIYIdea, ScanResult } from './supabase';
-import { authedFetch, readApiJson } from './client-auth';
+import type { DIYIdea, ScanResult } from './data/supabase';
+import { authedFetch, readApiJson } from './auth/client-auth';
 
 export interface DiyActionLike {
   id: string;

@@ -19,8 +19,8 @@
 
 import { useState, useRef, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/client-auth';
-import { downscaleImageFile } from '@/lib/image-resize';
+import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
+import { downscaleImageFile } from '@/lib/vision/image-resize';
 import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';

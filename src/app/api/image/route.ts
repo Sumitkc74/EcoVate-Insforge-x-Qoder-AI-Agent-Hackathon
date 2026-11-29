@@ -21,14 +21,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverStorage, getServerUser } from '@/lib/supabase';
+import { serverStorage, getServerUser } from '@/lib/data/supabase';
 import {
   assertServiceKey,
   validateAnonToken,
   ANON_COOKIE_NAME,
   handleRouteError,
-} from '@/lib/server-auth';
-import { verifyImageSignature } from '@/lib/storage';
+} from '@/lib/auth/server-auth';
+import { verifyImageSignature } from '@/lib/data/storage';
 
 // The owner id is the second segment of the key:
 // scans/<userId>/... or verifications/<userId>/...

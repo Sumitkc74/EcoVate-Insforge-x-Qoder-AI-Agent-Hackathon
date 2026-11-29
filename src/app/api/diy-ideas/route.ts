@@ -16,8 +16,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb, serverStorage } from '@/lib/supabase';
-import { storageKeyFromUrl } from '@/lib/storage';
+import { serverDb, serverStorage } from '@/lib/data/supabase';
+import { storageKeyFromUrl } from '@/lib/data/storage';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent } from '@/lib/agents/diy-agent';
 import {
@@ -30,7 +30,7 @@ import {
   GUEST_POOL_MESSAGE,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 export async function GET(request: NextRequest) {
   try {

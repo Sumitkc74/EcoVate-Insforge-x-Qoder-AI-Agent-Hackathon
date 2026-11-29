@@ -8,8 +8,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { signInWithGoogle } from '@/lib/auth';
-import { saveAnonSession, readApiJson } from '@/lib/client-auth';
+import { signInWithGoogle } from '@/lib/auth/auth';
+import { saveAnonSession, readApiJson } from '@/lib/auth/client-auth';
 
 export default function LoginPage() {
   const router = useRouter();

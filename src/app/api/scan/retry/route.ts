@@ -24,8 +24,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { runCoordinatorAgent } from '@/lib/agents';
-import { serverDb, serverStorage } from '@/lib/supabase';
-import { storageKeyFromUrl, imageUrlForDisplay } from '@/lib/storage';
+import { serverDb, serverStorage } from '@/lib/data/supabase';
+import { storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
@@ -37,7 +37,7 @@ import {
   GUEST_POOL_MESSAGE,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 // Research figures are estimates: when the research step failed
 // there is no figure at all, and storing 0 presented a fabricated

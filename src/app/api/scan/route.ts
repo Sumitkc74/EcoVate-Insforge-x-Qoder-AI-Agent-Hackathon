@@ -7,9 +7,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { runCoordinatorAgent } from '@/lib/agents';
-import { serverDb } from '@/lib/supabase';
-import { uploadImage, imageUrlForDisplay } from '@/lib/storage';
-import { checkDetailsAgainstPhoto, DETAIL_MISMATCH_CONFIDENCE } from '@/lib/detail-check';
+import { serverDb } from '@/lib/data/supabase';
+import { uploadImage, imageUrlForDisplay } from '@/lib/data/storage';
+import { checkDetailsAgainstPhoto, DETAIL_MISMATCH_CONFIDENCE } from '@/lib/vision/detail-check';
 import {
   assertServiceKey,
   requireUser,
@@ -22,7 +22,7 @@ import {
   unauthorizedResponse,
   handleRouteError,
   type AuthedUser,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 // Diagnostic marker: GET /api/scan returns this version, so a live
 // check can prove which code the deployed site is actually running.

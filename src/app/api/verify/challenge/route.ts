@@ -12,18 +12,18 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb } from '@/lib/supabase';
+import { serverDb } from '@/lib/data/supabase';
 import {
   assertServiceKey,
   requireUser,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 import {
   generateChallengeCode,
   createChallengeToken,
   CHALLENGE_TTL_SECONDS,
-} from '@/lib/verify-challenge';
+} from '@/lib/verify/verify-challenge';
 
 export async function POST(request: NextRequest) {
   try {

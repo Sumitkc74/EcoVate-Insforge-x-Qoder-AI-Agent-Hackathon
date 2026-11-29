@@ -22,8 +22,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb, serverStorage } from '@/lib/supabase';
-import { storageKeyFromUrl } from '@/lib/storage';
+import { serverDb, serverStorage } from '@/lib/data/supabase';
+import { storageKeyFromUrl } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
@@ -32,7 +32,7 @@ import {
   isMissingTableError,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 export async function POST(request: NextRequest) {
   try {

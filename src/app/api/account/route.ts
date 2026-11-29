@@ -17,7 +17,7 @@ import {
   deleteGuestAccount,
   unauthorizedResponse,
   handleRouteError,
-} from '@/lib/server-auth';
+} from '@/lib/auth/server-auth';
 
 export async function DELETE(request: NextRequest) {
   try {

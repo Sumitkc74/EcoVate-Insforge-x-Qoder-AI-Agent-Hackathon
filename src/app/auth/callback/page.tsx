@@ -12,9 +12,9 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { auth } from '@/lib/supabase';
-import { ensureUserProfile, signInWithGoogle } from '@/lib/auth';
-import { authedFetch, readAnonSession, clearAnonSession } from '@/lib/client-auth';
+import { auth } from '@/lib/data/supabase';
+import { ensureUserProfile, signInWithGoogle } from '@/lib/auth/auth';
+import { authedFetch, readAnonSession, clearAnonSession } from '@/lib/auth/client-auth';
 
 export default function AuthCallbackPage() {
   const router = useRouter();

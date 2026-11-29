@@ -13,9 +13,9 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { signOutAll, authedFetch, readApiJson, updateAnonSessionName } from '@/lib/client-auth';
-import { signInWithGoogle } from '@/lib/auth';
-import { downscaleImageFile } from '@/lib/image-resize';
+import { signOutAll, authedFetch, readApiJson, updateAnonSessionName } from '@/lib/auth/client-auth';
+import { signInWithGoogle } from '@/lib/auth/auth';
+import { downscaleImageFile } from '@/lib/vision/image-resize';
 import ConfirmModal from '@/components/ConfirmModal';
 import { useModalFocus } from '@/lib/use-modal-focus';
 

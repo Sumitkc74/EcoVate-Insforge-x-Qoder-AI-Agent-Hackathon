@@ -9,8 +9,8 @@
 import { runVisionAgent } from './vision-agent';
 import { runResearchAgent } from './research-agent';
 import { runDIYAgent } from './diy-agent';
-import { mergeVisionWithHints } from '../vision-merge';
-import type { ScanResult } from '../supabase';
+import { mergeVisionWithHints } from '../vision/vision-merge';
+import type { ScanResult } from '../data/supabase';
 
 export interface CoordinatorResult {
   success: boolean;

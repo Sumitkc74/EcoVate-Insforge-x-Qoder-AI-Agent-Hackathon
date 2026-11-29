@@ -18,10 +18,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb } from '@/lib/supabase';
-import { assertServiceKey, handleRouteError } from '@/lib/server-auth';
-import { backupTokenMatches } from '@/lib/backup-auth';
-import { storageKeyFromUrl } from '@/lib/storage';
+import { serverDb } from '@/lib/data/supabase';
+import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
+import { backupTokenMatches } from '@/lib/backup/backup-auth';
+import { storageKeyFromUrl } from '@/lib/data/storage';
 
 export const runtime = 'edge';
 

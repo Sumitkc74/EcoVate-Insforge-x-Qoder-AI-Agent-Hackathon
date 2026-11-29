@@ -20,9 +20,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb } from '@/lib/supabase';
-import { imageUrlForDisplay } from '@/lib/storage';
-import { assertServiceKey, handleRouteError } from '@/lib/server-auth';
+import { serverDb } from '@/lib/data/supabase';
+import { imageUrlForDisplay } from '@/lib/data/storage';
+import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
 
 interface LeaderboardUser {
   id: string;
