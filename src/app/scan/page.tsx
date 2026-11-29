@@ -10,7 +10,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/client-auth';
 import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/image-resize';
-import { pickProductNameFromLabel } from '@/lib/pick-product-name';
+import { pickProductNameFromLabel, hasReadableLabelText } from '@/lib/pick-product-name';
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
 import UserMenu from '@/components/UserMenu';
 
@@ -536,8 +536,12 @@ export default function ScanPage() {
             packaging_type: packagingType,
             materials: materialsText.split(',').map((m) => m.trim()).filter(Boolean),
             // Text read from the image by the free OCR step, shown
-            // on the results page as the scan's label text.
-            ...(ocrText.trim() ? { label_text: ocrText.trim() } : {}),
+            // on the results page as the scan's label text — but
+            // only when it reads like real words. Unreadable labels
+            // come back as garbled symbols; sending those puts
+            // garbage in the stored label text and in the results
+            // URL, so they are dropped instead.
+            ...(hasReadableLabelText(ocrText) ? { label_text: ocrText.trim() } : {}),
           } : {}),
         }),
       });
