@@ -76,9 +76,12 @@ export default function ScanPage() {
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
   // Upload confirmations, reset with every new photo: age (guests
   // only) and consent to the photo being stored and sent to the AI
-  // providers. Both must be checked before Analyze is enabled.
+  // providers. Both must be checked before Analyze is enabled — and
+  // before the automatic photo reading runs, since the material
+  // guess uploads the photo. Same condition as the Analyze button.
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [photoConsent, setPhotoConsent] = useState(false);
+  const consentReady = photoConsent && (isGuest === false || ageConfirmed);
 
   // Handle file selection. The photo is downscaled to 1024px on
   // the longest side first: a full-resolution phone photo sent as
@@ -465,13 +468,17 @@ export default function ScanPage() {
     setIsAutoRunning(false);
   }, [previewImage, selectedFile, packagingType, materialsText, productName]);
 
-  // Run the automatic check once per photo, as soon as it is chosen.
+  // Run the automatic check once per photo, once the user has
+  // confirmed — not on photo selection. The material guess sends
+  // the photo to the server, so it must wait for the same
+  // acknowledgment that enables Analyze; until then the preview
+  // stays local and no photo is uploaded.
   useEffect(() => {
-    if (previewImage && selectedFile && autoForRef.current !== previewImage) {
+    if (previewImage && selectedFile && consentReady && autoForRef.current !== previewImage) {
       autoForRef.current = previewImage;
       runAutoCheck();
     }
-  }, [previewImage, selectedFile, runAutoCheck]);
+  }, [previewImage, selectedFile, consentReady, runAutoCheck]);
 
   // Submit scan
   const handleScan = useCallback(async () => {
@@ -811,6 +818,9 @@ export default function ScanPage() {
                 )}
                 {!isAutoRunning && autoStatus && (
                   <p className="text-xs text-gray-700">{autoStatus}</p>
+                )}
+                {previewImage && !isAutoRunning && !autoStatus && !consentReady && (
+                  <p className="text-xs text-gray-700">Check the boxes below to start reading your photo — nothing is uploaded until then.</p>
                 )}
                 {ocrText && (
                   <div className="space-y-1">
