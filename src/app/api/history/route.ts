@@ -161,6 +161,30 @@ export async function GET(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  // After a delete, the exact tab counts for the page: recomputed
+  // from the remaining actions with the same latest-action rule as
+  // GET, so the page never has to guess them from the partial list
+  // it holds. Returned with every successful delete.
+  async function remainingTotals(userId: string) {
+    const [scansRes, actionsRes] = await Promise.all([
+      serverDb.from('scans').select('id', { count: 'exact', head: true }).eq('user_id', userId),
+      serverDb.from('user_actions').select('id, scan_id, action_type, created_at').eq('user_id', userId),
+    ]);
+    if (scansRes.error) throw scansRes.error;
+    if (actionsRes.error) throw actionsRes.error;
+    const counts = projectCounts((actionsRes.data || []) as {
+      id: string;
+      scan_id: string | null;
+      action_type: string;
+      created_at: string;
+    }[]);
+    return {
+      totalScans: typeof scansRes.count === 'number' ? scansRes.count : 0,
+      totalProjects: counts.selected + counts.failed + counts.completed,
+      totalPending: counts.pending,
+    };
+  }
+
   try {
     // The user id comes from the validated session token, never the
     // body: the ownership checks below only mean something when the
@@ -203,13 +227,13 @@ export async function DELETE(request: NextRequest) {
           await serverDb.from('user_actions').delete().eq('user_id', userId).in('scan_id', scanIds);
           await serverDb.from('scans').delete().eq('user_id', userId);
         }
-        return NextResponse.json({ success: true, deletedCount: scanIds.length, deletedImpact });
+        return NextResponse.json({ success: true, deletedCount: scanIds.length, deletedImpact, ...(await remainingTotals(userId)) });
       }
 
       // type === 'all-projects': delete every action, keep the scans.
       const deletedImpact = actions.reduce((sum, a) => sum + (a.impact_score || 0), 0);
       await serverDb.from('user_actions').delete().eq('user_id', userId);
-      return NextResponse.json({ success: true, deletedCount: actions.length, deletedImpact });
+      return NextResponse.json({ success: true, deletedCount: actions.length, deletedImpact, ...(await remainingTotals(userId)) });
     }
 
     if (type === 'scan') {
@@ -248,7 +272,7 @@ export async function DELETE(request: NextRequest) {
         .eq('user_id', userId);
       if (deleteError) throw deleteError;
 
-      return NextResponse.json({ success: true, deletedImpact });
+      return NextResponse.json({ success: true, deletedImpact, ...(await remainingTotals(userId)) });
     }
 
     // type === 'project': delete one user_actions row.
@@ -270,7 +294,7 @@ export async function DELETE(request: NextRequest) {
       .eq('user_id', userId);
     if (deleteError) throw deleteError;
 
-    return NextResponse.json({ success: true, deletedImpact });
+    return NextResponse.json({ success: true, deletedImpact, ...(await remainingTotals(userId)) });
   } catch (error) {
     return handleRouteError(error, 'History delete API error:');
   }

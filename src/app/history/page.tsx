@@ -184,18 +184,32 @@ export default function HistoryPage() {
     }
   };
 
+  // Pull the server-computed tab counts out of a delete response,
+  // when the server sent them; undefined keeps the old local
+  // fallback (decrement totalScans by one) in applyLocalDelete.
+  const deleteTotals = (result: { totalScans?: unknown; totalProjects?: unknown; totalPending?: unknown }) =>
+    typeof result.totalScans === 'number'
+      && typeof result.totalProjects === 'number'
+      && typeof result.totalPending === 'number'
+      ? { totalScans: result.totalScans, totalProjects: result.totalProjects, totalPending: result.totalPending }
+      : undefined;
+
   // After a delete succeeds, drop the row(s) from the list at once
   // instead of waiting for a full refetch: the refetch used to take
   // seconds (auth + three Supabase queries), so the deleted card
   // sat there with a spinner long after the delete had landed.
-  // totalImpact and totalScans come from the delete response and
-  // are exact. The project/pending counts depend on the full
-  // actions list, which the page does not hold — the background
-  // refetch after the delete resyncs those.
+  // totalImpact comes from the delete response and is exact, and so
+  // do the tab counts now — the server recomputes them from the
+  // remaining actions and returns them, so the counts update in the
+  // same instant as the list instead of lagging behind it. (The old
+  // fallback — decrementing totalScans locally — stays only for a
+  // response that carries no totals.) The background refetch after
+  // the delete still resyncs everything.
   const applyLocalDelete = (
     type: 'scan' | 'project' | 'all-scans' | 'all-projects',
     id: string | null,
     deletedImpact: number,
+    totals?: { totalScans: number; totalProjects: number; totalPending: number },
   ) => {
     setData((prev) => {
       if (!prev) return prev;
@@ -221,7 +235,9 @@ export default function HistoryPage() {
         totalImpact,
       };
     });
-    if (type === 'scan' || type === 'all-scans') {
+    if (totals) {
+      setTotals(totals);
+    } else if (type === 'scan' || type === 'all-scans') {
       setTotals((prev) => ({
         ...prev,
         totalScans: type === 'all-scans' ? 0 : Math.max(0, prev.totalScans - 1),
@@ -248,7 +264,7 @@ export default function HistoryPage() {
         throw new Error(result.error || 'Delete failed');
       }
       setPendingDelete(null);
-      applyLocalDelete(type, id, result.deletedImpact || 0);
+      applyLocalDelete(type, id, result.deletedImpact || 0, deleteTotals(result));
       // Resync the derived totals (project/pending counts) in the
       // background — the list already shows the deletion, so this
       // refetch never blocks the UI.
@@ -351,7 +367,7 @@ export default function HistoryPage() {
         throw new Error(result.error || 'Delete failed');
       }
       setPendingDelete(null);
-      applyLocalDelete(scope === 'scans' ? 'all-scans' : 'all-projects', null, result.deletedImpact || 0);
+      applyLocalDelete(scope === 'scans' ? 'all-scans' : 'all-projects', null, result.deletedImpact || 0, deleteTotals(result));
       // Resync the derived totals in the background — the list
       // already shows the deletion, so this never blocks the UI.
       void fetchHistory(true);

@@ -13,10 +13,6 @@ import { auth } from '@/lib/data/supabase';
 export default function HomePage() {
   const router = useRouter();
 
-  useEffect(() => {
-    checkAuth();
-  }, []);
-
   const checkAuth = async () => {
     try {
       const { data: userData, error } = await auth.getCurrentUser();
@@ -30,6 +26,10 @@ export default function HomePage() {
       router.push('/login');
     }
   };
+
+  useEffect(() => {
+    checkAuth();
+  }, []);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-green-50 to-emerald-100">

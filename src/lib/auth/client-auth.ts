@@ -201,6 +201,11 @@ export async function authedFetch(
 // that timed out showed up as a JSON parse error instead of "the
 // scan took too long". Read text first so a non-JSON body becomes
 // a plain retry message instead.
+//
+// The return is deliberately `any`: every API body is untyped JSON
+// and ~20 call sites read different shapes off it. Typing it would
+// mean typing every route response, not this helper.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function readApiJson(response: Response): Promise<any> {
   const text = await response.text();
   try {
