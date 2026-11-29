@@ -38,6 +38,27 @@ function checklistKey(scanId: string, projectTitle: string): string {
   return `ecovate-project-steps:${scanId}:${encodeURIComponent(projectTitle)}`;
 }
 
+// Save a checklist to the server in the background. Fire-and-
+// forget: the browser copy is already saved, so a failed sync
+// loses nothing — the next open retries. Returns whether the
+// server is up (true/false), or null when the attempt itself
+// failed, so the page can say where the checks live.
+async function pushChecklist(scanId: string, projectTitle: string, steps: number[]): Promise<boolean | null> {
+  try {
+    const response = await authedFetch('/api/project-checklist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scanId, projectTitle, checkedSteps: steps }),
+    });
+    const result = await readApiJson(response);
+    if (result.serverAvailable === true) return true;
+    if (result.serverAvailable === false) return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // Main project component
 function ProjectContent() {
   const router = useRouter();
@@ -61,6 +82,9 @@ function ProjectContent() {
   // idea loads; a saved index past the end (the steps changed) is
   // dropped, not rendered.
   const [checkedSteps, setCheckedSteps] = useState<number[]>([]);
+  // Whether the server holds this checklist (null until the sync
+  // check answers): the page says where the checks live.
+  const [checklistSynced, setChecklistSynced] = useState<boolean | null>(null);
 
   useEffect(() => {
     const id = searchParams.get('scanId') || '';
@@ -98,14 +122,50 @@ function ProjectContent() {
         setIdea(found);
         setProductName(result.scan?.product_name || '');
         setPackagingType(result.packagingType || 'packaging');
+        let localSteps: number[] = [];
         try {
           const saved = JSON.parse(localStorage.getItem(checklistKey(id, title)) || '[]');
           if (Array.isArray(saved)) {
-            setCheckedSteps(saved.filter((n) => typeof n === 'number' && n >= 0 && n < found.steps.length));
+            localSteps = saved.filter((n) => typeof n === 'number' && n >= 0 && n < found.steps.length);
           }
         } catch {
           // Corrupt saved state: start unchecked.
         }
+        setCheckedSteps(localSteps);
+        // Sync with the server copy: the server wins when it has
+        // checks (another browser), otherwise the browser copy is
+        // pushed up once. A missing table just leaves the browser
+        // copy in place.
+        authedFetch(`/api/project-checklist?scanId=${encodeURIComponent(id)}&projectTitle=${encodeURIComponent(title)}`)
+          .then((response) => readApiJson(response).then((result) => ({ response, result })))
+          .then(({ response, result }) => {
+            if (!response.ok || !result.success) return;
+            if (!result.serverAvailable) {
+              setChecklistSynced(false);
+              return;
+            }
+            const serverSteps = Array.isArray(result.checkedSteps)
+              ? result.checkedSteps.filter((n: unknown): n is number => typeof n === 'number' && n >= 0 && n < found.steps.length)
+              : [];
+            if (serverSteps.length > 0) {
+              setCheckedSteps(serverSteps);
+              try {
+                localStorage.setItem(checklistKey(id, title), JSON.stringify(serverSteps));
+              } catch {
+                // Storage full or blocked; the server copy stands.
+              }
+              setChecklistSynced(true);
+            } else if (localSteps.length > 0) {
+              void pushChecklist(id, title, localSteps).then((up) => {
+                if (up !== null) setChecklistSynced(up);
+              });
+            } else {
+              setChecklistSynced(true);
+            }
+          })
+          .catch(() => {
+            // A failed sync leaves the browser copy as the checklist.
+          });
       } catch (e) {
         setError((e as Error).message);
       } finally {
@@ -124,6 +184,9 @@ function ProjectContent() {
     } catch {
       // Storage full or blocked: the checks just don't persist.
     }
+    void pushChecklist(scanId, projectTitle, next).then((up) => {
+      if (up !== null) setChecklistSynced(up);
+    });
   };
 
   const clearChecks = () => {
@@ -133,6 +196,9 @@ function ProjectContent() {
     } catch {
       // Nothing to clear.
     }
+    void pushChecklist(scanId, projectTitle, []).then((up) => {
+      if (up !== null) setChecklistSynced(up);
+    });
   };
 
   const handleChooseAgain = async () => {
@@ -265,7 +331,10 @@ function ProjectContent() {
                 )}
               </div>
               <p className="text-sm text-gray-500 mb-3">
-                {checkedSteps.length} of {idea.steps.length} steps done — your checks are saved in this browser.
+                {checkedSteps.length} of {idea.steps.length} steps done —{' '}
+                {checklistSynced === true
+                  ? 'your checks are saved to your account and follow you across devices.'
+                  : 'your checks are saved in this browser.'}
               </p>
               <div className="space-y-2">
                 {idea.steps.map((step, idx) => {

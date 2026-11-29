@@ -625,6 +625,7 @@ export async function deleteGuestAccount(userId: string): Promise<void> {
   await serverDb.from('usage_attempts').delete().eq('user_id', userId);
   await serverDb.from('user_actions').delete().eq('user_id', userId);
   await serverDb.from('scans').delete().eq('user_id', userId);
+  await serverDb.from('project_checklists').delete().eq('user_id', userId);
   await serverDb.from('users').delete().eq('id', userId);
 }
 

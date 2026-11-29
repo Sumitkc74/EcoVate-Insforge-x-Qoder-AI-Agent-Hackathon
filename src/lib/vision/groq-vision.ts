@@ -104,6 +104,36 @@ async function callGroqText(
   }
 }
 
+// Photo tips for ideas that were stored before photo_tips existed.
+// One short call for the whole set: 2-3 tips per idea, naming what
+// must be visible in the verification photo of the finished
+// project. Returns the tips aligned with the input ideas by index,
+// or null when the call fails — the caller then serves the ideas
+// without tips and the next open retries.
+export async function generatePhotoTipsForIdeas(
+  ideas: { title: string; materials_needed: string[]; steps: string[] }[],
+  timeoutMs = 15000,
+): Promise<string[][] | null> {
+  const listing = ideas
+    .map(
+      (idea, idx) =>
+        `${idx + 1}. ${idea.title} — materials: ${idea.materials_needed.join(', ') || 'none besides the packaging'}; steps: ${idea.steps.join(' / ')}`,
+    )
+    .join('\n');
+  const parsed = await callGroqText(
+    `For each of these DIY upcycling projects, give 2-3 short photo tips naming what must be visible in the verification photo of the finished project — the key parts of that project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention any handwritten code. Projects:\n${listing}\nReply with a JSON object only: {"tips": [["tip 1", "tip 2"], ["tip 1", "tip 2"]]} — one array per project, in the same order as the list above.`,
+    timeoutMs,
+  );
+  if (!parsed || typeof parsed !== 'object') return null;
+  const tips = (parsed as { tips?: unknown }).tips;
+  if (!Array.isArray(tips)) return null;
+  return tips.map((group) =>
+    Array.isArray(group)
+      ? (group as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '').slice(0, 3)
+      : [],
+  );
+}
+
 // DIY ideas from Groq, second attempt after Gemini. Asks for the
 // ideas wrapped in an object ({"ideas": [...]}) because the JSON
 // object response format cannot return a bare array.

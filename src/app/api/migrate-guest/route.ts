@@ -94,6 +94,16 @@ export async function POST(request: NextRequest) {
     if (attemptsError && !isMissingTableError(attemptsError)) {
       console.error('Migrate usage_attempts error:', attemptsError);
     }
+    // Checklists move with the rest of the guest's data, so a
+    // project picked up as a guest keeps its checked steps after
+    // signing in. Same best-effort rule as the cap history above.
+    const { error: checklistError } = await serverDb
+      .from('project_checklists')
+      .update({ user_id: googleId })
+      .eq('user_id', guestId);
+    if (checklistError && !isMissingTableError(checklistError)) {
+      console.error('Migrate project_checklists error:', checklistError);
+    }
     // A custom guest name carries over when the Google account never
     // picked one of its own (its row still matches its Google profile
     // name). A name the Google user picked themselves is never

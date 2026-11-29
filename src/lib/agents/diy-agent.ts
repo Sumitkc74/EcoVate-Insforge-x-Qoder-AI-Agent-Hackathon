@@ -20,7 +20,7 @@
  * template ideas.
  */
 
-import { generateIdeasWithGroq } from '../vision/groq-vision';
+import { generateIdeasWithGroq, generatePhotoTipsForIdeas } from '../vision/groq-vision';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vision/gemini-backoff';
 import type { DIYIdea } from '../data/supabase';
 
@@ -224,5 +224,22 @@ export async function runDIYAgent(
     // coordinator, or the diy-ideas route) turns this error into
     // a plain "AI unavailable, try again later" message.
     return { ideas: [], error: error as Error };
+  }
+}
+
+// Photo tips for ideas stored before photo_tips existed, generated
+// lazily on first open and stored back. Groq-only, deliberately:
+// tips are a background fill, not a scan-critical generation, and
+// Gemini has been quota-out since Nov 14 (the backoff would skip
+// it anyway). A failed call returns null and the ideas are served
+// without tips — the next open retries.
+export async function generatePhotoTips(
+  ideas: { title: string; materials_needed: string[]; steps: string[] }[],
+): Promise<string[][] | null> {
+  try {
+    return await generatePhotoTipsForIdeas(ideas, 15000);
+  } catch (error) {
+    console.error('Photo tips error:', error);
+    return null;
   }
 }

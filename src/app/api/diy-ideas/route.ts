@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { storageKeyFromUrl } from '@/lib/data/storage';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
-import { runDIYAgent } from '@/lib/agents/diy-agent';
+import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import {
   assertServiceKey,
   requireUser,
@@ -31,6 +31,57 @@ import {
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
+
+// Fill photo_tips for stored ideas that lack them, once: one short
+// AI call for the whole set, counted as a DIY refresh (cap + shared
+// guest pool, same as a regeneration), then stored back on the scan
+// row. Returns the merged ideas, or null when the cap is hit, the
+// pool is out, or the call fails — the caller then serves the
+// ideas without tips and the next open retries. Ideas that already
+// have tips keep them; only missing ones are filled.
+async function fillMissingPhotoTips(
+  userId: string,
+  isGuest: boolean,
+  refreshCap: number,
+  scanId: string,
+  storedIdeas: { title?: string }[],
+): Promise<{ title?: string }[] | null> {
+  try {
+    if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) return null;
+    if (isGuest && (await guestPoolUsed()) >= GUEST_DAILY_POOL) return null;
+    if (await claimAttempt(userId, 'diy_refresh', null, null, refreshCap)) return null;
+    const tips = await generatePhotoTips(
+      storedIdeas.map((idea) => ({
+        title: (idea as { title?: string }).title || 'Untitled Project',
+        materials_needed: Array.isArray((idea as { materials_needed?: unknown }).materials_needed)
+          ? ((idea as { materials_needed: unknown[] }).materials_needed as string[])
+          : [],
+        steps: Array.isArray((idea as { steps?: unknown }).steps)
+          ? ((idea as { steps: unknown[] }).steps as string[])
+          : [],
+      })),
+    );
+    if (!tips) return null;
+    const merged = storedIdeas.map((idea, idx) => {
+      const existing = (idea as { photo_tips?: unknown }).photo_tips;
+      if (Array.isArray(existing) && existing.length > 0) return idea;
+      const group = tips[idx];
+      if (!group || group.length === 0) return idea;
+      return { ...idea, photo_tips: group };
+    });
+    // Best-effort store, like the refresh branch below: a failed
+    // store never fails the request, the next open just refills.
+    try {
+      await serverDb.from('scans').update({ diy_ideas: merged }).eq('id', scanId);
+    } catch {
+      // Ideas still return fine below.
+    }
+    return merged;
+  } catch (error) {
+    console.error('Photo tips backfill error:', error);
+    return null;
+  }
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -137,23 +188,40 @@ export async function GET(request: NextRequest) {
       ? ((scan as { diy_ideas: unknown[] }).diy_ideas as { title?: string }[])
           .filter((idea) => idea && typeof idea.title === 'string')
       : [];
+    // The refresh cap, also spent by a photo-tips backfill below:
+    // 10 for guests, 30 signed in. Stored ideas cost nothing and
+    // are not counted — only generation and a backfill are. Needs
+    // the one-time SQL widening the usage_attempts CHECK to include
+    // 'diy_refresh'; until then the log fails silently and the cap
+    // cannot be enforced.
+    const refreshCap = user.isAnonymous ? 10 : 30;
     if (!refresh && storedIdeas.length > 0) {
+      let ideas = storedIdeas;
+      // Lazy photo-tips backfill: ideas stored before photo_tips
+      // existed have none. Fill them once with one short AI call,
+      // counted as a DIY refresh so it can't be farmed, and store
+      // them back so the next open costs nothing. A capped or
+      // failed fill just serves the ideas without tips.
+      const needsTips = storedIdeas.some(
+        (idea) =>
+          !Array.isArray((idea as { photo_tips?: unknown }).photo_tips) ||
+          ((idea as { photo_tips?: string[] }).photo_tips ?? []).length === 0,
+      );
+      if (needsTips) {
+        const filled = await fillMissingPhotoTips(userId, user.isAnonymous, refreshCap, scanId, storedIdeas);
+        if (filled) ideas = filled;
+      }
       return NextResponse.json({
         success: true,
         scan,
         packagingType,
-        diyIdeas: storedIdeas,
+        diyIdeas: ideas,
         fromStored: true,
       });
     }
 
     // Generating ideas burns an AI call, so it is capped per day
-    // like guesses: 10 for guests, 30 signed in. Stored ideas cost
-    // nothing and are not counted — only this generation branch is.
-    // Needs the one-time SQL widening the usage_attempts CHECK to
-    // include 'diy_refresh'; until then the log fails silently and
-    // the cap cannot be enforced.
-    const refreshCap = user.isAnonymous ? 10 : 30;
+    // like guesses: 10 for guests, 30 signed in.
     if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) {
       return NextResponse.json(
         {
