@@ -10,7 +10,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/vision/image-resize';
-import { pickProductNameFromLabel, hasReadableLabelText } from '@/lib/vision/pick-product-name';
+import { pickProductNameFromLabel, hasReadableLabelText, readableLabelLines } from '@/lib/vision/pick-product-name';
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
 import UserMenu from '@/components/UserMenu';
 
@@ -266,7 +266,9 @@ export default function ScanPage() {
         try {
           const { data } = await worker.recognize(previewImage);
           const labelText = (data.text || '').trim();
-          setOcrText(labelText);
+          // Show only lines that read like real words; garbled OCR
+          // noise from a label-less photo never reaches the box.
+          setOcrText(readableLabelLines(labelText));
           let packaging = '';
           let materials = '';
           if (labelText) {

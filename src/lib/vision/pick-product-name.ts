@@ -33,6 +33,22 @@ export function hasReadableLabelText(labelText: string): boolean {
     .some((line) => looksLikeWords(line));
 }
 
+/**
+ * Keep only the label lines that look like real words, in order.
+ * The scan page shows this filtered text in the "Text found on the
+ * image" box, so a label-less photo shows nothing instead of the
+ * OCR noise (e.g. "Ss —3", "==") the recogniser returns for it.
+ * Returns '' when no line reads, which hides the box entirely.
+ * User edits to the box are not filtered — only the OCR output is.
+ */
+export function readableLabelLines(labelText: string): string {
+  return labelText
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => looksLikeWords(line))
+    .join('\n');
+}
+
 export function pickProductNameFromLabel(labelText: string): string {
   const lines = labelText
     .split('\n')
