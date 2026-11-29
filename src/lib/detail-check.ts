@@ -16,6 +16,7 @@
  */
 
 import { checkDetailsWithGroq } from './groq-vision';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
 
 export interface DetailCheckResult {
   matches: boolean;
@@ -89,9 +90,13 @@ async function checkDetailsWithGemini(
       },
     );
     if (!response.ok) {
+      if (response.status === 429) noteGeminiQuotaHit();
       console.error('Gemini detail-check status:', response.status);
       return null;
     }
+    // An answer at all proves the quota is back: clear the backoff
+    // so the next call tries Gemini first again.
+    clearGeminiBackoff();
     const json = await response.json();
     const raw: string =
       json?.candidates?.[0]?.content?.parts
@@ -114,7 +119,11 @@ export async function checkDetailsAgainstPhoto(
   imageDataUrl: string,
   details: EnteredDetails,
 ): Promise<DetailCheckResult | null> {
-  const gemini = await checkDetailsWithGemini(imageDataUrl, details);
+  // Gemini's quota is backed off: skip the dead attempt and let
+  // Groq answer first instead of second.
+  const gemini = isGeminiBackedOff()
+    ? null
+    : await checkDetailsWithGemini(imageDataUrl, details);
   if (gemini) return gemini;
   return checkDetailsWithGroq(
     imageDataUrl,

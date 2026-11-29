@@ -19,6 +19,7 @@
 
 import { analyzePackagingWithGroq } from './groq-vision';
 import { mergeVisionWithHints, isVagueVision } from './vision-merge';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
 
 export interface FreeVisionResult {
   product_name: string;
@@ -171,9 +172,13 @@ async function analyzePackagingWithGemini(
       },
     );
     if (!response.ok) {
+      if (response.status === 429) noteGeminiQuotaHit();
       console.error('Gemini vision status:', response.status);
       return null;
     }
+    // An answer at all proves the quota is back: clear the backoff
+    // so the next call tries Gemini first again.
+    clearGeminiBackoff();
     const json = await response.json();
     const raw: string =
       json?.candidates?.[0]?.content?.parts
@@ -216,18 +221,28 @@ export async function analyzePackagingWithFreeVision(
     );
   }
   const geminiTimeout = Math.min(25000, Math.max(5000, remainingMs() - 5000));
-  const gemini = await analyzePackagingWithGemini(imageDataUrl, geminiTimeout);
+  // Gemini's quota is backed off: skip the dead attempt and let
+  // Groq answer first instead of second.
+  const skippedGemini = isGeminiBackedOff();
+  const gemini = skippedGemini
+    ? null
+    : await analyzePackagingWithGemini(imageDataUrl, geminiTimeout);
   if (gemini && !isVagueVision(gemini)) return gemini;
-  if (remainingMs() < 20000) {
+  if (!skippedGemini && remainingMs() < 20000) {
     if (gemini) return gemini;
     throw new Error(
       'Free vision is unavailable right now (Gemini and Groq both failed). Fill in the product name and packaging type yourself, then tap Analyze again.',
     );
   }
-  const groqTimeout = Math.min(
-    SECOND_OPINION_TIMEOUT_MS,
-    Math.max(5000, remainingMs() - 5000),
-  );
+  // When Gemini was skipped, Groq is the first attempt, not a
+  // second opinion, so it gets the first attempt's budget instead
+  // of the shorter second-opinion timeout.
+  const groqTimeout = skippedGemini
+    ? Math.min(25000, Math.max(5000, remainingMs() - 5000))
+    : Math.min(
+        SECOND_OPINION_TIMEOUT_MS,
+        Math.max(5000, remainingMs() - 5000),
+      );
   const groq = normalizeVision(
     await analyzePackagingWithGroq(imageDataUrl, groqTimeout),
   );

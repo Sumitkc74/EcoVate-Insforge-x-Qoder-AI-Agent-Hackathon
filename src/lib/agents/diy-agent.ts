@@ -21,6 +21,7 @@
  */
 
 import { generateIdeasWithGroq } from '../groq-vision';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../gemini-backoff';
 import type { DIYIdea } from '../supabase';
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
@@ -72,6 +73,9 @@ async function generateIdeasWithGemini(
 ): Promise<unknown[] | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
+  // Gemini's quota is backed off: skip the dead attempt and let
+  // the caller fall straight through to Groq.
+  if (isGeminiBackedOff()) return null;
   const remainingMs = () =>
     deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
   // Last HTTP status seen, so the retry below can tell a quota
@@ -105,8 +109,12 @@ async function generateIdeasWithGemini(
       );
       if (!response.ok) {
         lastStatus = response.status;
+        if (response.status === 429) noteGeminiQuotaHit();
         console.error('Gemini DIY status:', response.status);
       } else {
+        // An answer at all proves the quota is back: clear the
+        // backoff so the next call tries Gemini first again.
+        clearGeminiBackoff();
         const json = await response.json();
         const raw: string =
           json?.candidates?.[0]?.content?.parts

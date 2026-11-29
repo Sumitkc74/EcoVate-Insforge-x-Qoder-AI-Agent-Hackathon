@@ -36,6 +36,7 @@ import {
   handleRouteError,
 } from '@/lib/server-auth';
 import { validateChallengeToken, normalizeCode } from '@/lib/verify-challenge';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/gemini-backoff';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -505,7 +506,9 @@ async function runChallengeCheck(
   scanPhoto: string | null,
 ): Promise<ChallengeVerdict | null> {
   const geminiKey = process.env.GEMINI_API_KEY;
-  if (geminiKey) {
+  // Gemini's quota is backed off: skip the dead attempt and let
+  // Groq answer first instead of second.
+  if (geminiKey && !isGeminiBackedOff()) {
     try {
       const mimeMatch = base64Image.match(/^data:([^;]+);base64,/);
       const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
@@ -542,12 +545,17 @@ async function runChallengeCheck(
         },
       );
       if (geminiResponse.ok) {
+        // An answer at all proves the quota is back: clear the
+        // backoff so the next call tries Gemini first again.
+        clearGeminiBackoff();
         const geminiJson = await geminiResponse.json();
         const content = geminiJson?.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || '').join('') || '';
         const jsonMatch = content.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           return parseChallengeVerdict(JSON.parse(jsonMatch[0]) as Record<string, unknown>);
         }
+      } else if (geminiResponse.status === 429) {
+        noteGeminiQuotaHit();
       }
     } catch (err) {
       console.error('Gemini verification unavailable, falling back to Groq:', err);
@@ -566,7 +574,9 @@ async function runMatchCheck(
   scanPhoto: string | null,
 ): Promise<MatchVerdict | null> {
   const geminiKey = process.env.GEMINI_API_KEY;
-  if (geminiKey) {
+  // Gemini's quota is backed off: skip the dead attempt and let
+  // Groq answer first instead of second.
+  if (geminiKey && !isGeminiBackedOff()) {
     try {
       const mimeMatch = base64Image.match(/^data:([^;]+);base64,/);
       const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
@@ -596,12 +606,17 @@ async function runMatchCheck(
         },
       );
       if (geminiResponse.ok) {
+        // An answer at all proves the quota is back: clear the
+        // backoff so the next call tries Gemini first again.
+        clearGeminiBackoff();
         const geminiJson = await geminiResponse.json();
         const content = geminiJson?.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || '').join('') || '';
         const jsonMatch = content.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           return parseMatchVerdict(JSON.parse(jsonMatch[0]) as Record<string, unknown>);
         }
+      } else if (geminiResponse.status === 429) {
+        noteGeminiQuotaHit();
       }
     } catch (err) {
       console.error('Gemini match check unavailable, falling back to Groq:', err);

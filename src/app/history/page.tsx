@@ -118,7 +118,10 @@ export default function HistoryPage() {
     return result;
   };
 
-  const fetchHistory = async () => {
+  // silent: a background resync after a delete — a failure there
+  // must not flash the "Couldn't load your history" screen over a
+  // list that is already showing the deletion.
+  const fetchHistory = async (silent = false) => {
     try {
       const identity = await getCurrentIdentity();
       if (!identity) {
@@ -143,7 +146,7 @@ export default function HistoryPage() {
       });
     } catch (e) {
       console.error('Failed to fetch history:', e);
-      setLoadError((e as Error).message);
+      if (!silent) setLoadError((e as Error).message);
     } finally {
       setIsLoading(false);
     }
@@ -181,6 +184,51 @@ export default function HistoryPage() {
     }
   };
 
+  // After a delete succeeds, drop the row(s) from the list at once
+  // instead of waiting for a full refetch: the refetch used to take
+  // seconds (auth + three Supabase queries), so the deleted card
+  // sat there with a spinner long after the delete had landed.
+  // totalImpact and totalScans come from the delete response and
+  // are exact. The project/pending counts depend on the full
+  // actions list, which the page does not hold — the background
+  // refetch after the delete resyncs those.
+  const applyLocalDelete = (
+    type: 'scan' | 'project' | 'all-scans' | 'all-projects',
+    id: string | null,
+    deletedImpact: number,
+  ) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      const totalImpact = Math.max(0, prev.totalImpact - deletedImpact);
+      if (type === 'all-scans') {
+        // Scans go, and the actions linked to them; an action with
+        // no scan survives the delete.
+        return { scans: [], actions: prev.actions.filter((a) => !a.scan_id), totalImpact };
+      }
+      if (type === 'all-projects') {
+        return { ...prev, actions: [], totalImpact };
+      }
+      if (type === 'scan') {
+        return {
+          scans: prev.scans.filter((s) => s.id !== id),
+          actions: prev.actions.filter((a) => a.scan_id !== id),
+          totalImpact,
+        };
+      }
+      return {
+        ...prev,
+        actions: prev.actions.filter((a) => a.id !== id),
+        totalImpact,
+      };
+    });
+    if (type === 'scan' || type === 'all-scans') {
+      setTotals((prev) => ({
+        ...prev,
+        totalScans: type === 'all-scans' ? 0 : Math.max(0, prev.totalScans - 1),
+      }));
+    }
+  };
+
   const handleDelete = async (type: 'scan' | 'project', id: string) => {
     try {
       const identity = await getCurrentIdentity();
@@ -200,7 +248,11 @@ export default function HistoryPage() {
         throw new Error(result.error || 'Delete failed');
       }
       setPendingDelete(null);
-      await fetchHistory();
+      applyLocalDelete(type, id, result.deletedImpact || 0);
+      // Resync the derived totals (project/pending counts) in the
+      // background — the list already shows the deletion, so this
+      // refetch never blocks the UI.
+      void fetchHistory(true);
     } catch (e) {
       setDeleteError((e as Error).message);
     } finally {
@@ -299,7 +351,10 @@ export default function HistoryPage() {
         throw new Error(result.error || 'Delete failed');
       }
       setPendingDelete(null);
-      await fetchHistory();
+      applyLocalDelete(scope === 'scans' ? 'all-scans' : 'all-projects', null, result.deletedImpact || 0);
+      // Resync the derived totals in the background — the list
+      // already shows the deletion, so this never blocks the UI.
+      void fetchHistory(true);
     } catch (e) {
       setDeleteError((e as Error).message);
     } finally {
@@ -325,7 +380,7 @@ export default function HistoryPage() {
           <h1 className="text-xl font-bold text-gray-900 mb-2">Couldn&apos;t load your history</h1>
           <p className="text-gray-600 mb-6">{loadError}</p>
           <button
-            onClick={fetchHistory}
+            onClick={() => fetchHistory()}
             className="w-full bg-gradient-to-r from-green-700 to-emerald-700 hover:from-green-700 hover:to-emerald-800 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200"
           >
             Try again
@@ -490,7 +545,7 @@ export default function HistoryPage() {
             <h1 className="ml-4 font-bold text-gray-900 text-lg">My History</h1>
           </div>
           <button
-            onClick={fetchHistory}
+            onClick={() => fetchHistory()}
             className="p-2 rounded-lg text-gray-500 hover:text-green-700 hover:bg-green-50 transition-colors"
             title="Refresh"
           >
@@ -588,7 +643,7 @@ export default function HistoryPage() {
           <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
             <p className="text-sm text-red-600">Could not load more history: {loadError}</p>
             <button
-              onClick={fetchHistory}
+              onClick={() => fetchHistory()}
               className="mt-2 text-sm font-semibold text-red-600 underline"
             >
               Reload history

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/groq-vision';
+import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/gemini-backoff';
 import { serverDb } from '@/lib/supabase';
 import {
   requireUser,
@@ -182,6 +183,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Gemini's quota is backed off: skip the dead attempt and go
+  // straight to Groq, the same call the 429 branch below makes.
+  if (isGeminiBackedOff()) {
+    const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
+    if (guess) {
+      return NextResponse.json({
+        material: guess.material,
+        packaging: guess.packaging,
+        raw: guess.material,
+        source: 'groq',
+        note: 'Gemini free-tier quota reached, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+      });
+    }
+    return NextResponse.json(
+      { error: 'Gemini free-tier quota reached. Try again later, or enter the material yourself.' },
+      { status: 429 },
+    );
+  }
+
   try {
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
@@ -218,7 +238,10 @@ export async function POST(request: NextRequest) {
     if (response.status === 429) {
       // Quota is not unavailability: Groq is the second attempt,
       // and it answers while Gemini is rate-limited. Only tell the
-      // user the quota is reached when both models are out.
+      // user the quota is reached when both models are out. The
+      // rejection also arms the backoff, so the next calls skip
+      // the dead Gemini attempt entirely.
+      noteGeminiQuotaHit();
       const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
       if (guess) {
         return NextResponse.json({
@@ -271,6 +294,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // An answer at all proves the quota is back: clear the backoff
+    // so the next call tries Gemini first again.
+    clearGeminiBackoff();
     const json = await response.json();
     const raw: string =
       json?.candidates?.[0]?.content?.parts
