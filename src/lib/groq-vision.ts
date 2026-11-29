@@ -124,10 +124,23 @@ export async function generateIdeasWithGroq(
   return Array.isArray(ideas) ? ideas : null;
 }
 
+// One sentence that puts the on-device shape detector's best guess
+// to the vision model as a hypothesis to confirm or correct —
+// "vase", 88% on a clear bottle is the case that motivated it.
+// Shared by the Gemini prompt in the material-guess route and the
+// Groq prompt below, so both models get asked the same question
+// on the first call. Empty when there is no shape guess, so the
+// prompt is unchanged then.
+export function shapeGuessPromptNote(shapeGuess: { label: string; confidence: number } | null): string {
+  if (!shapeGuess) return '';
+  return ` An on-device object detector suggested this object is a "${shapeGuess.label}" (${Math.round(shapeGuess.confidence * 100)}% confidence). Confirm or correct that suggestion when you pick the packaging type, and say in "reason" whether it was right.`;
+}
+
 export async function guessMaterialAndPackagingWithGroq(
   imageDataUrl: string,
   materials: readonly string[],
   packagingTypes: readonly string[],
+  shapeGuess: { label: string; confidence: number } | null = null,
 ): Promise<{ material: string; packaging: string | null } | null> {
   // Temperature 0, matching the Gemini material guess: the same
   // photo must give the same material every time. The other Groq
@@ -143,7 +156,7 @@ export async function guessMaterialAndPackagingWithGroq(
   // those photos. "unknown" for either field means that field was
   // not guessable, not that the whole guess failed.
   const parsed = await callGroqVision(
-    `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: ${materials.join(', ')}. Also guess the packaging type, choosing only from: ${packagingTypes.join(', ')}. Reply with a JSON object only: {"material": "<one of the list, or unknown>", "packaging_type": "<one of the list, or unknown>", "reason": "<short reason>"}.`,
+    `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: ${materials.join(', ')}. Also guess the packaging type, choosing only from: ${packagingTypes.join(', ')}.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only: {"material": "<one of the list, or unknown>", "packaging_type": "<one of the list, or unknown>", "reason": "<short reason>"}.`,
     imageDataUrl,
     25000,
     0,

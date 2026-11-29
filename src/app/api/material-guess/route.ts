@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { guessMaterialAndPackagingWithGroq } from '@/lib/groq-vision';
+import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/groq-vision';
 import { serverDb } from '@/lib/supabase';
 import {
   requireUser,
@@ -34,9 +34,11 @@ const MATERIALS = [
 
 // The packaging types the guess may return. Same words the scan
 // page's label reader looks for, so a guess and a label agree on
-// the vocabulary. The on-device shape detector only ever suggests
-// "bottle", and it cannot see clear packaging at all, so the guess
-// is the packaging detector for clear bottles, jars and the like.
+// the vocabulary. The on-device shape detector may suggest any
+// packaging-plausible class ("vase" on a clear bottle, at 88%);
+// the guess is the arbiter — the shape guess rides along in the
+// call for the vision model to confirm or correct, and only a
+// confirmed label is ever shown.
 const PACKAGING_TYPES = [
   'bottle',
   'jar',
@@ -56,6 +58,19 @@ export async function GET() {
   return NextResponse.json({ ok: true });
 }
 
+// Validate the shape guess the scan page may attach to the call:
+// a short object-class label and a 0–1 confidence. Anything else
+// is ignored, so a bad value cannot steer the prompt.
+function parseShapeGuess(value: unknown): { label: string; confidence: number } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { label, confidence } = value as { label?: unknown; confidence?: unknown };
+  if (typeof label !== 'string') return null;
+  const trimmed = label.trim();
+  if (!/^[a-zA-Z ]{1,30}$/.test(trimmed)) return null;
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) return null;
+  return { label: trimmed, confidence };
+}
+
 export async function POST(request: NextRequest) {
   // Every guess burns AI quota, so anonymous calls are not allowed:
   // the caller must have a valid session.
@@ -66,10 +81,12 @@ export async function POST(request: NextRequest) {
   // Daily cap on guesses: 30/day signed in, 10/day for guests.
   // The scan page calls this on every photo — the guess is now
   // also the packaging detector for clear items the on-device
-  // shape model cannot see, so it cannot wait to find out whether
-  // the label or the shape already answered. Guests get more
-  // guesses than scans (10 vs 2) because retaking a photo or
-  // comparing items is normal use — the cap bounds abuse, not that.
+  // shape model cannot see. The shape's best guess rides along
+  // in the call for the vision model to confirm or correct, so
+  // the guess waits for the fast local shape step first. Guests
+  // get more guesses than scans (10 vs 2) because retaking a
+  // photo or comparing items is normal use — the cap bounds abuse,
+  // not that.
   const guessCap = user.isAnonymous ? 10 : 30;
   if (await overAttemptCap(userId, 'material_guess', 'user_actions', ['material_guess'], guessCap)) {
     return NextResponse.json(
@@ -94,7 +111,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: { image?: string };
+  let body: { image?: string; shape_guess?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -106,6 +123,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'No image supplied' }, { status: 400 });
   }
   const [, mimeType, base64] = match;
+
+  // The scan page may attach the on-device shape detector's best
+  // guess: a hypothesis for the vision model to confirm or correct
+  // in this same call, not a fact. Validated above because the
+  // field arrives from the client — anything malformed is ignored
+  // and the prompt is unchanged.
+  const shapeGuess = parseShapeGuess(body.shape_guess);
 
   // Claim the attempt (insert-then-count) instead of the old
   // check-then-log: two requests racing the cap check above could
@@ -142,7 +166,7 @@ export async function POST(request: NextRequest) {
   // No Gemini key: Groq alone is still a valid attempt.
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
+    const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
     if (guess) {
       return NextResponse.json({
         material: guess.material,
@@ -172,7 +196,7 @@ export async function POST(request: NextRequest) {
             {
               parts: [
                 {
-                  text: 'Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: glass, PET plastic, HDPE plastic, aluminum, steel, cardboard, paper, mixed plastic. Also guess the packaging type, choosing only from: bottle, jar, can, box, bag, carton, wrapper, container. Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If you cannot tell a field from appearance alone, use "unknown" for it.',
+                  text: `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: glass, PET plastic, HDPE plastic, aluminum, steel, cardboard, paper, mixed plastic. Also guess the packaging type, choosing only from: bottle, jar, can, box, bag, carton, wrapper, container.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If you cannot tell a field from appearance alone, use "unknown" for it.`,
                 },
                 { inlineData: { mimeType, data: base64 } },
               ],
@@ -195,7 +219,7 @@ export async function POST(request: NextRequest) {
       // Quota is not unavailability: Groq is the second attempt,
       // and it answers while Gemini is rate-limited. Only tell the
       // user the quota is reached when both models are out.
-      const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
+      const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
       if (guess) {
         return NextResponse.json({
           material: guess.material,
@@ -211,7 +235,7 @@ export async function POST(request: NextRequest) {
       );
     }
     if (!response.ok) {
-      const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
+      const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
       if (guess) {
         return NextResponse.json({
           material: guess.material,
@@ -281,7 +305,7 @@ export async function POST(request: NextRequest) {
       material = MATERIALS.find((m) => lower.startsWith(m.toLowerCase())) || null;
     }
     if (!material) {
-      const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
+      const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
       if (guess) {
         return NextResponse.json({
           material: guess.material,
@@ -301,7 +325,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     console.error('Material guess error:', err);
-    const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
+    const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
     if (guess) {
       return NextResponse.json({
         material: guess.material,

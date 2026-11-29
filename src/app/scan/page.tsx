@@ -239,12 +239,14 @@ export default function ScanPage() {
     setAutoStatus('Checking your photo…');
     setMaterialGuess('');
 
-    // The three reads are independent, so they run at the same time
-    // instead of one after another. Serially the check took ~45s
-    // (label, then shape, then the guess), and a slow first step
-    // delayed the guess that usually saves it. Each step returns
-    // what it found (or nothing on failure); the merge below trusts
-    // the printed label first, then the shape, then the model guess.
+    // The label and shape reads are local and independent, so they
+    // run together; the model guess waits for the shape, because
+    // the shape's best guess rides along in the guess call for the
+    // vision model to confirm or correct. The guess call dominates
+    // the check's ~45s, so waiting for the fast local shape step
+    // costs little. Each step returns what it found (or nothing on
+    // failure); the merge below trusts the printed label first,
+    // then the shape, then the model guess.
 
     // Which automatic reads actually ran: a step that fails on the
     // network (the OCR worker fetch, the AI material guess) used to
@@ -308,13 +310,18 @@ export default function ScanPage() {
       }
     };
 
-    // 2. Packaging shape (on the device). Only a bottle suggests a
-    // packaging type, and shape alone never suggests a material.
-    // A clear bottle is invisible to this detector — it once called
-    // one a "remote" at 84% — so the shape is only one of three
-    // reads, and the model guess below covers the photos it cannot
-    // see.
-    const detectShape = async (): Promise<{ packaging: string }> => {
+    // 2. Packaging shape (on the device). Returns the best
+    // packaging-plausible label as a hypothesis for the vision
+    // model — not a verdict. A clear bottle is invisible to this
+    // detector — it once called one a "remote" at 84%, and a
+    // "vase" at 88% — so the shape is only one of three reads, and
+    // the model guess below covers the photos it cannot see. Only
+    // "bottle" suggests a packaging type here, and shape alone
+    // never suggests a material. The label itself is not shown:
+    // it goes to the guess call, and only a label the vision
+    // guess agrees with is displayed (see the merge below).
+    const detectShape = async (): Promise<{ packaging: string; label: string; confidence: number }> => {
+      const empty = { packaging: '', label: '', confidence: 0 };
       try {
         const tf = await import('@tensorflow/tfjs');
         await tf.ready();
@@ -327,39 +334,35 @@ export default function ScanPage() {
             image.onerror = () => reject(new Error('Could not load image'));
             image.src = previewImage;
           });
-          // Only a bottle is shown or trusted. The detector's 80
-          // classes include things that are never packaging, and
-          // even a plausible one can be confidently wrong — a clear
-          // bottle reads as "vase (88%)". Showing that label
-          // confuses more than it helps, and only a bottle sets
-          // packaging, so anything that is not a bottle is dropped.
-          // When no bottle is found the "couldn't read the photo"
-          // fallback covers it, and the imageCheck section simply
-          // does not render.
+          const PACKAGING_SHAPES = new Set(['bottle', 'cup', 'bowl', 'wine glass', 'vase']);
           const predictions = (await model.detect(img))
-            .filter((pred) => pred.score >= 0.5 && pred.class === 'bottle')
+            .filter((pred) => pred.score >= 0.5 && PACKAGING_SHAPES.has(pred.class))
             .sort((a, b) => b.score - a.score);
-          if (predictions.length > 0) {
-            setImageCheck(`bottle (${Math.round(predictions[0].score * 100)}%)`);
-            return { packaging: 'bottle' };
-          }
-          return { packaging: '' };
+          if (predictions.length === 0) return empty;
+          const top = predictions[0];
+          return {
+            packaging: predictions.some((pred) => pred.class === 'bottle') ? 'bottle' : '',
+            label: top.class,
+            confidence: top.score,
+          };
         } finally {
           model.dispose();
         }
       } catch (err) {
         console.error('Image check error:', err);
-        return { packaging: '' };
+        return empty;
       }
     };
 
     // 3. Model guess (Gemini, Groq on failure). It runs on every
     // photo now, not only when the material is unknown: it is also
     // the packaging detector for clear items the shape model cannot
-    // see, so it cannot wait to find out whether the label or the
-    // shape already answered. On failure the label/shape results
-    // above are the fallback, so the user is not left with nothing.
-    const guessMaterial = async (): Promise<{ material: string; packaging: string } | null> => {
+    // see. The shape's best guess rides along in the call, so the
+    // vision model can confirm or correct it on this first call
+    // instead of the shape label being trusted on its own. On
+    // failure the label/shape results above are the fallback, so
+    // the user is not left with nothing.
+    const guessMaterial = async (shapeGuess: { label: string; confidence: number } | null = null): Promise<{ material: string; packaging: string } | null> => {
       try {
         const base64Image = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -370,7 +373,10 @@ export default function ScanPage() {
         const response = await authedFetch('/api/material-guess', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: base64Image }),
+          body: JSON.stringify({
+            image: base64Image,
+            ...(shapeGuess ? { shape_guess: shapeGuess } : {}),
+          }),
         });
         const result = await readApiJson(response);
         if (!response.ok) throw new Error(result.error || 'Gemini could not guess the material.');
@@ -383,14 +389,16 @@ export default function ScanPage() {
       }
     };
 
-    const [labelSettled, shapeSettled, guessSettled] = await Promise.allSettled([
+    // The label and shape reads run together; the guess waits for
+    // the shape so the shape's best guess can ride along in the
+    // call for the vision model to confirm or correct.
+    const [labelSettled, shapeSettled] = await Promise.allSettled([
       readLabel(),
       detectShape(),
-      guessMaterial(),
     ]);
     const label = labelSettled.status === 'fulfilled' ? labelSettled.value : { labelText: '', packaging: '', materials: '' };
-    const shape = shapeSettled.status === 'fulfilled' ? shapeSettled.value : { packaging: '' };
-    const guess = guessSettled.status === 'fulfilled' ? guessSettled.value : null;
+    const shape = shapeSettled.status === 'fulfilled' ? shapeSettled.value : { packaging: '', label: '', confidence: 0 };
+    const guess = await guessMaterial(shape.label ? { label: shape.label, confidence: shape.confidence } : null);
 
     // Merge: a value already typed wins, then the printed label,
     // then the shape, then the guess.
@@ -434,6 +442,14 @@ export default function ScanPage() {
     // be read.
     if (!localProduct) {
       localProduct = pickProductNameFromLabel(labelText);
+    }
+    // The shape label is shown only when the vision guess agrees
+    // with it: the detector's claim was put to Gemini in the same
+    // guess call, and Gemini's packaging answer is the verdict. A
+    // label Gemini did not confirm is not shown — and it is not
+    // asked of the user either.
+    if (guess?.packaging && shape.label && guess.packaging.toLowerCase() === shape.label.toLowerCase()) {
+      setImageCheck(`${shape.label} (${Math.round(shape.confidence * 100)}%)`);
     }
     // Manual edits win: only fill in fields the user has not
     // typed in themselves while the check was running.
