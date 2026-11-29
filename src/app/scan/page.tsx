@@ -327,21 +327,21 @@ export default function ScanPage() {
             image.onerror = () => reject(new Error('Could not load image'));
             image.src = previewImage;
           });
-          // Only packaging-plausible shapes are shown or trusted. The
-          // detector's 80 classes include things that are never
-          // packaging — showing one as a confident label is worse than
-          // showing nothing. When nothing plausible is found the
-          // "couldn't read the photo" fallback covers it, and the
-          // imageCheck section simply does not render.
-          const PACKAGING_SHAPES = new Set(['bottle', 'cup', 'bowl', 'wine glass', 'vase']);
+          // Only a bottle is shown or trusted. The detector's 80
+          // classes include things that are never packaging, and
+          // even a plausible one can be confidently wrong — a clear
+          // bottle reads as "vase (88%)". Showing that label
+          // confuses more than it helps, and only a bottle sets
+          // packaging, so anything that is not a bottle is dropped.
+          // When no bottle is found the "couldn't read the photo"
+          // fallback covers it, and the imageCheck section simply
+          // does not render.
           const predictions = (await model.detect(img))
-            .filter((pred) => pred.score >= 0.5 && PACKAGING_SHAPES.has(pred.class))
+            .filter((pred) => pred.score >= 0.5 && pred.class === 'bottle')
             .sort((a, b) => b.score - a.score);
           if (predictions.length > 0) {
-            setImageCheck(predictions.map((pred) => `${pred.class} (${Math.round(pred.score * 100)}%)`).join(', '));
-            if (predictions.some((pred) => pred.class === 'bottle')) {
-              return { packaging: 'bottle' };
-            }
+            setImageCheck(`bottle (${Math.round(predictions[0].score * 100)}%)`);
+            return { packaging: 'bottle' };
           }
           return { packaging: '' };
         } finally {
