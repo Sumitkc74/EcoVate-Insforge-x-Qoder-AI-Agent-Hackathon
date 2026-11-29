@@ -191,6 +191,21 @@ export interface DIYIdea {
   materials_needed: string[];
   steps: string[];
   estimated_co2_saved_kg: number;
+  // Estimated minutes for one person to finish the project. Null
+  // when the model did not report one (older stored ideas): the
+  // results page shows "Time not listed" and a time filter does not
+  // match it, rather than guessing a number.
+  estimated_time_minutes: number | null;
+  // Tools needed (besides the packaging itself), e.g. scissors,
+  // glue gun. Empty when the model reported none.
+  tools_needed: string[];
+  // Photo tips for verifying the finished project: 2–3 short tips
+  // naming what must be visible in the verification photo (the key
+  // parts of this project, e.g. the wick and the water reservoir
+  // for a self-watering planter). Empty when the model reported
+  // none (older stored ideas): the verify page falls back to its
+  // generic tips.
+  photo_tips: string[];
 }
 
 // Scan result type

@@ -20,6 +20,7 @@
 import { useState, useRef, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
+import { type DIYIdea } from '@/lib/data/supabase';
 import { downscaleImageFile } from '@/lib/vision/image-resize';
 import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
@@ -46,6 +47,11 @@ function VerifyContent() {
   const [projectTitle, setProjectTitle] = useState('');
   const [packagingType, setPackagingType] = useState('');
   const [estimatedCo2Saved, setEstimatedCo2Saved] = useState(0.5);
+  // Photo tips tailored to this project: the DIY agent writes 2–3
+  // per idea at scan time ("show the wick, the water reservoir").
+  // Ideas from before the tips existed simply have none, and the
+  // generic tips below still show.
+  const [photoTips, setPhotoTips] = useState<string[]>([]);
   const [choosingAgain, setChoosingAgain] = useState(false);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
@@ -203,6 +209,27 @@ function VerifyContent() {
   useEffect(() => {
     if (scanId) fetchChallenge();
   }, [scanId, fetchChallenge]);
+
+  // Tailored photo tips for this project, from the scan's stored
+  // ideas — no AI call, no cap burned. A failed fetch leaves the
+  // generic tips; it is never an error state.
+  useEffect(() => {
+    if (!scanId || !projectTitle) return;
+    let cancelled = false;
+    authedFetch(`/api/diy-ideas?scanId=${encodeURIComponent(scanId)}`)
+      .then((response) => readApiJson(response).then((result) => ({ response, result })))
+      .then(({ response, result }) => {
+        if (cancelled || !response.ok || !result.success) return;
+        const found = ((result.diyIdeas || []) as DIYIdea[]).find((d) => d.title === projectTitle);
+        if (found) setPhotoTips((found.photo_tips || []).filter((t) => typeof t === 'string' && t.trim() !== ''));
+      })
+      .catch(() => {
+        // Tips are a nice-to-have; the generic list still shows.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scanId, projectTitle]);
 
   // Back to the DIY options for this scan to pick a different idea.
   const handleChooseAgain = async () => {
@@ -783,6 +810,16 @@ function VerifyContent() {
         {/* Tips */}
         <div className="mt-6 bg-blue-50 rounded-xl p-4">
           <h4 className="font-semibold text-blue-900 mb-2">Tips for verification:</h4>
+          {photoTips.length > 0 && (
+            <>
+              <p className="text-sm font-medium text-blue-900 mb-1">For this project, make sure the photo shows:</p>
+              <ul className="text-sm text-blue-800 space-y-1 mb-3">
+                {photoTips.map((tip, idx) => (
+                  <li key={idx}>• {tip}</li>
+                ))}
+              </ul>
+            </>
+          )}
           <ul className="text-sm text-blue-800 space-y-1">
             <li>• Write the code on paper and place it next to your project</li>
             <li>• Show the entire completed project</li>

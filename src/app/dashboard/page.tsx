@@ -27,10 +27,12 @@ import {
   swapIcon,
   plusIcon,
   xIcon,
+  playIcon,
 } from '@/components/action-buttons';
 import {
   getScanDiyState,
   buildVerifyUrl,
+  buildProjectUrl,
   openAddDiy,
   type DiyActionLike,
   type DiyScanLike,
@@ -237,7 +239,7 @@ export default function DashboardPage() {
   // scanned with no DIY yet. Most recent first, max 5.
   const continueItems = (() => {
     if (!continueData) return [];
-    const items: { key: string; scanId: string; title: string; subtitle: string; cta: string; onClick: () => void; onChooseAgain?: () => void; onEndProject?: () => void }[] = [];
+    const items: { key: string; scanId: string; title: string; subtitle: string; cta: string; onClick: () => void; onUploadPhoto?: () => void; onChooseAgain?: () => void; onEndProject?: () => void }[] = [];
     for (const scan of continueData.scans) {
       const diy = getScanDiyState(scan.id, continueData.actions);
       if (diy.status === 'selected' && diy.selectedAction) {
@@ -247,8 +249,12 @@ export default function DashboardPage() {
           scanId: scan.id,
           title: sel.project_title || scan.product_name,
           subtitle: `From scan: ${scan.product_name} — DIY chosen, not completed yet`,
-          cta: 'Upload photo',
-          onClick: () => router.push(buildVerifyUrl({
+          cta: 'Continue project',
+          onClick: () => router.push(buildProjectUrl({
+            scanId: scan.id,
+            projectTitle: sel.project_title || scan.product_name,
+          })),
+          onUploadPhoto: () => router.push(buildVerifyUrl({
             scanId: scan.id,
             projectTitle: sel.project_title || scan.product_name,
             packagingType: sel.packaging_type,
@@ -429,9 +435,17 @@ export default function DashboardPage() {
                       disabled={item.cta === 'Add DIY' && addDiyId === item.scanId}
                       className={primaryButtonClass}
                     >
-                      {item.cta === 'Add DIY' ? plusIcon : uploadIcon}
+                      {item.cta === 'Add DIY' ? plusIcon : item.cta === 'Continue project' ? playIcon : uploadIcon}
                       {item.cta === 'Add DIY' && addDiyId === item.scanId ? 'Loading…' : item.cta}
                     </button>
+                    {item.onUploadPhoto && (
+                      <button
+                        onClick={item.onUploadPhoto}
+                        className={secondaryButtonClass}
+                      >
+                        {uploadIcon} Upload photo
+                      </button>
+                    )}
                     {item.onChooseAgain && (
                       <button
                         onClick={item.onChooseAgain}

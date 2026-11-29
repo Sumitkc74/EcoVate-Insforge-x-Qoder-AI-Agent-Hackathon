@@ -9,6 +9,7 @@
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
+import { filterAndRankIdeas, filtersActive, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
@@ -30,6 +31,18 @@ function ResultsContent() {
   const [scanData, setScanData] = useState<ScanResult | null>(null);
   const [scanId, setScanId] = useState<string>('');
   const [selectedDIY, setSelectedDIY] = useState<DIYIdea | null>(null);
+  // "Use what I have" filters (DIY tab): time budget, no extra
+  // supplies, no cutting. Applied client-side to the scan's own
+  // ideas — the AI is never re-asked. Changing a filter clears the
+  // selection, so Start Project can never point at an idea the
+  // filter just hid.
+  const [diyFilters, setDiyFilters] = useState<DiyFilters>({ maxMinutes: null, noExtraSupplies: false, noCutting: false });
+  const updateDiyFilters = (next: DiyFilters) => {
+    setDiyFilters(next);
+    setSelectedDIY(null);
+  };
+  // The ideas the filters leave, quickest and simplest first.
+  const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -409,8 +422,61 @@ function ResultsContent() {
             {activeTab === 'diy' && (
               <div className="space-y-4" role="tabpanel" id="panel-diy" aria-labelledby="tab-diy">
                 <p className="text-gray-600 mb-4">Choose a project to upcycle this packaging:</p>
-                
-                {scanData.diy_ideas?.map((idea, idx) => (
+
+                {/* Use what I have: filter the ideas by time, extra
+                    supplies, and cutting. Client-side only — the
+                    ideas are the scan's own three. */}
+                {(scanData.diy_ideas?.length || 0) > 0 && (
+                  <div className="border border-gray-200 rounded-xl p-4 space-y-3">
+                    <p className="text-sm font-semibold text-gray-900">Find a project that fits what you have</p>
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="Time available">
+                      {([
+                        { label: 'Any time', value: null },
+                        { label: 'Under 15 min', value: 15 },
+                        { label: 'Under 30 min', value: 30 },
+                      ] as const).map((option) => (
+                        <button
+                          key={option.label}
+                          type="button"
+                          aria-pressed={diyFilters.maxMinutes === option.value}
+                          onClick={() => updateDiyFilters({ ...diyFilters, maxMinutes: option.value })}
+                          className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
+                            diyFilters.maxMinutes === option.value
+                              ? 'bg-green-700 text-white'
+                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="flex items-center gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={diyFilters.noExtraSupplies}
+                        onChange={(e) => updateDiyFilters({ ...diyFilters, noExtraSupplies: e.target.checked })}
+                        className="w-4 h-4 accent-green-700"
+                      />
+                      No extra supplies
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={diyFilters.noCutting}
+                        onChange={(e) => updateDiyFilters({ ...diyFilters, noCutting: e.target.checked })}
+                        className="w-4 h-4 accent-green-700"
+                      />
+                      No cutting
+                    </label>
+                    {filtersActive(diyFilters) && (
+                      <p className="text-sm text-gray-600">
+                        {visibleIdeas.length} of {scanData.diy_ideas?.length || 0} ideas match
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {visibleIdeas.map((idea, idx) => (
                   <button
                     type="button"
                     key={idx}
@@ -437,8 +503,19 @@ function ResultsContent() {
                       </span>
                     </span>
 
+                    <span className="block text-sm text-gray-600 mb-1">
+                      <span className="font-medium">Materials needed:</span>{' '}
+                      {(idea.materials_needed || []).length > 0 ? idea.materials_needed.join(', ') : 'None — just the packaging'}
+                    </span>
+
                     <span className="block text-sm text-gray-600 mb-3">
-                      <span className="font-medium">Materials needed:</span> {idea.materials_needed.join(', ')}
+                      <span className="font-medium">Time:</span>{' '}
+                      {idea.estimated_time_minutes != null
+                        ? `About ${idea.estimated_time_minutes} min`
+                        : 'Time not listed'}
+                      {(idea.tools_needed || []).length > 0 && (
+                        <> · Tools: {idea.tools_needed.join(', ')}</>
+                      )}
                     </span>
 
                     <span className="flex items-center justify-between">
@@ -453,6 +530,20 @@ function ResultsContent() {
                     </span>
                   </button>
                 ))}
+
+                {visibleIdeas.length === 0 && (scanData.diy_ideas?.length || 0) > 0 && (
+                  <div className="text-center border-2 border-dashed border-gray-200 rounded-xl p-6">
+                    <p className="text-sm font-semibold text-gray-900 mb-1">No ideas match these filters.</p>
+                    <p className="text-sm text-gray-600 mb-3">Try a longer time, or allow extra supplies or cutting.</p>
+                    <button
+                      type="button"
+                      onClick={() => updateDiyFilters({ maxMinutes: null, noExtraSupplies: false, noCutting: false })}
+                      className="inline-flex items-center justify-center rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:border-gray-300 hover:bg-gray-50 transition-colors"
+                    >
+                      Show all ideas
+                    </button>
+                  </div>
+                )}
 
                 {!scanId.startsWith('temp_') && (scanData.diy_ideas?.length || 0) > 0 && (
                   <div className="mt-2">

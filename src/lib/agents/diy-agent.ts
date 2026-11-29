@@ -41,6 +41,9 @@ For each idea, provide:
 3. Materials needed (besides the packaging itself)
 4. Step-by-step instructions (3-5 steps)
 5. Estimated CO2 saved in kg (realistic estimate based on diverting this waste, under 5 kg — a single project saves well under that)
+6. Estimated time in minutes for one person to finish the project (a realistic number, e.g. 10 for a quick no-tools project, 60 for an involved one)
+7. Tools needed (besides the packaging itself), e.g. scissors, glue gun, paintbrush — an empty list when no tools are needed
+8. Photo tips for verifying the finished project: 2-3 short tips naming what must be visible in the verification photo — the key parts of this project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention the handwritten code: the app already explains that separately.
 
 Think step by step about each idea and make them practical and appealing.
 
@@ -51,7 +54,10 @@ Respond ONLY with a JSON array in this exact format:
     "difficulty": "easy|medium|hard",
     "materials_needed": ["item1", "item2"],
     "steps": ["step 1", "step 2", "step 3"],
-    "estimated_co2_saved_kg": number
+    "estimated_co2_saved_kg": number,
+    "estimated_time_minutes": number,
+    "tools_needed": ["tool1", "tool2"],
+    "photo_tips": ["tip 1", "tip 2"]
   }
 ]
 `;
@@ -160,6 +166,21 @@ function validateIdeas(ideas: unknown): DIYIdea[] | null {
       typeof idea.estimated_co2_saved_kg === 'number'
         ? Math.min(Math.max(idea.estimated_co2_saved_kg, 0), 5)
         : 0.5,
+    // Time is an estimate the user filters on, so a missing or
+    // absurd value stays null instead of a made-up default: the
+    // results page says "Time not listed" and a time filter skips
+    // it. A reported time is clamped to a sane range (5–240 min).
+    estimated_time_minutes:
+      typeof idea.estimated_time_minutes === 'number' &&
+      Number.isFinite(idea.estimated_time_minutes)
+        ? Math.min(Math.max(Math.round(idea.estimated_time_minutes), 5), 240)
+        : null,
+    tools_needed: Array.isArray(idea.tools_needed)
+      ? (idea.tools_needed as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      : [],
+    photo_tips: Array.isArray(idea.photo_tips)
+      ? (idea.photo_tips as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      : [],
   }));
 }
 

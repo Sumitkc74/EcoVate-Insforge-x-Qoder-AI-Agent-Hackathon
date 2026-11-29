@@ -1,0 +1,335 @@
+/**
+ * Project Page
+ *
+ * Resume a chosen DIY project: the materials and steps for the
+ * idea the user picked, with an optional checklist that remembers
+ * which steps are done so the user can pick up where they left
+ * off. The checks live in this browser only (localStorage) — there
+ * is no server table for them, and the page says so. Verify from
+ * here when the project is finished.
+ *
+ * The idea comes from the scan's stored ideas (/api/diy-ideas,
+ * no refresh, no cap burned). When the chosen title is not in the
+ * stored set anymore — the ideas were refreshed after the choice —
+ * the page says so instead of showing the wrong project.
+ */
+
+'use client';
+
+import { useState, useEffect, Suspense } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { type DIYIdea } from '@/lib/data/supabase';
+import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
+import { buildVerifyUrl, openAddDiy } from '@/lib/diy-continue';
+import UserMenu from '@/components/UserMenu';
+
+// Loading fallback
+function ProjectLoading() {
+  return (
+    <div className="min-h-screen flex items-center justify-center">
+      <div className="animate-spin w-8 h-8 border-4 border-green-500 border-t-transparent rounded-full"></div>
+    </div>
+  );
+}
+
+// Where this project's checks live: one key per scan + title, so
+// two projects from the same scan never share a checklist.
+function checklistKey(scanId: string, projectTitle: string): string {
+  return `ecovate-project-steps:${scanId}:${encodeURIComponent(projectTitle)}`;
+}
+
+// Main project component
+function ProjectContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [scanId, setScanId] = useState('');
+  const [projectTitle, setProjectTitle] = useState('');
+  const [idea, setIdea] = useState<DIYIdea | null>(null);
+  const [productName, setProductName] = useState('');
+  const [packagingType, setPackagingType] = useState('packaging');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [choosingAgain, setChoosingAgain] = useState(false);
+  // Signed-in user for the header menu (name + Sign out dropdown).
+  const [headerUser, setHeaderUser] = useState<{
+    name: string | null;
+    email: string | null;
+    avatar: string | null;
+    hasCustomAvatar?: boolean;
+  } | null>(null);
+  // Indexes of the steps done. Restored from this browser when the
+  // idea loads; a saved index past the end (the steps changed) is
+  // dropped, not rendered.
+  const [checkedSteps, setCheckedSteps] = useState<number[]>([]);
+
+  useEffect(() => {
+    const id = searchParams.get('scanId') || '';
+    const title = searchParams.get('projectTitle') || '';
+    setScanId(id);
+    setProjectTitle(title);
+    getCurrentIdentity().then((identity) => {
+      if (identity) {
+        setHeaderUser({
+          name: identity.name,
+          email: identity.email,
+          avatar: identity.avatar,
+          hasCustomAvatar: identity.hasCustomAvatar ?? false,
+        });
+      }
+    }).catch(() => {});
+    if (!id || !title) {
+      setError('This project link is missing its scan.');
+      setLoading(false);
+      return;
+    }
+    (async () => {
+      try {
+        const response = await authedFetch(`/api/diy-ideas?scanId=${encodeURIComponent(id)}`);
+        const result = await readApiJson(response);
+        if (!response.ok || !result.success) {
+          throw new Error(result.error || 'Could not load this project');
+        }
+        const ideas = (result.diyIdeas || []) as DIYIdea[];
+        const found = ideas.find((d) => d.title === title);
+        if (!found) {
+          setError('This project is not in the scan’s saved ideas anymore — the ideas may have been refreshed. Pick a different one.');
+          return;
+        }
+        setIdea(found);
+        setProductName(result.scan?.product_name || '');
+        setPackagingType(result.packagingType || 'packaging');
+        try {
+          const saved = JSON.parse(localStorage.getItem(checklistKey(id, title)) || '[]');
+          if (Array.isArray(saved)) {
+            setCheckedSteps(saved.filter((n) => typeof n === 'number' && n >= 0 && n < found.steps.length));
+          }
+        } catch {
+          // Corrupt saved state: start unchecked.
+        }
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [searchParams]);
+
+  const toggleStep = (idx: number) => {
+    const next = checkedSteps.includes(idx)
+      ? checkedSteps.filter((n) => n !== idx)
+      : [...checkedSteps, idx].sort((a, b) => a - b);
+    setCheckedSteps(next);
+    try {
+      localStorage.setItem(checklistKey(scanId, projectTitle), JSON.stringify(next));
+    } catch {
+      // Storage full or blocked: the checks just don't persist.
+    }
+  };
+
+  const clearChecks = () => {
+    setCheckedSteps([]);
+    try {
+      localStorage.removeItem(checklistKey(scanId, projectTitle));
+    } catch {
+      // Nothing to clear.
+    }
+  };
+
+  const handleChooseAgain = async () => {
+    if (!scanId) return;
+    setChoosingAgain(true);
+    setError(null);
+    try {
+      await openAddDiy(router, scanId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setChoosingAgain(false);
+    }
+  };
+
+  if (loading) return <ProjectLoading />;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 pb-20">
+      {/* Header: back arrow + page title on the left, signed-in user
+          on the right — same nav as Scan and Dashboard. */}
+      <header className="bg-white shadow-sm sticky top-0 z-10">
+        <div className="max-w-md mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => router.back()}
+              aria-label="Back"
+              className="p-2 text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <span className="font-bold text-gray-900">Your Project</span>
+          </div>
+          <UserMenu
+            user={headerUser}
+            onNameChange={(name) => setHeaderUser((prev) => (prev ? { ...prev, name } : prev))}
+            onAvatarChange={(avatar, hasCustomAvatar) => setHeaderUser((prev) => (prev ? { ...prev, avatar, hasCustomAvatar } : prev))}
+          />
+        </div>
+      </header>
+
+      <div className="max-w-md mx-auto px-4 py-6">
+        {error && (
+          <div className="bg-white rounded-2xl shadow-lg p-6 mb-6">
+            <p className="text-sm font-semibold text-red-700 mb-1">Couldn’t open this project.</p>
+            <p className="text-sm text-gray-600 mb-4">{error}</p>
+            <div className="space-y-2">
+              {scanId && (
+                <button
+                  onClick={handleChooseAgain}
+                  disabled={choosingAgain}
+                  className="w-full bg-gradient-to-r from-green-700 to-emerald-700 hover:from-green-700 hover:to-emerald-800 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200 shadow-md disabled:opacity-50"
+                >
+                  {choosingAgain ? 'Loading ideas…' : 'Choose a different DIY'}
+                </button>
+              )}
+              <button
+                onClick={() => router.push('/dashboard')}
+                className="w-full bg-white border-2 border-gray-200 hover:border-green-400 text-gray-700 font-semibold py-3 px-4 rounded-xl transition-all duration-200"
+              >
+                Back to dashboard
+              </button>
+            </div>
+          </div>
+        )}
+
+        {idea && (
+          <div className="space-y-6">
+            <div className="bg-white rounded-2xl shadow-lg p-6">
+              <h1 className="text-xl font-bold text-gray-900 mb-1">{idea.title}</h1>
+              {productName && (
+                <p className="text-gray-500 text-sm mb-3">From scan: {productName}</p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <span
+                  className={`px-2 py-1 rounded-full text-xs font-medium ${
+                    idea.difficulty === 'easy'
+                      ? 'bg-green-100 text-green-700'
+                      : idea.difficulty === 'medium'
+                      ? 'bg-yellow-100 text-yellow-700'
+                      : 'bg-red-100 text-red-700'
+                  }`}
+                >
+                  {idea.difficulty}
+                </span>
+                {idea.estimated_time_minutes != null && (
+                  <span className="px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-700">
+                    About {idea.estimated_time_minutes} min
+                  </span>
+                )}
+                <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">
+                  Save an estimated {idea.estimated_co2_saved_kg} kg CO2
+                </span>
+              </div>
+            </div>
+
+            {/* Materials */}
+            <div className="bg-white rounded-2xl shadow-lg p-6">
+              <h2 className="font-semibold text-gray-900 mb-3">What you need</h2>
+              {(idea.materials_needed || []).length > 0 ? (
+                <ul className="text-sm text-gray-600 space-y-1">
+                  {idea.materials_needed.map((material, idx) => (
+                    <li key={idx}>• {material}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-gray-600">Nothing — just the packaging.</p>
+              )}
+              {(idea.tools_needed || []).length > 0 && (
+                <p className="text-sm text-gray-600 mt-2">
+                  <span className="font-medium">Tools:</span> {idea.tools_needed.join(', ')}
+                </p>
+              )}
+            </div>
+
+            {/* Steps checklist */}
+            <div className="bg-white rounded-2xl shadow-lg p-6">
+              <div className="flex items-baseline justify-between mb-1">
+                <h2 className="font-semibold text-gray-900">Steps</h2>
+                {checkedSteps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearChecks}
+                    className="text-xs font-medium text-gray-500 hover:text-gray-700"
+                  >
+                    Clear checks
+                  </button>
+                )}
+              </div>
+              <p className="text-sm text-gray-500 mb-3">
+                {checkedSteps.length} of {idea.steps.length} steps done — your checks are saved in this browser.
+              </p>
+              <div className="space-y-2">
+                {idea.steps.map((step, idx) => {
+                  const checked = checkedSteps.includes(idx);
+                  return (
+                    <label
+                      key={idx}
+                      className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer transition-colors ${
+                        checked ? 'border-green-200 bg-green-50' : 'border-gray-200 hover:border-green-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleStep(idx)}
+                        className="mt-0.5 w-5 h-5 accent-green-700 shrink-0"
+                      />
+                      <span className={`text-sm ${checked ? 'text-gray-500 line-through' : 'text-gray-700'}`}>
+                        <span className="font-medium mr-1">{idx + 1}.</span>
+                        {step}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Verify + choose again */}
+            <div className="space-y-2">
+              <button
+                onClick={() =>
+                  router.push(
+                    buildVerifyUrl({
+                      scanId,
+                      projectTitle: idea.title,
+                      packagingType,
+                      estimatedCo2Saved: idea.estimated_co2_saved_kg,
+                    }),
+                  )
+                }
+                className="w-full bg-gradient-to-r from-green-700 to-emerald-700 hover:from-green-700 hover:to-emerald-800 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200 shadow-md"
+              >
+                Verify this project
+              </button>
+              <button
+                onClick={handleChooseAgain}
+                disabled={choosingAgain}
+                className="w-full text-sm font-medium text-green-700 hover:text-green-700 disabled:opacity-50 py-1"
+              >
+                {choosingAgain ? 'Loading ideas…' : 'Choose a different DIY'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Main export with suspense boundary
+export default function ProjectPage() {
+  return (
+    <Suspense fallback={<ProjectLoading />}>
+      <ProjectContent />
+    </Suspense>
+  );
+}

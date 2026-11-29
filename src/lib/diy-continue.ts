@@ -111,6 +111,20 @@ export function buildVerifyUrl(args: {
   return `/verify?${params.toString()}`;
 }
 
+// Continue a chosen project: the project page loads the idea's
+// materials and steps from the scan's stored ideas, so only the
+// scan and the chosen title need to travel in the URL.
+export function buildProjectUrl(args: {
+  scanId: string;
+  projectTitle: string;
+}): string {
+  const params = new URLSearchParams({
+    scanId: args.scanId,
+    projectTitle: args.projectTitle,
+  });
+  return `/project?${params.toString()}`;
+}
+
 // "Add DIY" / "Choose again" for a saved scan: fetch its ideas and
 // open the results page on the DIY tab. The scan's stored fields
 // come back from the API, so callers only need the scan id. The
