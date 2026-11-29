@@ -27,7 +27,7 @@ import {
 // Diagnostic marker: GET /api/scan returns this version, so a live
 // check can prove which code the deployed site is actually running.
 // Bump it on every diagnostic change.
-export const SCAN_API_VERSION = 'imgcheck14-minor-fixes';
+export const SCAN_API_VERSION = 'imgcheck15-sse-steps';
 
 export async function GET() {
   return NextResponse.json({ ok: true, version: SCAN_API_VERSION });
@@ -208,8 +208,21 @@ export async function POST(request: NextRequest) {
     // the common case no longer pays the recheck's time on top of
     // the coordinator's, which is what kept scans near the limit.
     // A rejected scan is still not logged as an attempt (below).
+    //
+    // The scan streams its answer: the coordinator reports each
+    // real stage as it starts, and the client shows it while the
+    // analysis runs. The stream's final event carries the exact
+    // response the old single JSON reply did — same shape, same
+    // status — so the client handles it the same way. Early
+    // failures above (bad image, caps) still answer plain JSON:
+    // nothing has started yet, so there is no progress to report.
+    // The flow below runs inside runScan so the stream can report
+    // its stages; its returns are { status, body }, not responses.
+    const runScan = async (
+      sendStep: (step: 'identifying' | 'ideas' | 'saving') => void,
+    ): Promise<{ status: number; body: unknown }> => {
     console.log('Starting Coordinator Agent...');
-    const coordinatorPromise = runCoordinatorAgent(base64Image, manual, deadlineMs);
+    const coordinatorPromise = runCoordinatorAgent(base64Image, manual, deadlineMs, (step) => sendStep(step));
     const uploadPromise = uploadScanImage(base64Image, userId);
     const profilePromise = ensureUserProfile(user);
     const detailPromise: Promise<Awaited<ReturnType<typeof checkDetailsAgainstPhoto>> | null> =
@@ -226,6 +239,11 @@ export async function POST(request: NextRequest) {
       detailPromise,
     ]);
 
+    // The analysis is done; what is left is claiming the attempt
+    // and saving the scan. Say so, so the last message is not
+    // still "Generating DIY ideas…".
+    sendStep('saving');
+
     // Recheck hand-entered details against the photo. The coordinator
     // skips vision entirely when a product name + packaging type are
     // supplied, so without this anything random could be entered and
@@ -237,14 +255,14 @@ export async function POST(request: NextRequest) {
     let detailWarning: string | null = null;
     if (check) {
       if (!check.matches && check.confidence >= DETAIL_MISMATCH_CONFIDENCE) {
-        return NextResponse.json({
+        return { status: 422, body: {
           success: false,
           mismatch: true,
           error: `This photo doesn't look like a ${manual.packaging_type} (${manual.product_name}). The AI sees: ${check.observed || 'something else'}. Correct the details below, or take another photo from a different angle.`,
           observed: check.observed,
           reason: check.reason,
           confidence: check.confidence,
-        }, { status: 422 });
+        } };
       }
       if (!check.matches) {
         detailWarning = `The AI wasn't sure your details match the photo (it sees: ${check.observed || 'something else'}). Double-check the product name and packaging type.`;
@@ -265,15 +283,12 @@ export async function POST(request: NextRequest) {
     // A rejected claim (429) keeps its row — the attempt was made.
     const claim = await claimAttemptWithId(userId, 'scan', 'scans', null, scanCap);
     if (claim.overCap) {
-      return NextResponse.json(
-        {
+      return { status: 429, body: {
           success: false,
           error: user.isAnonymous
             ? 'Daily scan limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
             : 'Daily scan limit reached (30). Try again tomorrow.',
-        },
-        { status: 429 },
-      );
+        } };
     }
 
     // Honest degradation note: when vision was down and the scan was
@@ -343,7 +358,7 @@ export async function POST(request: NextRequest) {
         console.error('Failed scan could not be recorded in History:', failedInsertErr);
       }
       if (failedProfileError) console.error('Profile upsert error:', failedProfileError);
-      return NextResponse.json({
+      return { status: 500, body: {
         success: false,
         // Surface the real reason instead of a generic failure: the
         // frontend previously showed only "Scan failed" for every 500.
@@ -353,7 +368,7 @@ export async function POST(request: NextRequest) {
         // The History row for this attempt, when one was recorded:
         // the scan page links to it so the user can retry from there.
         failedScanId,
-      }, { status: 500 });
+      } };
     }
 
     const { imageUrl, imageUploadError } = await uploadPromise;
@@ -446,7 +461,7 @@ export async function POST(request: NextRequest) {
       scanId = `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     }
 
-    return NextResponse.json({
+    return { status: 200, body: {
       success: true,
       scanId: scanId,
       data: coordinatorResult.data,
@@ -463,6 +478,48 @@ export async function POST(request: NextRequest) {
       imageUploadError,
       detailWarning,
       visionFallback,
+    } };
+    };
+
+    // Stream the scan: step events as the coordinator reports
+    // them, then the runScan answer as the final event. A send
+    // that fails means the client left (e.g. the 55s timeout) —
+    // swallow it so the scan still runs to completion server-side
+    // and saves exactly as a plain request would.
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        const send = (event: unknown) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          } catch {
+            // Client disconnected; keep running.
+          }
+        };
+        try {
+          const { status, body } = await runScan((step) => send({ step }));
+          send({ done: true, status, body });
+        } catch (streamError) {
+          // An unexpected failure mid-stream must not leave the
+          // client hanging on the spinner: answer as a 500 final
+          // event, the same shape as the old JSON error.
+          console.error('Scan stream error:', streamError);
+          send({ done: true, status: 500, body: { success: false, error: 'Something went wrong. Please try again.' } });
+        }
+        try {
+          controller.close();
+        } catch {
+          // Already closed.
+        }
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      },
     });
 
   } catch (error) {

@@ -28,6 +28,15 @@ export interface ManualScanInput {
   label_text?: string;
 }
 
+// The coordinator's real stages, reported to the caller as they
+// start — the scan page shows them while the analysis runs, so a
+// long scan says what it is doing instead of one generic line.
+// Only stages that actually run are reported: research is a local
+// calculation that finishes instantly alongside DIY, so it has no
+// step of its own, and vision is skipped entirely when manual
+// details are supplied.
+export type ScanStep = 'identifying' | 'ideas';
+
 /**
  * Free-plan fallback: when the caller supplies a product name and a
  * packaging type, Vision AI is skipped entirely. This keeps scans working
@@ -51,6 +60,10 @@ export async function runCoordinatorAgent(
   // steps' timeouts added up to ~145s and Vercel killed the scan
   // mid-flight. Vision and DIY clamp their attempts to it.
   deadlineMs?: number,
+  // Called as each real stage starts, so the caller can report
+  // progress it actually knows. Optional: the retry route does not
+  // stream, so it passes nothing.
+  onStep?: (step: ScanStep) => void,
 ): Promise<CoordinatorResult> {
   const startTime = Date.now();
   const errors: string[] = [];
@@ -86,6 +99,7 @@ export async function runCoordinatorAgent(
     } else {
       // Step 1: Vision Agent
       console.log('Coordinator: Running Vision Agent...');
+      onStep?.('identifying');
       const { result: visionResult, error: visionError } = await runVisionAgent(imageBase64, deadlineMs);
 
       if (visionError || !visionResult) {
@@ -150,7 +164,11 @@ export async function runCoordinatorAgent(
 
     // Step 2 & 3: Run Research and DIY agents in PARALLEL for speed
     console.log('Coordinator: Running Research and DIY Agents in parallel...');
-    
+    // Research is a local calculation that finishes instantly; the
+    // long pole here is the DIY agent's AI call, so that is the
+    // step the user sees.
+    onStep?.('ideas');
+
     const [researchResult, diyResult] = await Promise.all([
       runResearchAgent(partialData.detected_materials!, partialData.packaging_type!),
       runDIYAgent(partialData.packaging_type!, partialData.detected_materials!, deadlineMs),

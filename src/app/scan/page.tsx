@@ -14,11 +14,65 @@ import { pickProductNameFromLabel, hasReadableLabelText, readableLabelLines } fr
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
 import UserMenu from '@/components/UserMenu';
 
+// The scan's real stages, as the server reports them — the same
+// words the coordinator emits, plus 'saving' for the claim + save
+// after the analysis. The page shows one of these while the scan
+// runs; nothing is timed or guessed, so a step only ever appears
+// once the server has actually started it.
+type ScanStep = 'identifying' | 'ideas' | 'saving';
+const SCAN_STEP_MESSAGES: Record<ScanStep, string> = {
+  identifying: 'Identifying packaging…',
+  ideas: 'Generating DIY ideas…',
+  saving: 'Saving your scan…',
+};
+
+// Read a scan progress stream: `data: {"step": ...}` events while
+// the analysis runs, then a final `data: {"done": true, "status",
+// "body"}` event carrying the scan's answer. Returns the final
+// status + body; each step is reported to the caller as it arrives.
+// A stream that ends without a final event (server cut off) is a
+// plain failure, not a silent hang. The body is untyped JSON, the
+// same boundary as readApiJson.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function readScanStream(response: Response, onStep: (step: ScanStep) => void): Promise<{ status: number; body: any }> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('The scan response could not be read. Please try again.');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary !== -1) {
+      const chunk = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      for (const line of chunk.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        let event: { step?: ScanStep; done?: boolean; status?: number; body?: unknown };
+        try {
+          event = JSON.parse(line.slice(5).trim());
+        } catch {
+          continue;
+        }
+        if (event.step) onStep(event.step);
+        if (event.done) return { status: event.status ?? 500, body: event.body };
+      }
+      boundary = buffer.indexOf('\n\n');
+    }
+  }
+  throw new Error('The scan ended before it finished. Please try again.');
+}
+
 export default function ScanPage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isScanning, setIsScanning] = useState(false);
+  // The stage the server says the scan is in, when it has said
+  // one: null until the first step event arrives, and the generic
+  // line shows until then.
+  const [scanStep, setScanStep] = useState<ScanStep | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [showCamera, setShowCamera] = useState(false);
@@ -511,6 +565,7 @@ export default function ScanPage() {
     // a plain message if both free options fail.
     setIsScanning(true);
     setError(null);
+    setScanStep(null);
     setDetailMismatch(null);
     setScanFailed(false);
     setFailedScanId(null);
@@ -571,9 +626,23 @@ export default function ScanPage() {
         }),
       });
 
-      const result = await readApiJson(response);
+      // The scan streams: step events while it runs, then the
+      // answer as the final event. Early failures (bad image, caps)
+      // still come back as plain JSON. Either way the code below
+      // sees the same { ok, result } pair.
+      let ok: boolean;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let result: any;
+      if (response.headers.get('content-type')?.includes('text/event-stream')) {
+        const streamed = await readScanStream(response, (step) => setScanStep(step));
+        ok = streamed.status >= 200 && streamed.status < 300;
+        result = streamed.body;
+      } else {
+        ok = response.ok;
+        result = await readApiJson(response);
+      }
 
-      if (!response.ok) {
+      if (!ok) {
         // Confident detail mismatch: stay on the photo with the
         // details form, and show what the AI actually sees so the
         // user can correct the details or retake the photo.
@@ -632,6 +701,11 @@ export default function ScanPage() {
       // the photo is still here and nothing was lost.
       if ((err as Error).name === 'AbortError') {
         setError('The analysis took too long — your photo is still here. Try again.');
+      } else if (err instanceof TypeError) {
+        // The request never reached the server (offline, or the
+        // connection dropped mid-scan): the browser's own words for
+        // that are "Failed to fetch", which says nothing useful.
+        setError("We couldn't connect. Your photo is still here. Try again.");
       } else {
         setError((err as Error).message);
       }
@@ -738,7 +812,7 @@ export default function ScanPage() {
               </svg>
             </div>
             <h2 className="text-xl font-bold text-gray-900 mb-2">Analyzing your product...</h2>
-            <p className="text-gray-600">Our AI agents are examining the packaging materials and generating upcycling ideas.</p>
+            <p className="text-gray-600">{scanStep ? SCAN_STEP_MESSAGES[scanStep] : 'Our AI agents are examining the packaging materials and generating upcycling ideas.'}</p>
           </div>
         ) : showCamera ? (
           // Camera View
