@@ -204,7 +204,7 @@ src/
     verify/       verify-challenge, verify-prompts
     backup/       backup-auth, zip-stream
     data/         supabase, storage
-    ai.ts (unused stub), diy-continue.ts, use-modal-focus.ts
+    diy-continue.ts, use-modal-focus.ts
 docs/
   third-party-review.md   Terms check for Supabase, Gemini, Groq, Google Sign-In
   screenshots/            Screenshots from the live demo
