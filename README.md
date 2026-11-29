@@ -69,7 +69,7 @@ The database and the stored photos are backed up weekly, encrypted with age. Two
 
 ## Screenshots
 
-Captured from the live demo. The screenshots below predate the 18+ and consent UI added on 26 November 2026 — the scan screen now also shows the age and photo-consent checkboxes (see `docs/screenshots/scan-consent.png` above, to be added).
+Captured from the live demo on 29 November 2026. The scan screen shows the 18+ and photo-consent checkboxes (see `docs/screenshots/scan-consent.png` above).
 
 **Welcome**
 
