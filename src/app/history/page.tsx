@@ -79,16 +79,17 @@ export default function HistoryPage() {
   const [isLoadingMore, setIsLoadingMore] = useState<'scans' | 'actions' | null>(null);
   const [activeTab, setActiveTab] = useState<'scans' | 'projects' | 'pending'>('projects');
   // Every delete on this page asks first, in one shared popup — a
-  // single scan, a single project, delete-all, or ending a pending
-  // verification. The popup's detail lines come from the row, so
-  // the user sees what else goes away (linked project, points)
-  // before anything is deleted.
+  // single scan, a single project, delete-all, ending a pending
+  // verification, or ending a chosen DIY. The popup's detail lines
+  // come from the row, so the user sees what else goes away
+  // (linked project, points) before anything is deleted.
   type PendingDelete =
     | { kind: 'scan'; id: string }
     | { kind: 'project'; id: string }
     | { kind: 'all-scans' }
     | { kind: 'all-projects' }
-    | { kind: 'end-pending'; id: string };
+    | { kind: 'end-pending'; id: string }
+    | { kind: 'end-project'; id: string };
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingAll, setDeletingAll] = useState<'scans' | 'projects' | null>(null);
@@ -227,6 +228,15 @@ export default function HistoryPage() {
   // scan falls back to its chosen DIY (Incomplete) and can be
   // retried or re-chosen from there.
   const handleEndPending = async (id: string) => {
+    setPendingDelete(null);
+    await handleDelete('project', id);
+  };
+
+  // "End project" on a chosen-but-unfinished DIY: drop the choice
+  // (delete the diy_selected action, 0 points) while the scan
+  // stays. The scan falls back to no DIY yet, so "Add DIY" offers
+  // the stored ideas again.
+  const handleEndProject = async (id: string) => {
     setPendingDelete(null);
     await handleDelete('project', id);
   };
@@ -437,6 +447,18 @@ export default function HistoryPage() {
           busy: deletingId === pendingDelete.id,
           onConfirm: () => handleEndPending(pendingDelete.id),
         };
+      case 'end-project': {
+        const action = (data?.actions || []).find((a) => a.id === pendingDelete.id);
+        return {
+          lines: [
+            `End "${action?.project_title || 'this project'}"?`,
+            'The scan stays in your history — you can pick a DIY for it again later.',
+          ],
+          confirmLabel: 'Yes, end it',
+          busy: deletingId === pendingDelete.id,
+          onConfirm: () => handleEndProject(pendingDelete.id),
+        };
+      }
     }
   })();
 
@@ -444,7 +466,7 @@ export default function HistoryPage() {
     <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 pb-6">
       {deleteModal && (
         <ConfirmModal
-          title="Are you sure you want to delete?"
+          title={pendingDelete?.kind === 'end-project' ? 'End this project?' : 'Are you sure you want to delete?'}
           lines={deleteModal.lines}
           confirmLabel={deleteModal.confirmLabel}
           busy={deleteModal.busy}
@@ -809,6 +831,16 @@ export default function HistoryPage() {
                         {addDiyId === scan.id ? 'Loading…' : (<>{swapIcon} Choose again</>)}
                       </button>
                     )}
+                    {diy.status === 'selected' && diy.selectedAction && (
+                      <button
+                        onClick={() => { const id = diy.selectedAction?.id; if (id) setPendingDelete({ kind: 'end-project', id }); }}
+                        className={deleteButtonClass}
+                        title="End this project — the scan stays"
+                      >
+                        {xIcon}
+                        End project
+                      </button>
+                    )}
                   </div>
                 </div>
                 );
@@ -983,14 +1015,25 @@ export default function HistoryPage() {
                           </button>
                         )}
                       </span>
-                      <button
-                        onClick={() => setPendingDelete({ kind: 'project', id: action.id })}
-                        className={deleteButtonClass}
-                        title="Delete this project"
-                      >
-                        {trashIcon}
-                        Delete
-                      </button>
+                      {isSelected ? (
+                        <button
+                          onClick={() => setPendingDelete({ kind: 'end-project', id: action.id })}
+                          className={deleteButtonClass}
+                          title="End this project — the scan stays"
+                        >
+                          {xIcon}
+                          End project
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => setPendingDelete({ kind: 'project', id: action.id })}
+                          className={deleteButtonClass}
+                          title="Delete this project"
+                        >
+                          {trashIcon}
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

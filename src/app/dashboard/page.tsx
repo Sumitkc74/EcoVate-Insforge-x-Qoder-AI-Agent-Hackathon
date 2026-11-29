@@ -18,12 +18,15 @@ import {
 } from '@/lib/client-auth';
 import LeafLogo from '@/components/LeafLogo';
 import UserMenu from '@/components/UserMenu';
+import ConfirmModal from '@/components/ConfirmModal';
 import {
+  deleteButtonClass,
   primaryButtonClass,
   secondaryButtonClass,
   uploadIcon,
   swapIcon,
   plusIcon,
+  xIcon,
 } from '@/components/action-buttons';
 import {
   getScanDiyState,
@@ -67,6 +70,12 @@ export default function DashboardPage() {
   const [continueData, setContinueData] = useState<{ scans: DiyScanLike[]; actions: DiyActionLike[] } | null>(null);
   const [addDiyId, setAddDiyId] = useState<string | null>(null);
   const [diyError, setDiyError] = useState<string | null>(null);
+  // Ending a chosen-but-unfinished DIY from Continue: the same
+  // confirm popup as History, then the choice is dropped (the scan
+  // stays, "Add DIY" offers it again).
+  const [pendingEnd, setPendingEnd] = useState<{ id: string; title: string } | null>(null);
+  const [endingId, setEndingId] = useState<string | null>(null);
+  const [endError, setEndError] = useState<string | null>(null);
   // This guest's own daily use, from the dashboard API (guests
   // only): scans and verifications are separate caps of 2 each.
   const [guestUsage, setGuestUsage] = useState<{ scans: number; verifications: number } | null>(null);
@@ -199,11 +208,36 @@ export default function DashboardPage() {
     }
   };
 
+  // "End project" on a chosen-but-unfinished DIY: drop the choice
+  // (delete the diy_selected action, 0 points) while the scan
+  // stays. Same call History uses; refresh so the card leaves
+  // Continue and the scan comes back as "Add DIY".
+  const handleEndProject = async () => {
+    if (!pendingEnd) return;
+    setEndingId(pendingEnd.id);
+    setEndError(null);
+    try {
+      const response = await authedFetch('/api/history', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'project', id: pendingEnd.id }),
+      });
+      const result = await readApiJson(response);
+      if (!response.ok) throw new Error(result.error || 'Could not end this project');
+      setPendingEnd(null);
+      await checkAuth();
+    } catch (e) {
+      setEndError((e as Error).message);
+    } finally {
+      setEndingId(null);
+    }
+  };
+
   // Scans to pick back up: a DIY chosen but not completed, or just
   // scanned with no DIY yet. Most recent first, max 5.
   const continueItems = (() => {
     if (!continueData) return [];
-    const items: { key: string; scanId: string; title: string; subtitle: string; cta: string; onClick: () => void; onChooseAgain?: () => void }[] = [];
+    const items: { key: string; scanId: string; title: string; subtitle: string; cta: string; onClick: () => void; onChooseAgain?: () => void; onEndProject?: () => void }[] = [];
     for (const scan of continueData.scans) {
       const diy = getScanDiyState(scan.id, continueData.actions);
       if (diy.status === 'selected' && diy.selectedAction) {
@@ -221,6 +255,7 @@ export default function DashboardPage() {
             estimatedCo2Saved: sel.estimated_co2_saved,
           })),
           onChooseAgain: () => handleAddDiy(scan, true),
+          onEndProject: () => setPendingEnd({ id: sel.id, title: sel.project_title || scan.product_name }),
         });
       }
     }
@@ -249,6 +284,19 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100">
+      {pendingEnd && (
+        <ConfirmModal
+          title="End this project?"
+          lines={[
+            `End "${pendingEnd.title}"?`,
+            'The scan stays in your history — you can pick a DIY for it again later.',
+          ]}
+          confirmLabel="Yes, end it"
+          busy={endingId === pendingEnd.id}
+          onConfirm={handleEndProject}
+          onCancel={() => setPendingEnd(null)}
+        />
+      )}
       {/* Header: logo + name on the left, signed-in user on the right.
           Tapping the name opens a dropdown with Sign out. */}
       <header className="bg-white shadow-sm">
@@ -363,6 +411,9 @@ export default function DashboardPage() {
             {diyError && (
               <p className="text-sm text-red-600 mb-3">Could not load DIY ideas: {diyError}</p>
             )}
+            {endError && (
+              <p className="text-sm text-red-600 mb-3">Could not end the project: {endError}</p>
+            )}
             <div className="space-y-3">
               {continueItems.map((item) => (
                 <div key={item.key} className="flex items-center space-x-3 rounded-xl bg-gray-50 px-3 py-3">
@@ -388,6 +439,16 @@ export default function DashboardPage() {
                         className={secondaryButtonClass}
                       >
                         {addDiyId === item.scanId ? 'Loading…' : (<>{swapIcon} Choose again</>)}
+                      </button>
+                    )}
+                    {item.onEndProject && (
+                      <button
+                        onClick={item.onEndProject}
+                        className={deleteButtonClass}
+                        title="End this project — the scan stays"
+                      >
+                        {xIcon}
+                        End project
                       </button>
                     )}
                   </span>
