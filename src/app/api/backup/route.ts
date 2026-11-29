@@ -13,37 +13,24 @@
  * download uses this token; there is no browser UI for it.
  *
  * The dump covers the database rows only. The photo files
- * themselves live in the private user-uploads bucket and need a
- * separate storage export to be fully safe.
+ * themselves live in the private user-uploads bucket and are
+ * exported by the companion route GET /api/backup/photos.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/supabase';
 import { assertServiceKey, handleRouteError } from '@/lib/server-auth';
+import { backupTokenMatches } from '@/lib/backup-auth';
 import { storageKeyFromUrl } from '@/lib/storage';
 
 export const runtime = 'edge';
 
 const TABLES = ['users', 'scans', 'user_actions', 'usage_attempts'] as const;
 
-// Constant-time compare so the timing does not reveal how many
-// leading characters matched. (No node:crypto here: this route
-// runs on the edge runtime.)
-function tokenMatches(provided: string | null): boolean {
-  const expected = process.env.BACKUP_TOKEN;
-  if (!expected || !provided) return false;
-  let diff = provided.length ^ expected.length;
-  const len = Math.max(provided.length, expected.length);
-  for (let i = 0; i < len; i++) {
-    diff |= (provided.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
-  }
-  return diff === 0;
-}
-
 export async function GET(request: NextRequest) {
   try {
     assertServiceKey();
-    if (!tokenMatches(request.headers.get('x-backup-token'))) {
+    if (!backupTokenMatches(request.headers.get('x-backup-token'))) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
