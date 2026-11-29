@@ -23,7 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage } from '@/lib/supabase';
 import { verifyChallengeWithGroq, verifyMatchWithGroq, ChallengeVerdict } from '@/lib/groq-vision';
 import { matchAsk } from '@/lib/verify-prompts';
-import { uploadImage, storageKeyFromUrl } from '@/lib/storage';
+import { uploadImage, storageKeyFromUrl, imageUrlForDisplay } from '@/lib/storage';
 import {
   assertServiceKey,
   requireUser,
@@ -484,7 +484,11 @@ export async function POST(request: NextRequest) {
       feedback,
       verificationUnavailable,
       impactScore,
-      imageUrl,
+      // Sign the photo URL for the response: uploadImage returns the
+      // unsigned proxy URL, which the proxy 404s even for the owner.
+      // The row above keeps the unsigned URL — History signs it at
+      // read time — so only the response is signed here.
+      imageUrl: await imageUrlForDisplay(imageUrl),
     });
   } catch (error) {
     return handleRouteError(error, 'Verification API error:');
