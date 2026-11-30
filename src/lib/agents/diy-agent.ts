@@ -46,7 +46,7 @@ For each idea, provide:
 7. Tools needed (besides the packaging itself), e.g. scissors, glue gun, paintbrush — an empty list when no tools are needed
 8. Photo tips for verifying the finished project: 2-3 short tips naming what must be visible in the verification photo — the key parts of this project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention the handwritten code: the app already explains that separately.
 
-Every step may only use the packaging itself and items from that idea's own materials_needed and tools_needed lists — never name a supply in a step that is not in those lists. A step that is purely decorative (it only makes the project look nicer) must end with (optional).
+Every step may only use the packaging itself and items from that idea's own materials_needed and tools_needed lists — never name a supply in a step that is not in those lists. A step that is purely decorative (it only makes the project look nicer) must end with (optional). List each item once: a tool goes only in tools_needed, never in materials_needed.
 
 Think step by step about each idea and make them practical and appealing.
 
@@ -187,11 +187,21 @@ function labelOptionalSteps(materials: string[], tools: string[], steps: string[
 export function validateIdeas(ideas: unknown): DIYIdea[] | null {
   if (!Array.isArray(ideas) || ideas.length === 0) return null;
   return (ideas as Record<string, unknown>[]).map((idea) => {
-    const materialsNeeded: string[] = Array.isArray(idea.materials_needed)
-      ? (idea.materials_needed as unknown[]).filter((m): m is string => typeof m === 'string' && m.trim() !== '')
-      : [];
     const toolsNeeded: string[] = Array.isArray(idea.tools_needed)
       ? (idea.tools_needed as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      : [];
+    // A tool listed under both headings shows up twice on the
+    // project page (supplies list and tools list) and pollutes the
+    // supplies picker, which ranks on materials only. The prompts
+    // now say to list each item once; the backstop drops a materials
+    // entry that exactly matches a tools entry (same words, ignoring
+    // case and surrounding space) — the item stays listed, under
+    // tools. Exact match only: a near-miss like "drill bit" next to
+    // "drill" is left alone, since string matching cannot tell a
+    // real material from a tool variant.
+    const toolNames = new Set(toolsNeeded.map((t) => t.trim().toLowerCase()));
+    const materialsNeeded: string[] = Array.isArray(idea.materials_needed)
+      ? (idea.materials_needed as unknown[]).filter((m): m is string => typeof m === 'string' && m.trim() !== '' && !toolNames.has(m.trim().toLowerCase()))
       : [];
     const steps: string[] = Array.isArray(idea.steps)
       ? (idea.steps as unknown[]).filter((s): s is string => typeof s === 'string' && s.trim() !== '')
