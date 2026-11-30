@@ -9,7 +9,7 @@
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
-import { allSupplies, filterAndRankIdeas, filtersActive, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
+import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl } from '@/lib/diy-continue';
 import UserMenu from '@/components/UserMenu';
@@ -32,16 +32,35 @@ function ResultsContent() {
   const [scanData, setScanData] = useState<ScanResult | null>(null);
   const [scanId, setScanId] = useState<string>('');
   const [selectedDIY, setSelectedDIY] = useState<DIYIdea | null>(null);
+  // Write the current query params back with a change applied:
+  // replace, not push — a filter or tab change is not a new page
+  // in history. Other params (scanId, data) are preserved, so a
+  // refresh keeps the filters and the tab too.
+  const replaceUrlParams = (mutate: (params: URLSearchParams) => void) => {
+    const params = new URLSearchParams(searchParams.toString());
+    mutate(params);
+    router.replace(`/results?${params.toString()}`);
+  };
+  const updateActiveTab = (tab: 'details' | 'impact' | 'diy') => {
+    setActiveTab(tab);
+    replaceUrlParams((params) => {
+      if (tab === 'details') params.delete('tab');
+      else params.set('tab', tab);
+    });
+  };
   // "Use what I have" filters (DIY tab): time budget, no extra
   // supplies, no cutting. Applied client-side to the scan's own
   // ideas. A fitted refresh re-asks the AI with the constraints in
   // the prompt (see handleGenerateFittingIdeas), then still filters
   // the returned batch. Changing a filter clears the selection, so
   // Start Project can never point at an idea the filter just hid.
-  const [diyFilters, setDiyFilters] = useState<DiyFilters>({ maxMinutes: null, noExtraSupplies: false, noCutting: false });
+  // Filters start from the URL, so going back from /project or
+  // /verify restores them; every change writes them back.
+  const [diyFilters, setDiyFilters] = useState<DiyFilters>(() => filtersFromSearchParams(searchParams));
   const updateDiyFilters = (next: DiyFilters) => {
     setDiyFilters(next);
     setSelectedDIY(null);
+    replaceUrlParams((params) => applyFiltersToSearchParams(params, next));
   };
   // Supplies the user already owns, ticked in the picker below.
   // Remembered in this browser only (localStorage), not on the
@@ -128,8 +147,11 @@ function ResultsContent() {
       setScanErrors([]);
     }
     // Deep link from History / dashboard "Add DIY": open on the DIY tab.
-    if (searchParams.get('tab') === 'diy') {
-      setActiveTab('diy');
+    // The tab also rides in the URL on every switch, so going back
+    // from /project or /verify restores the tab the user was on.
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'diy' || tabParam === 'impact') {
+      setActiveTab(tabParam);
     }
     // Signed-in user for the header menu (name + Sign out dropdown).
     getCurrentIdentity().then((identity) => {
@@ -348,7 +370,7 @@ function ResultsContent() {
               role="tab"
               aria-selected={activeTab === 'details'}
               aria-controls="panel-details"
-              onClick={() => setActiveTab('details')}
+              onClick={() => updateActiveTab('details')}
               className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'details'
                   ? 'text-green-700 border-b-2 border-green-700 bg-green-50'
@@ -362,7 +384,7 @@ function ResultsContent() {
               role="tab"
               aria-selected={activeTab === 'impact'}
               aria-controls="panel-impact"
-              onClick={() => setActiveTab('impact')}
+              onClick={() => updateActiveTab('impact')}
               className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'impact'
                   ? 'text-green-700 border-b-2 border-green-700 bg-green-50'
@@ -376,7 +398,7 @@ function ResultsContent() {
               role="tab"
               aria-selected={activeTab === 'diy'}
               aria-controls="panel-diy"
-              onClick={() => setActiveTab('diy')}
+              onClick={() => updateActiveTab('diy')}
               className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'diy'
                   ? 'text-green-700 border-b-2 border-green-700 bg-green-50'

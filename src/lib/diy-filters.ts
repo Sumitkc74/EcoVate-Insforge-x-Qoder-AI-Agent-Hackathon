@@ -159,6 +159,31 @@ export function rankIdeasWithSupplies(ideas: DIYIdea[], ownedSupplies: string[])
   });
 }
 
+// URL persistence for the results page: the filters live in the
+// query string, so going back from /project or /verify restores
+// them instead of resetting to Any time. Param names match the
+// ones the fitted-generation route reads, so the URL and the
+// refresh request agree on what "active" means.
+export function filtersFromSearchParams(params: URLSearchParams): DiyFilters {
+  const raw = params.get('maxMinutes');
+  const n = raw === null ? NaN : Number(raw);
+  const maxMinutes = Number.isFinite(n) ? Math.min(240, Math.max(5, Math.round(n))) : null;
+  return {
+    maxMinutes,
+    noExtraSupplies: params.get('noSupplies') === '1',
+    noCutting: params.get('noCutting') === '1',
+  };
+}
+
+export function applyFiltersToSearchParams(params: URLSearchParams, filters: DiyFilters): void {
+  if (filters.maxMinutes !== null) params.set('maxMinutes', String(filters.maxMinutes));
+  else params.delete('maxMinutes');
+  if (filters.noExtraSupplies) params.set('noSupplies', '1');
+  else params.delete('noSupplies');
+  if (filters.noCutting) params.set('noCutting', '1');
+  else params.delete('noCutting');
+}
+
 export function filterAndRankIdeas(
   ideas: DIYIdea[],
   filters: DiyFilters,
