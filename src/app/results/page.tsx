@@ -682,14 +682,17 @@ function ResultsContent() {
                           })}
                         </div>
                         <p className="text-xs text-gray-500 mt-2">
-                          {suppliesSynced === null
-                            ? 'Remembered in this browser.'
-                            : suppliesSynced && isGuest === false
-                              ? 'Saved to your account — your picks follow you across devices.'
-                              : suppliesSynced
-                                ? 'Saved to your guest account in this browser.'
-                                : 'Saved in this browser.'}
-                          {' '}Ideas needing the fewest things you don&apos;t have come first.
+                          {suppliesSynced !== null && (
+                            <>
+                              {suppliesSynced && isGuest === false
+                                ? 'Saved to your account — your picks follow you across devices.'
+                                : suppliesSynced
+                                  ? 'Saved to your guest account in this browser.'
+                                  : 'Saved in this browser.'}
+                              {' '}
+                            </>
+                          )}
+                          Ideas needing the fewest things you don&apos;t have come first.
                         </p>
                       </div>
                     )}
