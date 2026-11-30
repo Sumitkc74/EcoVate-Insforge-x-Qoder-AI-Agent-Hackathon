@@ -61,7 +61,7 @@ export function constraintsPromptNote(filters: DiyFilters): string {
     lines.push('Use only the packaging itself: every idea must have an empty materials_needed list.');
   }
   if (filters.noCutting) {
-    lines.push('No cutting tools: no scissors, knife, cutter, saw, or blade in tools_needed.');
+    lines.push('No cutting tools: no scissors, knife, cutter, saw, or blade in tools_needed — but do list any other tools the project needs, so the tools list is not left empty.');
   }
   if (lines.length === 0) return '';
   return ` The user only wants ideas that fit what they have:\n${lines.map((line) => `- ${line}`).join('\n')}`;

@@ -33,9 +33,10 @@ function ResultsContent() {
   const [selectedDIY, setSelectedDIY] = useState<DIYIdea | null>(null);
   // "Use what I have" filters (DIY tab): time budget, no extra
   // supplies, no cutting. Applied client-side to the scan's own
-  // ideas — the AI is never re-asked. Changing a filter clears the
-  // selection, so Start Project can never point at an idea the
-  // filter just hid.
+  // ideas. A fitted refresh re-asks the AI with the constraints in
+  // the prompt (see handleGenerateFittingIdeas), then still filters
+  // the returned batch. Changing a filter clears the selection, so
+  // Start Project can never point at an idea the filter just hid.
   const [diyFilters, setDiyFilters] = useState<DiyFilters>({ maxMinutes: null, noExtraSupplies: false, noCutting: false });
   const updateDiyFilters = (next: DiyFilters) => {
     setDiyFilters(next);
@@ -155,6 +156,19 @@ function ResultsContent() {
   // the scan ran — and "Add DIY" later shows those same three.
   const [isRefreshingIdeas, setIsRefreshingIdeas] = useState(false);
   const [refreshIdeasError, setRefreshIdeasError] = useState<string | null>(null);
+  // A refresh (plain or fitted) replaces the stored set AND the
+  // ideas in the page URL: the results page reads its ideas from
+  // the URL data param, so without this, going back from /verify
+  // re-reads the original three and the refresh is lost. replace,
+  // not push — the refresh is not a new page in history.
+  const replaceIdeasInUrl = (nextIdeas: DIYIdea[]) => {
+    if (!scanData) return;
+    const next = { ...scanData, diy_ideas: nextIdeas };
+    setScanData(next);
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('data', JSON.stringify(next));
+    router.replace(`/results?${params.toString()}`);
+  };
   const handleRefreshIdeas = async () => {
     if (!scanId || scanId.startsWith('temp_')) return;
     setIsRefreshingIdeas(true);
@@ -165,7 +179,7 @@ function ResultsContent() {
       if (!response.ok || !result.success) {
         throw new Error(result.error || 'Could not load different ideas');
       }
-      setScanData((prev) => (prev ? { ...prev, diy_ideas: result.diyIdeas || [] } : prev));
+      replaceIdeasInUrl(result.diyIdeas || []);
       setSelectedDIY(null);
     } catch (e) {
       setRefreshIdeasError((e as Error).message);
@@ -196,7 +210,7 @@ function ResultsContent() {
       if (!response.ok || !result.success) {
         throw new Error(result.error || 'Could not load ideas that fit');
       }
-      setScanData((prev) => (prev ? { ...prev, diy_ideas: result.diyIdeas || [] } : prev));
+      replaceIdeasInUrl(result.diyIdeas || []);
       setSelectedDIY(null);
     } catch (e) {
       setRefreshIdeasError((e as Error).message);
