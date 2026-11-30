@@ -125,40 +125,46 @@ export default function DashboardPage() {
       // the callback normally moves it, this is the retry.
       if (!identity.isAnonymous) setLeftoverGuest(readAnonSession());
       
-      // Fetch user score from database. The session token goes in the
-      // header — the user id is never sent in the body anymore.
-      try {
-        const response = await authedFetch('/api/dashboard', {
-          method: 'POST',
-        });
-        const data = await readApiJson(response);
-        if (data.guestUsage) setGuestUsage(data.guestUsage);
-        if (typeof data.guestPoolExhausted === 'boolean') setGuestPoolExhausted(data.guestPoolExhausted);
-        if (data.profile) {
-          setUser(prev => prev ? { ...prev, sustainability_score: data.profile.sustainability_score || 0 } : null);
+      // Dashboard data and the leaderboard are independent: fetch
+      // both at once instead of one after the other, so a cold start
+      // is only paid once. Each half keeps its own error handling —
+      // the page never breaks because the bonus section failed, and
+      // each half still updates as soon as its own call resolves.
+      const dashboardTask = (async () => {
+        try {
+          const response = await authedFetch('/api/dashboard', {
+            method: 'POST',
+          });
+          const data = await readApiJson(response);
+          if (data.guestUsage) setGuestUsage(data.guestUsage);
+          if (typeof data.guestPoolExhausted === 'boolean') setGuestPoolExhausted(data.guestPoolExhausted);
+          if (data.profile) {
+            setUser(prev => prev ? { ...prev, sustainability_score: data.profile.sustainability_score || 0 } : null);
+          }
+          if (Array.isArray(data.recentScans) && Array.isArray(data.recentActions)) {
+            setContinueData({ scans: data.recentScans, actions: data.recentActions });
+          }
+        } catch (e) {
+          console.error('Failed to fetch dashboard data:', e);
         }
-        if (Array.isArray(data.recentScans) && Array.isArray(data.recentActions)) {
-          setContinueData({ scans: data.recentScans, actions: data.recentActions });
-        }
-      } catch (e) {
-        console.error('Failed to fetch dashboard data:', e);
-      }
-
-      // Leaderboard is a bonus section: never block or break the page if it fails.
-      try {
-        const leaderboardResponse = await fetch('/api/leaderboard');
-        const leaderboardData = await readApiJson(leaderboardResponse);
-        if (leaderboardResponse.ok && leaderboardData.success && Array.isArray(leaderboardData.leaderboard)) {
-          // The API returns the top 20; the list below shows the top
-          // five and scrolls the rest.
-          setLeaderboard(leaderboardData.leaderboard);
-        } else {
+      })();
+      const leaderboardTask = (async () => {
+        try {
+          const leaderboardResponse = await fetch('/api/leaderboard');
+          const leaderboardData = await readApiJson(leaderboardResponse);
+          if (leaderboardResponse.ok && leaderboardData.success && Array.isArray(leaderboardData.leaderboard)) {
+            // The API returns the top 20; the list below shows the top
+            // five and scrolls the rest.
+            setLeaderboard(leaderboardData.leaderboard);
+          } else {
+            setLeaderboardError(true);
+          }
+        } catch (e) {
+          console.error('Failed to fetch leaderboard:', e);
           setLeaderboardError(true);
         }
-      } catch (e) {
-        console.error('Failed to fetch leaderboard:', e);
-        setLeaderboardError(true);
-      }
+      })();
+      await Promise.allSettled([dashboardTask, leaderboardTask]);
     } catch (e) {
       router.push('/login');
     } finally {

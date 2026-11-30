@@ -112,6 +112,13 @@ function ProjectContent() {
       return;
     }
     (async () => {
+      // The checklist fetch is independent of the ideas fetch: start
+      // it now so it runs alongside, and process its answer once the
+      // idea is known. The .catch keeps a failed fetch from ever
+      // surfacing as an unhandled rejection.
+      const checklistPromise = authedFetch(`/api/project-checklist?scanId=${encodeURIComponent(id)}&projectTitle=${encodeURIComponent(title)}`)
+        .then((response) => readApiJson(response).then((result) => ({ response, result })))
+        .catch(() => null);
       try {
         const response = await authedFetch(`/api/diy-ideas?scanId=${encodeURIComponent(id)}`);
         const result = await readApiJson(response);
@@ -141,9 +148,10 @@ function ProjectContent() {
         // checks (another browser), otherwise the browser copy is
         // pushed up once. A missing table just leaves the browser
         // copy in place.
-        authedFetch(`/api/project-checklist?scanId=${encodeURIComponent(id)}&projectTitle=${encodeURIComponent(title)}`)
-          .then((response) => readApiJson(response).then((result) => ({ response, result })))
-          .then(({ response, result }) => {
+        checklistPromise
+          .then((checklist) => {
+            if (!checklist) return;
+            const { response, result } = checklist;
             if (!response.ok || !result.success) return;
             if (!result.serverAvailable) {
               setChecklistSynced(false);
