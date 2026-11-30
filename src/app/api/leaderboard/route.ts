@@ -35,7 +35,7 @@ interface LeaderboardUser {
 
 // The board changes only when someone completes a DIY project, so
 // a 60-second cache is plenty — without it every dashboard load
-// re-sums every user's actions. The response is identical
+// re-reads the whole user_actions table. The response is identical
 // for every viewer (public by design, emails stripped), so it is
 // safe to cache in memory and at the edge. A fresh completion shows
 // up within a minute.
@@ -67,15 +67,17 @@ export async function GET(request: NextRequest) {
     // users' actions, so a missing service key is a 503, not a
     // silent empty board.
     assertServiceKey();
-    // Scores are derived, never stored: the database sums each
-    // user's History actions into one grouped row per user, so the
-    // full actions table is never read into memory. The
-    // users.sustainability_score column is not read — it is a stale
-    // cache (a scan once reset it to 0) and a number in it can exist
-    // with no history behind it. The service client is needed here
-    // because the anon client cannot read other users' actions. The
-    // two reads are independent, so they run together instead of one
-    // after the other.
+    // Scores are derived, never stored: add up each user's History
+    // actions. The users.sustainability_score column is not read —
+    // it is a stale cache (a scan once reset it to 0) and a number
+    // in it can exist with no history behind it. The service client
+    // is needed here because the anon client cannot read other
+    // users' actions. The two reads are independent, so they run
+    // together instead of one after the other.
+    //
+    // NOTE: a grouped aggregate (user_id, impact_score.sum()) was
+    // tried here and the live route 500'd on it, so the summing is
+    // back in JS. The dashboard's plain (ungrouped) sum() works.
     const [{ data: allUsers, error: usersError }, { data: allActions, error: actionsError }] =
       await Promise.all([
         serverDb
@@ -84,7 +86,7 @@ export async function GET(request: NextRequest) {
           .limit(100),
         serverDb
           .from('user_actions')
-          .select('user_id, impact_score.sum()'),
+          .select('user_id, impact_score'),
       ]);
 
     if (usersError) {
@@ -96,8 +98,8 @@ export async function GET(request: NextRequest) {
     }
 
     const pointsByUser = new Map<string, number>();
-    for (const row of (allActions || []) as Array<{ user_id: string; sum: number | null }>) {
-      pointsByUser.set(row.user_id, row.sum || 0);
+    for (const action of (allActions || []) as Array<{ user_id: string; impact_score: number }>) {
+      pointsByUser.set(action.user_id, (pointsByUser.get(action.user_id) || 0) + (action.impact_score || 0));
     }
 
     const topUsers = (allUsers || []).map((user: { id: string; email: string | null; name: string; avatar: string; created_at: string }) => ({
