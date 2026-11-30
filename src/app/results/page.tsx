@@ -11,6 +11,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, filterAndRankIdeas, filtersActive, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
+import { buildProjectUrl } from '@/lib/diy-continue';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
 
@@ -244,16 +245,16 @@ function ResultsContent() {
     }
   };
 
+  // Start Project opens the project page — materials, steps and
+  // checklist — the same page Upload later → Continue opens, not
+  // the verification screen: the instructions come first and the
+  // user opens verification from there when ready. The choice is
+  // still logged first, so the project shows on the dashboard as
+  // a Continue item either way.
   const handleStartProject = async () => {
     if (selectedDIY && scanData) {
       await logSelection(selectedDIY);
-      const queryParams = new URLSearchParams({
-        scanId,
-        projectTitle: selectedDIY.title,
-        packagingType: scanData.packaging_type,
-        estimatedCo2Saved: String(selectedDIY.estimated_co2_saved_kg),
-      });
-      router.push(`/verify?${queryParams.toString()}`);
+      router.push(buildProjectUrl({ scanId, projectTitle: selectedDIY.title }));
     }
   };
 
