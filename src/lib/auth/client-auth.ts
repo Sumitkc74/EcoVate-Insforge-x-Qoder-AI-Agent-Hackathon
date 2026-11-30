@@ -52,6 +52,29 @@ export function clearAnonSession(): void {
   }
 }
 
+// Start a fresh guest session in place — the recovery path when the
+// stored guest token is dead (the account was deleted by sign-out
+// or the 7-day expiry sweep, so every authed call 401s while the
+// client still believes it is signed in). Mirrors the login page's
+// guest sign-in: POST /api/anon-session, save the issued session.
+// The caller keeps whatever it was doing — a selected photo stays
+// selected, because the session lives outside the page state, and
+// the next authed call picks the new token up without a reload.
+export async function createGuestSession(name: string): Promise<AnonSession> {
+  const response = await fetch('/api/anon-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  const result = await readApiJson(response);
+  if (!response.ok || !result.token) {
+    throw new Error(result.error || 'Could not start a guest session');
+  }
+  const session: AnonSession = { userId: result.userId, token: result.token, name: result.name };
+  saveAnonSession(session);
+  return session;
+}
+
 // Keep the stored guest name in sync after a rename, so the header
 // shows the new name on the next page load too.
 export function updateAnonSessionName(name: string): void {

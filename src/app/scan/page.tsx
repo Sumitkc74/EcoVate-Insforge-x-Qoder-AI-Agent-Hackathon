@@ -8,7 +8,7 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
+import { getCurrentIdentity, authedFetch, readApiJson, createGuestSession, readAnonSession } from '@/lib/auth/client-auth';
 import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/vision/image-resize';
 import { pickProductNameFromLabel, hasReadableLabelText, readableLabelLines } from '@/lib/vision/pick-product-name';
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
@@ -82,6 +82,14 @@ export default function ScanPage() {
   // the photo is still here, so the preview offers a Retry button
   // that re-runs the analysis on the same photo — no re-upload.
   const [scanFailed, setScanFailed] = useState(false);
+  // The stored session was rejected by the server (a guest account
+  // deleted by sign-out or the 7-day sweep): every authed call 401s
+  // while the page still believes it is signed in. The error box
+  // below then offers a fresh guest session in place instead of a
+  // retry — retrying with a dead session just 401s again, and the
+  // photo stays selected either way.
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
   // The History row the server recorded for a failed analysis
   // (only on a server-side failure, not a timeout): the scan page
   // links to it so the user can retry from History later, after
@@ -435,7 +443,17 @@ export default function ScanPage() {
           }),
         });
         const result = await readApiJson(response);
-        if (!response.ok) throw new Error(result.error || 'The AI could not guess the material.');
+        if (!response.ok) {
+          // A dead guest session: the account behind the stored
+          // token is gone, so the guess 401s. Surface the recovery
+          // now, before Analyze fails the same way — the form just
+          // stays unfilled until the user continues as a guest.
+          if (response.status === 401) {
+            setSessionExpired(true);
+            setError('Your guest session ended. Continue as a guest below — your photo is still here.');
+          }
+          throw new Error(result.error || 'The AI could not guess the material.');
+        }
         if (!result.material && !result.packaging) return null;
         return { material: result.material || '', packaging: result.packaging || '' };
       } catch (err) {
@@ -582,7 +600,8 @@ export default function ScanPage() {
       // goes out in the header via authedFetch below.
       const identity = await getCurrentIdentity();
       if (!identity) {
-        throw new Error('Please log in again');
+        setSessionExpired(true);
+        throw new Error('Your session ended.');
       }
 
       // Convert file to base64 for the API
@@ -649,6 +668,14 @@ export default function ScanPage() {
       }
 
       if (!ok) {
+        // A dead session: the token was rejected (a guest account
+        // deleted by sign-out or the 7-day sweep). Retrying the
+        // scan just 401s again — the error box below offers a
+        // fresh guest session instead, with the photo still here.
+        if (response.status === 401) {
+          setSessionExpired(true);
+          throw new Error('Your session ended.');
+        }
         // Confident detail mismatch: stay on the photo with the
         // details form, and show what the AI actually sees so the
         // user can correct the details or retake the photo.
@@ -721,6 +748,28 @@ export default function ScanPage() {
       clearTimeout(timeoutId);
     }
   }, [selectedFile, router, productName, packagingType, materialsText, ocrText]);
+
+  // Recovery for a dead session: start a fresh guest session in
+  // place, keeping the name the guest already had, then re-run the
+  // auto-check so the form pre-fills again. The photo never left
+  // the page — the session lives outside the page state, and the
+  // new token is picked up by the next authed call without a reload.
+  // The user then taps Analyze as normal.
+  const handleContinueAsGuest = useCallback(async () => {
+    setIsRecovering(true);
+    setError(null);
+    try {
+      const staleName = readAnonSession()?.name || 'Guest';
+      await createGuestSession(staleName);
+      setSessionExpired(false);
+      setScanFailed(false);
+      await runAutoCheck();
+    } catch (err) {
+      setError((err as Error).message || 'Could not start a guest session');
+    } finally {
+      setIsRecovering(false);
+    }
+  }, [runAutoCheck]);
 
   // Reset selection
   const handleReset = useCallback(() => {
@@ -865,24 +914,46 @@ export default function ScanPage() {
               {error && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
                   <p className="text-sm text-red-600">{error}</p>
-                  {scanFailed && (
-                    <button
-                      type="button"
-                      onClick={handleScan}
-                      className={`${primaryButtonClass} mt-2 w-full justify-center`}
-                    >
-                      {retryIcon}
-                      Try again
-                    </button>
-                  )}
-                  {failedScanId && (
-                    <button
-                      type="button"
-                      onClick={() => router.push('/history')}
-                      className="mt-2 w-full text-sm font-semibold text-red-600 underline"
-                    >
-                      This attempt is saved in your History — view it there
-                    </button>
+                  {sessionExpired ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleContinueAsGuest}
+                        disabled={isRecovering}
+                        className={`${primaryButtonClass} mt-2 w-full justify-center`}
+                      >
+                        {isRecovering ? 'Starting a guest session…' : 'Continue as a guest'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => router.push('/login')}
+                        className="mt-2 w-full text-sm font-semibold text-red-600 underline"
+                      >
+                        Sign in instead
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {scanFailed && (
+                        <button
+                          type="button"
+                          onClick={handleScan}
+                          className={`${primaryButtonClass} mt-2 w-full justify-center`}
+                        >
+                          {retryIcon}
+                          Try again
+                        </button>
+                      )}
+                      {failedScanId && (
+                        <button
+                          type="button"
+                          onClick={() => router.push('/history')}
+                          className="mt-2 w-full text-sm font-semibold text-red-600 underline"
+                        >
+                          This attempt is saved in your History — view it there
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               )}
