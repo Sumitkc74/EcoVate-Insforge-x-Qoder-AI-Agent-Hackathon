@@ -98,26 +98,32 @@ async function getDashboardData(userId: string) {
     return [];
   };
 
-  // The score is derived, never stored: add up every action's points
-  // from History. The 20 most recent actions above are only for
-  // display, so the sum uses its own un-limited fetch — otherwise a
-  // user with more than 20 actions would lose points from the total.
-  // Nothing here reads users.sustainability_score: that column is a
-  // stale cache (a scan once reset it to 0), and a number in it can
-  // exist with no history behind it.
+  // The score is derived, never stored: the database adds up the
+  // user's points, so no action row is ever read into memory — the
+  // 20 most recent actions above are only for display. Nothing here
+  // reads users.sustainability_score: that column is a stale cache
+  // (a scan once reset it to 0), and a number in it can exist with
+  // no history behind it.
   const fetchScore = async (): Promise<{ totalImpact: number; completedProjects: number }> => {
     try {
-      const { data: scoreRows, error: scoreError } = await serverDb
-        .from('user_actions')
-        .select('action_type, impact_score')
-        .eq('user_id', userId);
-      if (!scoreError && scoreRows) {
-        const scored = scoreRows as Array<{ action_type: string; impact_score: number }>;
-        return {
-          totalImpact: scored.reduce((sum, a) => sum + (a.impact_score || 0), 0),
-          completedProjects: scored.filter(a => a.action_type === 'diy_completed').length,
-        };
-      }
+      const [{ data: sumRows, error: sumError }, { count: completedCount, error: countError }] = await Promise.all([
+        serverDb
+          .from('user_actions')
+          .select('impact_score.sum()')
+          .eq('user_id', userId),
+        serverDb
+          .from('user_actions')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_id', userId)
+          .eq('action_type', 'diy_completed'),
+      ]);
+      if (sumError) throw sumError;
+      if (countError) throw countError;
+      const sumValue = (sumRows as unknown as Array<{ sum: number | null }> | null)?.[0]?.sum;
+      return {
+        totalImpact: typeof sumValue === 'number' ? sumValue : 0,
+        completedProjects: typeof completedCount === 'number' ? completedCount : 0,
+      };
     } catch (e) {
       console.error('Score sum error:', e);
     }
