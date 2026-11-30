@@ -428,19 +428,19 @@ export default function DashboardPage() {
             )}
             <div className="space-y-3">
               {continueItems.map((item) => (
-                <div key={item.key} className="flex flex-wrap items-center gap-3 rounded-xl bg-gray-50 px-3 py-3">
-                  <div className="flex-1 min-w-0">
+                <div key={item.key} className="rounded-xl bg-gray-50 px-3 py-3">
+                  <div className="min-w-0">
                     <p className="font-medium text-gray-900 truncate">{item.title}</p>
                     <p className="text-sm text-gray-500 truncate">{item.subtitle}</p>
                   </div>
-                  {/* Buttons sit side by side on one line, like the
-                      History rows, instead of stacking as text links.
-                      The row and the button group both wrap: on a
-                      narrow screen four one-line buttons are wider
-                      than the card, and without wrapping they push
-                      the project name to zero width and spill out
-                      of the card. */}
-                  <span className="shrink-0 flex flex-wrap items-center gap-2">
+                  {/* Buttons on their own row below the text, not
+                      beside it: four one-line buttons are wider than
+                      the card on a phone, and a side-by-side row did
+                      not wrap — it squeezed the project name to
+                      nothing and spilled ~64 px past the card (live
+                      check, 29 Nov). Stacked, the group wraps inside
+                      the card width at any screen size. */}
+                  <span className="mt-2 flex flex-wrap items-center gap-2">
                     <button
                       onClick={item.onClick}
                       disabled={item.cta === 'Add DIY' && addDiyId === item.scanId}

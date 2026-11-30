@@ -22,7 +22,6 @@ import {
 import {
   generateChallengeCode,
   createChallengeToken,
-  CHALLENGE_TTL_SECONDS,
 } from '@/lib/verify/verify-challenge';
 
 export async function POST(request: NextRequest) {
@@ -87,12 +86,10 @@ export async function POST(request: NextRequest) {
     }
 
     const code = generateChallengeCode();
-    const { token, expiresAt } = await createChallengeToken(scanId, code);
+    const { token } = await createChallengeToken(scanId, code);
     return NextResponse.json({
       code,
       token,
-      expiresAt,
-      ttlSeconds: CHALLENGE_TTL_SECONDS,
     });
   } catch (error) {
     return handleRouteError(error, 'Challenge error:');

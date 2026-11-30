@@ -35,7 +35,7 @@ function VerifyLoading() {
   );
 }
 
-type Challenge = { code: string; token: string; expiresAt: number };
+type Challenge = { code: string; token: string };
 
 // Main verification component
 function VerifyContent() {
@@ -71,8 +71,9 @@ function VerifyContent() {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [photoConsent, setPhotoConsent] = useState(false);
 
-  // Challenge code for the points path: issued per attempt, good
-  // for 15 minutes. A retry always fetches a fresh one.
+  // Challenge code for the points path: issued per attempt, with no
+  // expiry — write it down whenever you are ready. A retry always
+  // fetches a fresh one.
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [challengeLoading, setChallengeLoading] = useState(false);
   const [challengeError, setChallengeError] = useState<string | null>(null);
@@ -171,7 +172,7 @@ function VerifyContent() {
       if (!response.ok) {
         throw new Error(data.error || 'Could not get a verification code');
       }
-      setChallenge({ code: data.code, token: data.token, expiresAt: data.expiresAt });
+      setChallenge({ code: data.code, token: data.token });
       return true;
     } catch (e) {
       setChallenge(null);
@@ -351,14 +352,6 @@ function VerifyContent() {
       const data = await readApiJson(response);
 
       if (!response.ok) {
-        // An expired code just needs a fresh one: fetch it, clear
-        // the photo (it cannot carry the new code) and say so.
-        if (data.codeExpired) {
-          await fetchChallenge();
-          setSelectedFile(null);
-          setPreviewImage(null);
-          setCaptureMode(null);
-        }
         throw new Error(data.error || 'Verification failed');
       }
 
@@ -626,7 +619,7 @@ function VerifyContent() {
           <div className="bg-white rounded-2xl shadow-lg p-6 mb-6 text-center">
             <p className="text-sm text-gray-600 mb-2">Your verification code — write it on paper and place it next to your finished project:</p>
             <p className="text-5xl font-mono font-bold tracking-[0.3em] text-gray-900 mb-2">{challenge.code}</p>
-            <p className="text-xs text-gray-500 mb-4">Good for 15 minutes. Each retry gets a fresh code.</p>
+            <p className="text-xs text-gray-500 mb-4">No time limit — write it down when you are ready. Each retry gets a fresh code.</p>
             <button
               onClick={fetchChallenge}
               disabled={challengeLoading}

@@ -217,17 +217,10 @@ export async function POST(request: NextRequest) {
     }
 
     // The challenge token is validated before any cap or AI work, so
-    // a bad or expired code burns no verification attempt. A retry
-    // always requests a fresh code, so an expired code just means
-    // getting a new one — the client does that from `codeExpired`.
+    // a bad code burns no verification attempt. A retry always
+    // requests a fresh code.
     const challenge = await validateChallengeToken(challengeToken as string, scanId);
     if (!challenge.ok) {
-      if (challenge.reason === 'expired') {
-        return NextResponse.json(
-          { error: 'Your code expired. Please get a fresh code and try again.', codeExpired: true },
-          { status: 400 },
-        );
-      }
       return NextResponse.json(
         { error: 'That code is not valid for this project. Please get a fresh code and try again.' },
         { status: 400 },
