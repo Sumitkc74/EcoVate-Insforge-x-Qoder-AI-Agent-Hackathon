@@ -9,7 +9,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
-import { getScanDiyState, buildVerifyUrl, openAddDiy } from '@/lib/diy-continue';
+import { getScanDiyState, buildVerifyUrl, buildProjectUrl, openAddDiy } from '@/lib/diy-continue';
 import ConfirmModal from '@/components/ConfirmModal';
 import {
   deleteButtonClass,
@@ -276,7 +276,7 @@ export default function HistoryPage() {
     }
   };
 
-  // refresh=false ("Add DIY"): the scan's stored ideas, the same
+  // refresh=false ("Continue"): the scan's stored ideas, the same
   // three the results page showed. refresh=true ("Choose again"):
   // the user explicitly asked for different ones.
   const handleAddDiy = async (scan: Scan, refresh = false) => {
@@ -781,12 +781,16 @@ export default function HistoryPage() {
                   );
                 }
                 const diy = getScanDiyState(scan.id, data?.actions || []);
-                const resumeUrl = (diy.selectedAction || diy.failedAction) ? buildVerifyUrl({
-                  scanId: scan.id,
-                  projectTitle: (diy.selectedAction || diy.failedAction)?.project_title || scan.product_name,
-                  packagingType: diy.selectedAction?.packaging_type,
-                  estimatedCo2Saved: diy.selectedAction?.estimated_co2_saved,
-                }) : '';
+                // The scan shows its chosen project, if any — the
+                // project page is where the project actions live
+                // (Continue to verify, Choose again, End project),
+                // not the scan card. A failed attempt's title comes
+                // from the failed action; every other chosen state
+                // carries it on the selected action.
+                const projectTitle = (diy.selectedAction || diy.failedAction)?.project_title || null;
+                const projectUrl = projectTitle
+                  ? buildProjectUrl({ scanId: scan.id, projectTitle })
+                  : null;
                 return (
                 <div key={scan.id} className="bg-white rounded-xl shadow-lg p-4">
                   <div className="flex items-start space-x-3">
@@ -833,6 +837,16 @@ export default function HistoryPage() {
                           </span>
                         )}
                       </div>
+                      {projectTitle && projectUrl && (
+                        <p className="text-sm mt-2">
+                          <button
+                            onClick={() => router.push(projectUrl)}
+                            className="font-medium text-green-700 hover:text-green-800"
+                          >
+                            Project: {projectTitle}
+                          </button>
+                        </p>
+                      )}
                       {!scan.image_url && (
                         <p className="text-xs text-gray-500 mt-2">Photo wasn&apos;t saved with this scan.</p>
                       )}
@@ -851,68 +865,23 @@ export default function HistoryPage() {
                       </button>
                     </div>
                   </div>
-                  {/* Action buttons sit on their own full-width row,
-                      like the Projects tab, so each button stays on
-                      one line instead of wrapping in the narrow
-                      middle column next to the photo. */}
-                  <div className="flex flex-wrap items-center gap-3 mt-3">
-                    {diy.status === 'none' && (
+                  {/* The scan card carries no project actions: a
+                      chosen scan shows its project above (the project
+                      page holds Continue, Choose again and End
+                      project). Only an unchosen scan gets an action —
+                      Continue opens its stored ideas to pick one. */}
+                  {diy.status === 'none' && (
+                    <div className="flex flex-wrap items-center gap-3 mt-3">
                       <button
                         onClick={() => handleAddDiy(scan)}
                         disabled={addDiyId === scan.id}
                         className={primaryButtonClass}
                       >
                         {plusIcon}
-                        {addDiyId === scan.id ? 'Loading ideas…' : 'Add DIY'}
+                        {addDiyId === scan.id ? 'Loading ideas…' : 'Continue'}
                       </button>
-                    )}
-                    {diy.status === 'selected' && diy.selectedAction && (
-                      <button
-                        onClick={() => router.push(resumeUrl)}
-                        className={primaryButtonClass}
-                      >
-                        {uploadIcon}
-                        Continue
-                      </button>
-                    )}
-                    {diy.status === 'failed' && (
-                      <button
-                        onClick={() => router.push(resumeUrl)}
-                        className={primaryButtonClass}
-                      >
-                        {retryIcon}
-                        Try again
-                      </button>
-                    )}
-                    {diy.status === 'pending' && (
-                      <button
-                        onClick={() => router.push(resumeUrl)}
-                        className={primaryButtonClass}
-                      >
-                        {uploadIcon}
-                        Upload again
-                      </button>
-                    )}
-                    {diy.status !== 'none' && (
-                      <button
-                        onClick={() => handleAddDiy(scan, true)}
-                        disabled={addDiyId === scan.id}
-                        className={secondaryButtonClass}
-                      >
-                        {addDiyId === scan.id ? 'Loading…' : (<>{swapIcon} Choose again</>)}
-                      </button>
-                    )}
-                    {diy.status === 'selected' && diy.selectedAction && (
-                      <button
-                        onClick={() => { const id = diy.selectedAction?.id; if (id) setPendingDelete({ kind: 'end-project', id }); }}
-                        className={deleteButtonClass}
-                        title="End this project — the scan stays"
-                      >
-                        {xIcon}
-                        End project
-                      </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
                 );
               })

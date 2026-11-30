@@ -16,7 +16,7 @@
  * The selected action carries the chosen idea (project_title, plus
  * packaging_type / estimated_co2_saved when those columns exist), so
  * the dashboard and History can send the user straight to /verify to
- * upload the completion photo later. "Add DIY" for a scan with no
+ * upload the completion photo later. "Continue" for a scan with no
  * idea yet goes through /api/diy-ideas, which shows the scan's
  * stored ideas (the three from the results page) and opens the
  * results page on the DIY tab; "Choose again" asks for a fresh set.
@@ -125,13 +125,13 @@ export function buildProjectUrl(args: {
   return `/project?${params.toString()}`;
 }
 
-// "Add DIY" / "Choose again" for a saved scan: fetch its ideas and
+// "Continue" / "Choose again" for a saved scan: fetch its ideas and
 // open the results page on the DIY tab. The scan's stored fields
 // come back from the API, so callers only need the scan id. The
 // session token goes in the header — the user id is never in
 // the URL anymore.
 //
-// refresh=false ("Add DIY"): the scan's stored ideas — the same
+// refresh=false ("Continue"): the scan's stored ideas — the same
 // three the results page showed when the scan ran. refresh=true
 // ("Choose again" / "Get different ideas"): the user explicitly
 // asked for different ones, so the AI runs again and the stored
