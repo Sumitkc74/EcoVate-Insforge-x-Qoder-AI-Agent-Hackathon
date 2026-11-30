@@ -46,6 +46,8 @@ For each idea, provide:
 7. Tools needed (besides the packaging itself), e.g. scissors, glue gun, paintbrush — an empty list when no tools are needed
 8. Photo tips for verifying the finished project: 2-3 short tips naming what must be visible in the verification photo — the key parts of this project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention the handwritten code: the app already explains that separately.
 
+Every step may only use the packaging itself and items from that idea's own materials_needed and tools_needed lists — never name a supply in a step that is not in those lists. A step that is purely decorative (it only makes the project look nicer) must end with (optional).
+
 Think step by step about each idea and make them practical and appealing.
 
 Respond ONLY with a JSON array in this exact format:
@@ -155,15 +157,52 @@ async function generateIdeasWithGemini(
 // Validate and sanitize a model's ideas. The CO2 number is clamped:
 // /api/verify scores points from it (10 + CO2 x 20), so a hallucinated
 // 500 kg would mint points with no attacker involved.
-function validateIdeas(ideas: unknown): DIYIdea[] | null {
+// Supplies a step may name without being listed. These are
+// decorative by nature — stones, sand, glitter and the like are
+// dressing, not structure — so when a step names one that the
+// idea's own materials and tools lists never mention, the step is
+// marked optional instead of silently demanding a supply the user
+// was never told to have. The prompt (above) tells the model not
+// to do this at all; this is the backstop for when it does anyway.
+// It deliberately covers only decorative items: a general supply
+// ("potting soil") can't be told apart from ordinary step wording
+// by string matching, so that case rests on the prompt rule.
+const DECORATIVE_SUPPLIES = [
+  'stones', 'pebbles', 'sand', 'glitter', 'beads', 'ribbon',
+  'moss', 'shells', 'gravel', 'sequins', 'stickers', 'gems', 'crystals',
+];
+
+function labelOptionalSteps(materials: string[], tools: string[], steps: string[]): string[] {
+  const listed = [...materials, ...tools].join(' ').toLowerCase();
+  return steps.map((step) => {
+    const lower = step.toLowerCase();
+    if (lower.includes('(optional)')) return step;
+    const namesUnlistedDecor = DECORATIVE_SUPPLIES.some(
+      (supply) => lower.includes(supply) && !listed.includes(supply),
+    );
+    return namesUnlistedDecor ? `${step} (optional)` : step;
+  });
+}
+
+export function validateIdeas(ideas: unknown): DIYIdea[] | null {
   if (!Array.isArray(ideas) || ideas.length === 0) return null;
-  return (ideas as Record<string, unknown>[]).map((idea) => ({
+  return (ideas as Record<string, unknown>[]).map((idea) => {
+    const materialsNeeded: string[] = Array.isArray(idea.materials_needed)
+      ? (idea.materials_needed as unknown[]).filter((m): m is string => typeof m === 'string' && m.trim() !== '')
+      : [];
+    const toolsNeeded: string[] = Array.isArray(idea.tools_needed)
+      ? (idea.tools_needed as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      : [];
+    const steps: string[] = Array.isArray(idea.steps)
+      ? (idea.steps as unknown[]).filter((s): s is string => typeof s === 'string' && s.trim() !== '')
+      : [];
+    return {
     title: typeof idea.title === 'string' && idea.title ? idea.title : 'Untitled Project',
     difficulty: ['easy', 'medium', 'hard'].includes(idea.difficulty as string)
       ? (idea.difficulty as 'easy' | 'medium' | 'hard')
       : 'medium' as const,
-    materials_needed: Array.isArray(idea.materials_needed) ? (idea.materials_needed as string[]) : [],
-    steps: Array.isArray(idea.steps) ? (idea.steps as string[]) : [],
+    materials_needed: materialsNeeded,
+    steps: labelOptionalSteps(materialsNeeded, toolsNeeded, steps),
     estimated_co2_saved_kg:
       typeof idea.estimated_co2_saved_kg === 'number'
         ? Math.min(Math.max(idea.estimated_co2_saved_kg, 0), 5)
@@ -177,13 +216,12 @@ function validateIdeas(ideas: unknown): DIYIdea[] | null {
       Number.isFinite(idea.estimated_time_minutes)
         ? Math.min(Math.max(Math.round(idea.estimated_time_minutes), 5), 240)
         : null,
-    tools_needed: Array.isArray(idea.tools_needed)
-      ? (idea.tools_needed as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
-      : [],
+    tools_needed: toolsNeeded,
     photo_tips: Array.isArray(idea.photo_tips)
       ? (idea.photo_tips as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
       : [],
-  }));
+    };
+  });
 }
 
 export async function runDIYAgent(

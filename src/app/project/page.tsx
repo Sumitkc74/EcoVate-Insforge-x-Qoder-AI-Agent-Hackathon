@@ -255,7 +255,7 @@ function ProjectContent() {
         </div>
       </header>
 
-      <div className="max-w-md mx-auto px-4 py-6">
+      <main className="max-w-md mx-auto px-4 py-6">
         {error && (
           <div className="bg-white rounded-2xl shadow-lg p-6 mb-6">
             <p className="text-sm font-semibold text-red-700 mb-1">Couldn’t open this project.</p>
@@ -409,7 +409,7 @@ function ProjectContent() {
             </div>
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

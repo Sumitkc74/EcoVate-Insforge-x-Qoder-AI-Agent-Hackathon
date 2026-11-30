@@ -470,9 +470,9 @@ function ResultsContent() {
                 <div className="bg-gradient-to-br from-red-50 to-orange-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="font-semibold text-gray-900">Carbon Footprint</h3>
-                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : `${scanData.carbon_footprint_kg} kg`}</span>
+                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : `${Number(scanData.carbon_footprint_kg.toFixed(2))} kg`}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'The research step failed for this scan, so no figure is available.' : 'CO2 equivalent from production'}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'The research step failed for this scan, so no figure is available.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimated CO₂ equivalent from production — based on standard factors for the detected materials, not a measurement.'}</p>
                 </div>
 
                 {/* Recyclability Score */}
@@ -507,10 +507,11 @@ function ResultsContent() {
                 {/* Material Breakdown */}
                 <div>
                   <h3 className="font-semibold text-gray-900 mb-3">Material Breakdown</h3>
+                  <p className="text-sm text-gray-600 mb-3">Estimated split — the weight is shared equally across the detected materials, since the photo can&apos;t show how much of each there is.</p>
                   <div className="space-y-3">
                     {scanData.material_breakdown?.map((item, idx) => (
                       <div key={idx} className="flex items-center">
-                        <div className="w-24 text-sm text-gray-600">{item.material}</div>
+                        <div className="w-24 text-sm text-gray-600">{item.material}{item.carbon_intensity != null && (<span className="block text-xs text-gray-500">{item.carbon_intensity} kg CO₂e per kg</span>)}</div>
                         <div className="flex-1 mx-3">
                           <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
                             <div

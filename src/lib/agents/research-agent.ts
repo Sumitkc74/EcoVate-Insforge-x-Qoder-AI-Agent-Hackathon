@@ -11,6 +11,9 @@ export interface ResearchResult {
   material_breakdown: { material: string; percentage: number; carbon_intensity: number }[];
   water_usage_liters: number;
   energy_consumption_mj: number;
+  // Assumed weight (kg) the footprint math used — the Impact tab
+  // shows it so the figure's basis is visible, not just its value.
+  estimated_weight_kg: number;
 }
 
 // Mock carbon database for common materials
@@ -112,6 +115,7 @@ export async function runResearchAgent(
       })),
       water_usage_liters: Math.round(waterUsage * 10) / 10,
       energy_consumption_mj: Math.round(energyConsumption * 10) / 10,
+      estimated_weight_kg: estimatedWeight,
     };
 
     return { result, error: null };

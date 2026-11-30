@@ -180,9 +180,15 @@ export async function runCoordinatorAgent(
     } else {
       partialData.carbon_footprint_kg = researchResult.result.carbon_footprint_kg;
       partialData.recyclability_score = researchResult.result.recyclability_score;
+      // The assumed weight and per-material factors travel with
+      // the result so the Impact tab can show what the footprint
+      // and the split are based on — the breakdown used to be
+      // stripped to bare percentages.
+      partialData.estimated_weight_kg = researchResult.result.estimated_weight_kg;
       partialData.material_breakdown = researchResult.result.material_breakdown.map(m => ({
         material: m.material,
         percentage: m.percentage,
+        carbon_intensity: m.carbon_intensity,
       }));
     }
 

@@ -224,6 +224,10 @@ export interface ScanResult {
   // results page says so instead of showing a fabricated 0.
   carbon_footprint_kg: number | null;
   recyclability_score: number | null;
-  material_breakdown: { material: string; percentage: number }[];
+  // Assumed weight (kg) the footprint math used. Optional: scans
+  // made before this field existed don't carry it, and the Impact
+  // tab falls back to a generic estimate note.
+  estimated_weight_kg?: number | null;
+  material_breakdown: { material: string; percentage: number; carbon_intensity?: number }[];
   diy_ideas: DIYIdea[];
 }
