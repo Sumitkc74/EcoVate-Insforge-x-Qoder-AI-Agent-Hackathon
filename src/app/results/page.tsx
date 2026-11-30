@@ -726,6 +726,7 @@ function ResultsContent() {
                     >
                       {isRefreshingIdeas ? 'Loading different ideas…' : (<>{retryIcon} Get different ideas</>)}
                     </button>
+                    <p className="text-xs text-gray-500 text-center mt-2">Uses one idea refresh.</p>
                     {refreshIdeasError && (
                       <p className="text-sm text-red-600 text-center">{refreshIdeasError}</p>
                     )}

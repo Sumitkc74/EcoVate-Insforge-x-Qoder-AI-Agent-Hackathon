@@ -435,7 +435,7 @@ export default function ScanPage() {
           }),
         });
         const result = await readApiJson(response);
-        if (!response.ok) throw new Error(result.error || 'Gemini could not guess the material.');
+        if (!response.ok) throw new Error(result.error || 'The AI could not guess the material.');
         if (!result.material && !result.packaging) return null;
         return { material: result.material || '', packaging: result.packaging || '' };
       } catch (err) {
@@ -472,7 +472,7 @@ export default function ScanPage() {
         sources.push('the shape');
       } else if (guess?.packaging) {
         localPackaging = guess.packaging;
-        sources.push('Gemini');
+        sources.push('the AI');
       }
     }
     if (!localMaterials) {
@@ -482,7 +482,7 @@ export default function ScanPage() {
       } else if (guess?.material) {
         localMaterials = guess.material;
         setMaterialGuess(guess.material);
-        if (!sources.includes('Gemini')) sources.push('Gemini');
+        if (!sources.includes('the AI')) sources.push('the AI');
       }
     }
     // A product name is needed for the scan to skip AI vision, so
@@ -500,9 +500,9 @@ export default function ScanPage() {
       localProduct = pickProductNameFromLabel(labelText);
     }
     // The shape label is shown only when the vision guess agrees
-    // with it: the detector's claim was put to Gemini in the same
-    // guess call, and Gemini's packaging answer is the verdict. A
-    // label Gemini did not confirm is not shown — and it is not
+    // with it: the detector's claim was put to the AI in the same
+    // guess call, and the AI's packaging answer is the verdict. A
+    // label the AI did not confirm is not shown — and it is not
     // asked of the user either.
     if (guess?.packaging && shape.label && guess.packaging.toLowerCase() === shape.label.toLowerCase()) {
       setImageCheck(`${shape.label} (${Math.round(shape.confidence * 100)}%)`);

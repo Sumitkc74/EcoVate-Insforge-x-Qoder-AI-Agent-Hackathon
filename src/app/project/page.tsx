@@ -267,7 +267,7 @@ function ProjectContent() {
                   disabled={choosingAgain}
                   className="w-full bg-gradient-to-r from-green-700 to-emerald-700 hover:from-green-700 hover:to-emerald-800 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200 shadow-md disabled:opacity-50"
                 >
-                  {choosingAgain ? 'Loading ideas…' : 'Choose a different DIY'}
+                  {choosingAgain ? 'Loading ideas…' : 'Pick another idea'}
                 </button>
               )}
               <button
@@ -404,7 +404,7 @@ function ProjectContent() {
                 disabled={choosingAgain}
                 className="w-full text-sm font-medium text-green-700 hover:text-green-700 disabled:opacity-50 py-1"
               >
-                {choosingAgain ? 'Loading ideas…' : 'Choose a different DIY'}
+                {choosingAgain ? 'Loading ideas…' : 'Pick another idea'}
               </button>
             </div>
           </div>

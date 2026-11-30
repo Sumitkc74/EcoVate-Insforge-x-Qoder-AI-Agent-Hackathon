@@ -415,7 +415,7 @@ function VerifyContent() {
                 disabled={choosingAgain}
                 className="w-full text-sm font-medium text-green-700 hover:text-green-700 disabled:opacity-50 py-1"
               >
-                {choosingAgain ? 'Loading ideas…' : 'Choose a different DIY'}
+                {choosingAgain ? 'Loading ideas…' : 'Pick another idea'}
               </button>
             </div>
             <button
@@ -533,7 +533,7 @@ function VerifyContent() {
                 disabled={choosingAgain}
                 className="w-full text-sm font-medium text-green-700 hover:text-green-700 disabled:opacity-50 py-1"
               >
-                {choosingAgain ? 'Loading ideas…' : 'Choose a different DIY'}
+                {choosingAgain ? 'Loading ideas…' : 'Pick another idea'}
               </button>
             </div>
           )}
@@ -789,7 +789,7 @@ function VerifyContent() {
             disabled={choosingAgain}
             className="w-full text-sm font-medium text-green-700 hover:text-green-700 disabled:opacity-50 py-1"
           >
-            {choosingAgain ? 'Loading ideas…' : 'Choose a different DIY'}
+            {choosingAgain ? 'Loading ideas…' : 'Pick another idea'}
           </button>
         </div>
 
