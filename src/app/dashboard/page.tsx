@@ -431,7 +431,11 @@ export default function DashboardPage() {
                 <div key={item.key} className="rounded-xl bg-gray-50 px-3 py-3">
                   <div className="min-w-0">
                     <p className="font-medium text-gray-900 truncate">{item.title}</p>
-                    <p className="text-sm text-gray-500 truncate">{item.subtitle}</p>
+                    {/* No truncate here: the status line is longer than
+                        one line at phone width, and the ellipsis was
+                        cutting off the final word ("yet"). It wraps
+                        to a second line instead. */}
+                    <p className="text-sm text-gray-500">{item.subtitle}</p>
                   </div>
                   {/* Buttons on their own row below the text, not
                       beside it: four one-line buttons are wider than
