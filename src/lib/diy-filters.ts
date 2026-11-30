@@ -4,7 +4,10 @@
  *
  * Pure functions, no I/O, so they unit-test without a server. The
  * results page applies them client-side to the scan's three ideas;
- * the AI is never re-asked. Two honest limits:
+ * a fitted refresh re-asks the AI with the constraints in the
+ * prompt (see constraintsPromptNote), then still filters the
+ * returned batch — the model estimates time itself and can miss,
+ * so the prompt is a request, not a guarantee. Two honest limits:
  *
  * - Time is the model's estimate, not a measured value. An idea
  *   with no reported time never matches a time filter — the page
@@ -39,6 +42,29 @@ export const NO_FILTERS: DiyFilters = {
 
 export function filtersActive(filters: DiyFilters): boolean {
   return filters.maxMinutes !== null || filters.noExtraSupplies || filters.noCutting;
+}
+
+// One sentence per active filter, for the DIY generation prompt,
+// so a fitted refresh asks the model for ideas that already fit
+// instead of filtering afterwards. The client still filters the
+// returned batch — the model estimates time itself and can miss —
+// so this is a request, not a guarantee. Empty when no filter is
+// active, so the prompt is unchanged then.
+export function constraintsPromptNote(filters: DiyFilters): string {
+  const lines: string[] = [];
+  if (filters.maxMinutes !== null) {
+    lines.push(
+      `Every idea must take ${filters.maxMinutes} minutes or less for one person to finish — report the time honestly and do not suggest a longer project.`,
+    );
+  }
+  if (filters.noExtraSupplies) {
+    lines.push('Use only the packaging itself: every idea must have an empty materials_needed list.');
+  }
+  if (filters.noCutting) {
+    lines.push('No cutting tools: no scissors, knife, cutter, saw, or blade in tools_needed.');
+  }
+  if (lines.length === 0) return '';
+  return ` The user only wants ideas that fit what they have:\n${lines.map((line) => `- ${line}`).join('\n')}`;
 }
 
 // Tool names that mean the project involves cutting. Matched as a

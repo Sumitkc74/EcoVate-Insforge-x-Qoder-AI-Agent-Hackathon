@@ -174,6 +174,37 @@ function ResultsContent() {
     }
   };
 
+  // "Generate ideas that fit": same refresh, but the active
+  // filters ride along and constrain the generation prompt, so the
+  // new batch is asked to fit instead of filtered afterwards. The
+  // filters still run on the returned batch — the model estimates
+  // time itself and can miss — so a new batch can still come back
+  // with zero matches, and the empty state says so. Costs one
+  // idea refresh, exactly like "Get different ideas".
+  const [isGeneratingFitting, setIsGeneratingFitting] = useState(false);
+  const handleGenerateFittingIdeas = async () => {
+    if (!scanId || scanId.startsWith('temp_') || !filtersActive(diyFilters)) return;
+    setIsGeneratingFitting(true);
+    setRefreshIdeasError(null);
+    try {
+      const params = new URLSearchParams({ scanId, refresh: '1' });
+      if (diyFilters.maxMinutes !== null) params.set('maxMinutes', String(diyFilters.maxMinutes));
+      if (diyFilters.noExtraSupplies) params.set('noSupplies', '1');
+      if (diyFilters.noCutting) params.set('noCutting', '1');
+      const response = await authedFetch(`/api/diy-ideas?${params.toString()}`);
+      const result = await readApiJson(response);
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Could not load ideas that fit');
+      }
+      setScanData((prev) => (prev ? { ...prev, diy_ideas: result.diyIdeas || [] } : prev));
+      setSelectedDIY(null);
+    } catch (e) {
+      setRefreshIdeasError((e as Error).message);
+    } finally {
+      setIsGeneratingFitting(false);
+    }
+  };
+
   // Record the chosen idea (with its title, packaging type and CO2
   // estimate) so it can be resumed later from the dashboard or History.
   // Awaited by the handlers below: /api/verify reads the CO2 number
@@ -552,6 +583,16 @@ function ResultsContent() {
                         {visibleIdeas.length} of {scanData.diy_ideas?.length || 0} ideas match
                       </p>
                     )}
+                    {filtersActive(diyFilters) && visibleIdeas.length < (scanData.diy_ideas?.length || 0) && (
+                      <button
+                        type="button"
+                        onClick={handleGenerateFittingIdeas}
+                        disabled={isGeneratingFitting}
+                        className="inline-flex items-center justify-center rounded-xl border border-green-600 bg-white px-4 py-2 text-sm font-medium text-green-700 hover:bg-green-50 transition-colors disabled:opacity-50"
+                      >
+                        {isGeneratingFitting ? 'Generating ideas that fit…' : 'Generate more ideas that fit'}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -620,6 +661,15 @@ function ResultsContent() {
                   <div className="text-center border-2 border-dashed border-gray-200 rounded-xl p-6">
                     <p className="text-sm font-semibold text-gray-900 mb-1">No ideas match these filters.</p>
                     <p className="text-sm text-gray-600 mb-3">Try a longer time, or allow extra supplies or cutting.</p>
+                    <button
+                      type="button"
+                      onClick={handleGenerateFittingIdeas}
+                      disabled={isGeneratingFitting}
+                      className="w-full inline-flex items-center justify-center rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-800 transition-colors disabled:opacity-50 mb-2"
+                    >
+                      {isGeneratingFitting ? 'Generating ideas that fit…' : 'Generate ideas that fit these filters'}
+                    </button>
+                    <p className="text-xs text-gray-500 mb-3">Uses one idea refresh.</p>
                     <button
                       type="button"
                       onClick={() => updateDiyFilters({ maxMinutes: null, noExtraSupplies: false, noCutting: false })}

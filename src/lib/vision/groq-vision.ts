@@ -9,6 +9,7 @@
  */
 
 import { matchAsk } from '../verify/verify-prompts';
+import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
 
 const GROQ_MODEL = process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 
@@ -144,9 +145,10 @@ export async function generateIdeasWithGroq(
   // outright — the Nov 26–27 probe failures died on exactly this
   // call. The caller clamps it to the scan's shared budget.
   timeoutMs = 25000,
+  constraints: DiyFilters = NO_FILTERS,
 ): Promise<unknown[] | null> {
   const parsed = await callGroqText(
-    `You are a creative DIY upcycling expert. Given this packaging — type: ${packagingType}, materials: ${materials.join(', ') || 'unknown'} — generate 3 creative upcycling ideas that transform this packaging waste into useful items. For each idea, provide: a catchy title, difficulty level (easy, medium, or hard), materials needed (besides the packaging itself), step-by-step instructions (3-5 steps), an estimated CO2 saved in kg (realistic, under 5 kg — a single project saves well under that), an estimated time in minutes for one person to finish the project (realistic, e.g. 10 for a quick no-tools project, 60 for an involved one), tools needed (besides the packaging itself), e.g. scissors, glue gun, paintbrush — an empty list when no tools are needed, and photo tips for verifying the finished project: 2-3 short tips naming what must be visible in the verification photo — the key parts of this project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention the handwritten code: the app already explains that separately. Make them practical and appealing. Reply with a JSON object only: {"ideas": [{"title": "string", "difficulty": "easy|medium|hard", "materials_needed": ["item1"], "steps": ["step 1"], "estimated_co2_saved_kg": number, "estimated_time_minutes": number, "tools_needed": ["tool1"], "photo_tips": ["tip 1", "tip 2"]}]}`,
+    `You are a creative DIY upcycling expert. Given this packaging — type: ${packagingType}, materials: ${materials.join(', ') || 'unknown'} — generate 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)} For each idea, provide: a catchy title, difficulty level (easy, medium, or hard), materials needed (besides the packaging itself), step-by-step instructions (3-5 steps), an estimated CO2 saved in kg (realistic, under 5 kg — a single project saves well under that), an estimated time in minutes for one person to finish the project (realistic, e.g. 10 for a quick no-tools project, 60 for an involved one), tools needed (besides the packaging itself), e.g. scissors, glue gun, paintbrush — an empty list when no tools are needed, and photo tips for verifying the finished project: 2-3 short tips naming what must be visible in the verification photo — the key parts of this project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention the handwritten code: the app already explains that separately. Make them practical and appealing. Reply with a JSON object only: {"ideas": [{"title": "string", "difficulty": "easy|medium|hard", "materials_needed": ["item1"], "steps": ["step 1"], "estimated_co2_saved_kg": number, "estimated_time_minutes": number, "tools_needed": ["tool1"], "photo_tips": ["tip 1", "tip 2"]}]}`,
     timeoutMs,
   );
   if (!parsed || typeof parsed !== 'object') return null;

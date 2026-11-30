@@ -7,7 +7,10 @@
  * user sees the same recommendations every time they come back.
  * Only an explicit refresh (the "Get different ideas" button, or
  * "Choose again" after a choice was made) runs the DIY agent again
- * and replaces the stored set. Scans made before the ideas were
+ * and replaces the stored set. A refresh may carry the results
+ * page's active filters (maxMinutes, noSupplies, noCutting) — the
+ * "Generate ideas that fit" action — which go into the generation
+ * prompt as constraints. Scans made before the ideas were
  * stored generate a fresh set once and store it for next time.
  * The packaging type is read from the 'scanned' action the scan
  * route stored it on; only older scans fall back to reading the
@@ -20,6 +23,7 @@ import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { storageKeyFromUrl } from '@/lib/data/storage';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
+import { NO_FILTERS, type DiyFilters } from '@/lib/diy-filters';
 import {
   assertServiceKey,
   requireUser,
@@ -105,6 +109,22 @@ export async function GET(request: NextRequest) {
     // ("Get different ideas" / "Choose again"). Anything else shows
     // the scan's stored set.
     const refresh = request.nextUrl.searchParams.get('refresh') === '1';
+    // A fitted refresh carries the results page's active filters as
+    // query params; they constrain the generation prompt. Validated
+    // the same way validateIdeas clamps time (5–240): garbage is
+    // ignored, never trusted. Only read on a refresh — a first
+    // generation for an old scan is always unconstrained.
+    const constraints: DiyFilters = refresh
+      ? (() => {
+          const rawMinutes = Number(request.nextUrl.searchParams.get('maxMinutes'));
+          const maxMinutes = Number.isFinite(rawMinutes) ? Math.min(240, Math.max(5, Math.round(rawMinutes))) : null;
+          return {
+            maxMinutes,
+            noExtraSupplies: request.nextUrl.searchParams.get('noSupplies') === '1',
+            noCutting: request.nextUrl.searchParams.get('noCutting') === '1',
+          };
+        })()
+      : NO_FILTERS;
 
     const { data: scan, error: scanError } = await serverDb
       .from('scans')
@@ -261,7 +281,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || []);
+    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], undefined, constraints);
 
     // A failed generation never returns template ideas: there is
     // no fallback set anymore. On a refresh, return an error

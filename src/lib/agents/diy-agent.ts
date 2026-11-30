@@ -21,19 +21,20 @@
  */
 
 import { generateIdeasWithGroq, generatePhotoTipsForIdeas } from '../vision/groq-vision';
+import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vision/gemini-backoff';
 import type { DIYIdea } from '../data/supabase';
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 
-function buildPrompt(packagingType: string, detectedMaterials: string[]): string {
+function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS): string {
   return `
 You are a creative DIY upcycling expert. Given the following packaging information:
 
 Packaging Type: ${packagingType}
 Materials: ${detectedMaterials.join(', ')}
 
-Generate 3 creative upcycling ideas that transform this packaging waste into useful items.
+Generate 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}
 
 For each idea, provide:
 1. A catchy title
@@ -76,6 +77,7 @@ async function generateIdeasWithGemini(
   packagingType: string,
   detectedMaterials: string[],
   deadlineMs?: number,
+  constraints: DiyFilters = NO_FILTERS,
 ): Promise<unknown[] | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
@@ -105,7 +107,7 @@ async function generateIdeasWithGemini(
             Math.min(25000, Math.max(5000, remainingMs() - 5000)),
           ),
           body: JSON.stringify({
-            contents: [{ parts: [{ text: buildPrompt(packagingType, detectedMaterials) }] }],
+            contents: [{ parts: [{ text: buildPrompt(packagingType, detectedMaterials, constraints) }] }],
             generationConfig: {
               temperature: 0.7,
               responseMimeType: 'application/json',
@@ -188,12 +190,13 @@ export async function runDIYAgent(
   packagingType: string,
   detectedMaterials: string[],
   deadlineMs?: number,
+  constraints: DiyFilters = NO_FILTERS,
 ): Promise<{ ideas: DIYIdea[]; error: Error | null }> {
   try {
     const remainingMs = () =>
       deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
     const geminiIdeas = validateIdeas(
-      await generateIdeasWithGemini(packagingType, detectedMaterials, deadlineMs),
+      await generateIdeasWithGemini(packagingType, detectedMaterials, deadlineMs, constraints),
     );
     if (geminiIdeas) return { ideas: geminiIdeas, error: null };
 
@@ -211,6 +214,7 @@ export async function runDIYAgent(
         packagingType,
         detectedMaterials,
         Math.min(25000, Math.max(5000, remainingMs() - 5000)),
+        constraints,
       ),
     );
     if (groqIdeas) return { ideas: groqIdeas, error: null };
