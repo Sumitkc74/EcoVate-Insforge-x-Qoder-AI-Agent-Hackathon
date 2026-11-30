@@ -472,8 +472,8 @@ function ResultsContent() {
                     <div className="flex flex-wrap gap-2" role="group" aria-label="Time available">
                       {([
                         { label: 'Any time', value: null },
-                        { label: 'Under 15 min', value: 15 },
-                        { label: 'Under 30 min', value: 30 },
+                        { label: '15 min or less', value: 15 },
+                        { label: '30 min or less', value: 30 },
                       ] as const).map((option) => (
                         <button
                           key={option.label}

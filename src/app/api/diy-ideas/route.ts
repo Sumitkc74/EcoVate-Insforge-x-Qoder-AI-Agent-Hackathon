@@ -49,7 +49,6 @@ async function fillMissingPhotoTips(
   try {
     if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) return null;
     if (isGuest && (await guestPoolUsed()) >= GUEST_DAILY_POOL) return null;
-    if (await claimAttempt(userId, 'diy_refresh', null, null, refreshCap)) return null;
     const tips = await generatePhotoTips(
       storedIdeas.map((idea) => ({
         title: (idea as { title?: string }).title || 'Untitled Project',
@@ -62,6 +61,10 @@ async function fillMissingPhotoTips(
       })),
     );
     if (!tips) return null;
+    // Claim only after the tips came back: a failed generation spends
+    // nothing, so opening an old scan on a day the AI is down no
+    // longer burns a refresh attempt.
+    if (await claimAttempt(userId, 'diy_refresh', null, null, refreshCap)) return null;
     const merged = storedIdeas.map((idea, idx) => {
       const existing = (idea as { photo_tips?: unknown }).photo_tips;
       if (Array.isArray(existing) && existing.length > 0) return idea;

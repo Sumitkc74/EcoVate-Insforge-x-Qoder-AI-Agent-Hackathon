@@ -85,6 +85,10 @@ function ProjectContent() {
   // Whether the server holds this checklist (null until the sync
   // check answers): the page says where the checks live.
   const [checklistSynced, setChecklistSynced] = useState<boolean | null>(null);
+  // Whether the signed-in user is a guest (null until the identity
+  // check answers): a guest account lives in this browser only, so
+  // it never gets the cross-device wording.
+  const [isGuest, setIsGuest] = useState<boolean | null>(null);
 
   useEffect(() => {
     const id = searchParams.get('scanId') || '';
@@ -99,6 +103,7 @@ function ProjectContent() {
           avatar: identity.avatar,
           hasCustomAvatar: identity.hasCustomAvatar ?? false,
         });
+        setIsGuest(identity.isAnonymous);
       }
     }).catch(() => {});
     if (!id || !title) {
@@ -331,10 +336,17 @@ function ProjectContent() {
                 )}
               </div>
               <p className="text-sm text-gray-500 mb-3">
-                {checkedSteps.length} of {idea.steps.length} steps done —{' '}
-                {checklistSynced === true
-                  ? 'your checks are saved to your account and follow you across devices.'
-                  : 'your checks are saved in this browser.'}
+                {checkedSteps.length} of {idea.steps.length} steps done
+                {checklistSynced !== null && (
+                  <>
+                    {' — '}
+                    {checklistSynced
+                      ? isGuest === false
+                        ? 'your checks are saved to your account and follow you across devices.'
+                        : 'your checks are saved to your guest account in this browser.'
+                      : 'your checks are saved in this browser.'}
+                  </>
+                )}
               </p>
               <div className="space-y-2">
                 {idea.steps.map((step, idx) => {
