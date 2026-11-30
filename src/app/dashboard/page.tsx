@@ -253,9 +253,9 @@ export default function DashboardPage() {
         items.push({
           key: `chosen-${scan.id}`,
           scanId: scan.id,
-          title: sel.project_title || scan.product_name,
+          title: sel.project_title || scan.product_name || 'Your project',
           subtitle: `From scan: ${scan.product_name} — DIY chosen, not completed yet`,
-          cta: 'Continue project',
+          cta: 'Continue',
           onClick: () => router.push(buildProjectUrl({
             scanId: scan.id,
             projectTitle: sel.project_title || scan.product_name,
@@ -428,20 +428,25 @@ export default function DashboardPage() {
             )}
             <div className="space-y-3">
               {continueItems.map((item) => (
-                <div key={item.key} className="flex items-center space-x-3 rounded-xl bg-gray-50 px-3 py-3">
+                <div key={item.key} className="flex flex-wrap items-center gap-3 rounded-xl bg-gray-50 px-3 py-3">
                   <div className="flex-1 min-w-0">
                     <p className="font-medium text-gray-900 truncate">{item.title}</p>
                     <p className="text-sm text-gray-500 truncate">{item.subtitle}</p>
                   </div>
                   {/* Buttons sit side by side on one line, like the
-                      History rows, instead of stacking as text links. */}
-                  <span className="shrink-0 flex items-center gap-2">
+                      History rows, instead of stacking as text links.
+                      The row and the button group both wrap: on a
+                      narrow screen four one-line buttons are wider
+                      than the card, and without wrapping they push
+                      the project name to zero width and spill out
+                      of the card. */}
+                  <span className="shrink-0 flex flex-wrap items-center gap-2">
                     <button
                       onClick={item.onClick}
                       disabled={item.cta === 'Add DIY' && addDiyId === item.scanId}
                       className={primaryButtonClass}
                     >
-                      {item.cta === 'Add DIY' ? plusIcon : item.cta === 'Continue project' ? playIcon : uploadIcon}
+                      {item.cta === 'Add DIY' ? plusIcon : item.cta === 'Continue' ? playIcon : uploadIcon}
                       {item.cta === 'Add DIY' && addDiyId === item.scanId ? 'Loading…' : item.cta}
                     </button>
                     {item.onUploadPhoto && (
@@ -482,9 +487,15 @@ export default function DashboardPage() {
         {/* Leaderboard */}
         <div className="bg-white rounded-2xl shadow-lg p-6">
           <h2 className="text-lg font-semibold text-gray-900 mb-4">Leaderboard</h2>
-          <p className="text-xs text-gray-500 -mt-2 mb-3">
-            You need more than 0 points to appear on the leaderboard.
-          </p>
+          {/* Only for users not on the board yet: someone already
+              listed (myEntry) does not need the rule explained. The
+              leaderboard must have loaded first, or the note would
+              flash on every visit while it loads. */}
+          {leaderboard !== null && !myEntry && (
+            <p className="text-xs text-gray-500 -mt-2 mb-3">
+              You need more than 0 points to appear on the leaderboard.
+            </p>
+          )}
           {user?.isAnonymous && (user.sustainability_score || 0) > 0 && !hasCustomName(user.name) && (
             <button
               type="button"

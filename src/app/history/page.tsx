@@ -872,7 +872,7 @@ export default function HistoryPage() {
                         className={primaryButtonClass}
                       >
                         {uploadIcon}
-                        Continue to upload
+                        Continue
                       </button>
                     )}
                     {diy.status === 'failed' && (
@@ -1051,15 +1051,20 @@ export default function HistoryPage() {
                         <span className="text-green-700 font-bold">+{action.impact_score} pts</span>
                       )}
                     </div>
-                    <div className="flex items-center justify-between mt-3">
-                      <span className="flex items-center space-x-3 text-xs">
+                    {/* Buttons wrap like the Scans tab row: on a
+                        narrow screen Continue + Choose again + End
+                        project are wider than the card, and without
+                        wrapping the row spills off the right edge and
+                        the last button needs a sideways scroll. */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
+                      <span className="flex flex-wrap items-center gap-3 text-xs">
                         {isSelected && (
                           <button
                             onClick={() => router.push(resumeUrl)}
                             className={primaryButtonClass}
                           >
                             {uploadIcon}
-                            Continue to upload
+                            Continue
                           </button>
                         )}
                         {isFailed && (
