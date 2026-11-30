@@ -104,6 +104,16 @@ export async function POST(request: NextRequest) {
     if (checklistError && !isMissingTableError(checklistError)) {
       console.error('Migrate project_checklists error:', checklistError);
     }
+    // The owned-supplies picks move too, so the "What do you
+    // already have?" ranking survives the sign-in. Same
+    // best-effort rule as the checklists above.
+    const { error: suppliesError } = await serverDb
+      .from('user_supplies')
+      .update({ user_id: googleId })
+      .eq('user_id', guestId);
+    if (suppliesError && !isMissingTableError(suppliesError)) {
+      console.error('Migrate user_supplies error:', suppliesError);
+    }
     // A custom guest name carries over when the Google account never
     // picked one of its own (its row still matches its Google profile
     // name). A name the Google user picked themselves is never

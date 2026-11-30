@@ -599,9 +599,15 @@ export default function ScanPage() {
       // Call the scan API. The session token goes in the header — the
       // user id and profile fields are never sent in the body anymore;
       // the server takes the identity from the validated token.
-      // Manual details are sent only when both product name and
-      // packaging type are filled in; otherwise the server tries AI
-      // vision first.
+      // Hints from the on-device auto-check (OCR + shape + material
+      // guess) always travel: the coordinator merges them into vague
+      // vision answers and falls back to them outright when vision
+      // fails. They used to ride along only with the manual details,
+      // so on a labelless bottle the guess ran, filled the form, and
+      // was then dropped — vision ran with no hints at all. Only the
+      // product name + packaging type stay gated on both being
+      // filled: sending those is what skips vision entirely, and a
+      // guessed type is not a user-confirmed one.
       const manualReady = productName.trim() !== '' && packagingType !== '';
       const response = await authedFetch('/api/scan', {
         method: 'POST',
@@ -611,17 +617,17 @@ export default function ScanPage() {
         signal: controller.signal,
         body: JSON.stringify({
           image: base64Image,
+          materials: materialsText.split(',').map((m) => m.trim()).filter(Boolean),
+          // Text read from the image by the free OCR step, shown
+          // on the results page as the scan's label text — but
+          // only when it reads like real words. Unreadable labels
+          // come back as garbled symbols; sending those puts
+          // garbage in the stored label text and in the results
+          // URL, so they are dropped instead.
+          ...(hasReadableLabelText(ocrText) ? { label_text: ocrText.trim() } : {}),
           ...(manualReady ? {
             product_name: productName.trim(),
             packaging_type: packagingType,
-            materials: materialsText.split(',').map((m) => m.trim()).filter(Boolean),
-            // Text read from the image by the free OCR step, shown
-            // on the results page as the scan's label text — but
-            // only when it reads like real words. Unreadable labels
-            // come back as garbled symbols; sending those puts
-            // garbage in the stored label text and in the results
-            // URL, so they are dropped instead.
-            ...(hasReadableLabelText(ocrText) ? { label_text: ocrText.trim() } : {}),
           } : {}),
         }),
       });

@@ -24,6 +24,27 @@ function ResultsLoading() {
   );
 }
 
+// Save the owned-supplies picks to the server in the background.
+// Fire-and-forget: the browser copy is already saved, so a failed
+// sync loses nothing — the next open retries. Returns whether the
+// server is up (true/false), or null when the attempt itself
+// failed, so the page can say where the picks live.
+async function pushSupplies(supplies: string[]): Promise<boolean | null> {
+  try {
+    const response = await authedFetch('/api/supplies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ supplies }),
+    });
+    const result = await readApiJson(response);
+    if (result.serverAvailable === true) return true;
+    if (result.serverAvailable === false) return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // Main results component
 function ResultsContent() {
   const router = useRouter();
@@ -63,22 +84,64 @@ function ResultsContent() {
     replaceUrlParams((params) => applyFiltersToSearchParams(params, next));
   };
   // Supplies the user already owns, ticked in the picker below.
-  // Remembered in this browser only (localStorage), not on the
-  // account: losing them on another device just means re-ticking
-  // a few boxes, not losing progress. Changing the picks clears
-  // the selection, like the filters — the ranking can reorder
-  // the ideas, so Start Project can never point at a stale order.
+  // The browser copy is the instant store; the server copy (one row
+  // per user) is what follows them across browsers. Changing the
+  // picks clears the selection, like the filters — the ranking can
+  // reorder the ideas, so Start Project can never point at a stale
+  // order.
   const OWNED_SUPPLIES_KEY = 'ecovate-owned-supplies';
   const [ownedSupplies, setOwnedSupplies] = useState<string[]>([]);
+  // Whether the server holds these picks (null until the sync check
+  // answers): the page says where the picks live.
+  const [suppliesSynced, setSuppliesSynced] = useState<boolean | null>(null);
+  // Whether the signed-in user is a guest (null until the identity
+  // check answers): a guest account lives in this browser only, so
+  // it never gets the cross-device wording.
+  const [isGuest, setIsGuest] = useState<boolean | null>(null);
   useEffect(() => {
+    let localSupplies: string[] = [];
     try {
       const saved = JSON.parse(localStorage.getItem(OWNED_SUPPLIES_KEY) || '[]');
       if (Array.isArray(saved)) {
-        setOwnedSupplies(saved.filter((s): s is string => typeof s === 'string'));
+        localSupplies = saved.filter((s): s is string => typeof s === 'string');
       }
     } catch {
       // Corrupt saved state: start with nothing owned.
     }
+    setOwnedSupplies(localSupplies);
+    // Sync with the server copy: the server wins when it has picks
+    // (another browser), otherwise the browser copy is pushed up
+    // once. A missing table just leaves the browser copy in place.
+    authedFetch('/api/supplies')
+      .then((response) => readApiJson(response).then((result) => ({ response, result })))
+      .then(({ response, result }) => {
+        if (!response.ok || !result.success) return;
+        if (!result.serverAvailable) {
+          setSuppliesSynced(false);
+          return;
+        }
+        const serverSupplies = Array.isArray(result.supplies)
+          ? result.supplies.filter((s: unknown): s is string => typeof s === 'string' && s.trim() !== '')
+          : [];
+        if (serverSupplies.length > 0) {
+          setOwnedSupplies(serverSupplies);
+          try {
+            localStorage.setItem(OWNED_SUPPLIES_KEY, JSON.stringify(serverSupplies));
+          } catch {
+            // Storage full or blocked; the server copy stands.
+          }
+          setSuppliesSynced(true);
+        } else if (localSupplies.length > 0) {
+          void pushSupplies(localSupplies).then((up) => {
+            if (up !== null) setSuppliesSynced(up);
+          });
+        } else {
+          setSuppliesSynced(true);
+        }
+      })
+      .catch(() => {
+        // A failed sync leaves the browser copy as the picks.
+      });
   }, []);
   const toggleSupply = (supply: string) => {
     const next = ownedSupplies.includes(supply)
@@ -91,6 +154,9 @@ function ResultsContent() {
     } catch {
       // Storage full or blocked: the picks just don't persist.
     }
+    void pushSupplies(next).then((up) => {
+      if (up !== null) setSuppliesSynced(up);
+    });
   };
   const clearSupplies = () => {
     setOwnedSupplies([]);
@@ -100,6 +166,9 @@ function ResultsContent() {
     } catch {
       // Nothing to clear.
     }
+    void pushSupplies([]).then((up) => {
+      if (up !== null) setSuppliesSynced(up);
+    });
   };
   // The ideas the filters leave, fewest missing supplies first
   // when the picker is active, then quickest and simplest.
@@ -162,6 +231,7 @@ function ResultsContent() {
           avatar: identity.avatar,
           hasCustomAvatar: identity.hasCustomAvatar ?? false,
         });
+        setIsGuest(identity.isAnonymous);
       }
     }).catch(() => {});
   }, [searchParams]);
@@ -323,7 +393,7 @@ function ResultsContent() {
       </header>
 
       {/* Product Header */}
-      <div className="max-w-md mx-auto px-4 py-6">
+      <main className="max-w-md mx-auto px-4 py-6">
         {(saveError || scanId.startsWith('temp_')) && (
           <div className="bg-red-50 border border-red-200 rounded-2xl p-4 mb-6">
             <p className="text-sm font-semibold text-red-700">This scan was not saved to your history.</p>
@@ -612,7 +682,14 @@ function ResultsContent() {
                           })}
                         </div>
                         <p className="text-xs text-gray-500 mt-2">
-                          Remembered in this browser. Ideas needing the fewest things you don&apos;t have come first.
+                          {suppliesSynced === null
+                            ? 'Remembered in this browser.'
+                            : suppliesSynced && isGuest === false
+                              ? 'Saved to your account — your picks follow you across devices.'
+                              : suppliesSynced
+                                ? 'Saved to your guest account in this browser.'
+                                : 'Saved in this browser.'}
+                          {' '}Ideas needing the fewest things you don&apos;t have come first.
                         </p>
                       </div>
                     )}
@@ -756,7 +833,7 @@ function ResultsContent() {
             )}
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
