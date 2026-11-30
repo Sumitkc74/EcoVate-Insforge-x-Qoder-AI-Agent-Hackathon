@@ -24,6 +24,8 @@
 
 import type { DIYIdea, ScanResult } from './data/supabase';
 import { authedFetch, readApiJson } from './auth/client-auth';
+import { applyFiltersToSearchParams, type DiyFilters } from './diy-filters';
+import { isVagueName } from './vision/vision-merge';
 
 export interface DiyActionLike {
   id: string;
@@ -94,6 +96,19 @@ export function getScanDiyState(scanId: string, actions: DiyActionLike[]): ScanD
   return { status: 'none' };
 }
 
+// Display name for a scan: the product name when it says
+// something, otherwise the packaging type ("Bottle") — a labelless
+// bottle's "Unknown" reads as missing data everywhere it is shown
+// ("From scan: Unknown"). When both are vague, "Unknown" stays.
+export function displayScanName(productName: string, packagingType?: string | null): string {
+  // An empty name is vague too: isVagueName only matches known
+  // words, so a blank string would slip through as a real name.
+  if (productName.trim() && !isVagueName(productName)) return productName;
+  const type = (packagingType || '').trim();
+  if (type && !isVagueName(type)) return type.charAt(0).toUpperCase() + type.slice(1);
+  return 'Unknown';
+}
+
 // Verify needs all four; the stored selection has them when the
 // columns exist, otherwise the generic defaults apply.
 export function buildVerifyUrl(args: {
@@ -101,6 +116,9 @@ export function buildVerifyUrl(args: {
   projectTitle: string;
   packagingType?: string | null;
   estimatedCo2Saved?: number | null;
+  // The results page's active filters, so "Pick another idea" from
+  // the verify page lands back on the same filtered results.
+  filters?: DiyFilters;
 }): string {
   const params = new URLSearchParams({
     scanId: args.scanId,
@@ -108,20 +126,25 @@ export function buildVerifyUrl(args: {
     packagingType: args.packagingType || 'packaging',
     estimatedCo2Saved: String(args.estimatedCo2Saved ?? 0.5),
   });
+  if (args.filters) applyFiltersToSearchParams(params, args.filters);
   return `/verify?${params.toString()}`;
 }
 
 // Continue a chosen project: the project page loads the idea's
 // materials and steps from the scan's stored ideas, so only the
-// scan and the chosen title need to travel in the URL.
+// scan and the chosen title need to travel in the URL. The results
+// page's active filters ride along too, so "Pick another idea"
+// from the project page lands back on the same filtered results.
 export function buildProjectUrl(args: {
   scanId: string;
   projectTitle: string;
+  filters?: DiyFilters;
 }): string {
   const params = new URLSearchParams({
     scanId: args.scanId,
     projectTitle: args.projectTitle,
   });
+  if (args.filters) applyFiltersToSearchParams(params, args.filters);
   return `/project?${params.toString()}`;
 }
 
@@ -140,6 +163,11 @@ export async function openAddDiy(
   router: { push: (url: string) => void },
   scanId: string,
   refresh = false,
+  // The results page's active filters, carried through the project
+  // or verify page: without them the return trip resets the filters
+  // to "Any time" while the supply picks (stored, not in the URL)
+  // persist — an inconsistent return.
+  filters?: DiyFilters,
 ): Promise<void> {
   const query = `/api/diy-ideas?scanId=${encodeURIComponent(scanId)}${refresh ? '&refresh=1' : ''}`;
   const response = await authedFetch(query);
@@ -183,5 +211,6 @@ export async function openAddDiy(
     data: JSON.stringify(scanData),
     tab: 'diy',
   });
+  if (filters) applyFiltersToSearchParams(params, filters);
   router.push(`/results?${params.toString()}`);
 }

@@ -11,7 +11,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
-import { buildProjectUrl } from '@/lib/diy-continue';
+import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
 
@@ -88,8 +88,20 @@ function ResultsContent() {
   // per user) is what follows them across browsers. Changing the
   // picks clears the selection, like the filters — the ranking can
   // reorder the ideas, so Start Project can never point at a stale
-  // order.
+  // order. The browser key is scoped to the signed-in user: the old
+  // global key let one account's picks load into another account
+  // sharing the browser (and push up to its server row). A legacy
+  // global key's picks belong to no known user, so they are never
+  // trusted into a signed-in account — the server copy is the
+  // source of truth once it exists. Signed-out visitors keep the
+  // legacy key, since they have no account to scope to.
   const OWNED_SUPPLIES_KEY = 'ecovate-owned-supplies';
+  // The signed-in user's id (undefined until the identity check
+  // answers, null when signed out): scopes the browser key above.
+  const [suppliesUserId, setSuppliesUserId] = useState<string | null | undefined>(undefined);
+  const suppliesKey = suppliesUserId
+    ? `${OWNED_SUPPLIES_KEY}:${suppliesUserId}`
+    : OWNED_SUPPLIES_KEY;
   const [ownedSupplies, setOwnedSupplies] = useState<string[]>([]);
   // Whether the server holds these picks (null until the sync check
   // answers): the page says where the picks live.
@@ -99,9 +111,12 @@ function ResultsContent() {
   // it never gets the cross-device wording.
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
   useEffect(() => {
+    // No identity yet: the browser key depends on who is signed
+    // in, so the picks load once the identity check answers.
+    if (suppliesUserId === undefined) return;
     let localSupplies: string[] = [];
     try {
-      const saved = JSON.parse(localStorage.getItem(OWNED_SUPPLIES_KEY) || '[]');
+      const saved = JSON.parse(localStorage.getItem(suppliesKey) || '[]');
       if (Array.isArray(saved)) {
         localSupplies = saved.filter((s): s is string => typeof s === 'string');
       }
@@ -126,7 +141,7 @@ function ResultsContent() {
         if (serverSupplies.length > 0) {
           setOwnedSupplies(serverSupplies);
           try {
-            localStorage.setItem(OWNED_SUPPLIES_KEY, JSON.stringify(serverSupplies));
+            localStorage.setItem(suppliesKey, JSON.stringify(serverSupplies));
           } catch {
             // Storage full or blocked; the server copy stands.
           }
@@ -142,7 +157,7 @@ function ResultsContent() {
       .catch(() => {
         // A failed sync leaves the browser copy as the picks.
       });
-  }, []);
+  }, [suppliesUserId, suppliesKey]);
   const toggleSupply = (supply: string) => {
     const next = ownedSupplies.includes(supply)
       ? ownedSupplies.filter((s) => s !== supply)
@@ -150,7 +165,7 @@ function ResultsContent() {
     setOwnedSupplies(next);
     setSelectedDIY(null);
     try {
-      localStorage.setItem(OWNED_SUPPLIES_KEY, JSON.stringify(next));
+      localStorage.setItem(suppliesKey, JSON.stringify(next));
     } catch {
       // Storage full or blocked: the picks just don't persist.
     }
@@ -162,7 +177,7 @@ function ResultsContent() {
     setOwnedSupplies([]);
     setSelectedDIY(null);
     try {
-      localStorage.removeItem(OWNED_SUPPLIES_KEY);
+      localStorage.removeItem(suppliesKey);
     } catch {
       // Nothing to clear.
     }
@@ -232,8 +247,14 @@ function ResultsContent() {
           hasCustomAvatar: identity.hasCustomAvatar ?? false,
         });
         setIsGuest(identity.isAnonymous);
+        setSuppliesUserId(identity.id ?? null);
+      } else {
+        // Signed out: the legacy browser key is the only store.
+        setSuppliesUserId(null);
       }
-    }).catch(() => {});
+    }).catch(() => {
+      setSuppliesUserId(null);
+    });
   }, [searchParams]);
 
   const handleDIYSelect = (diy: DIYIdea) => {
@@ -346,7 +367,7 @@ function ResultsContent() {
   const handleStartProject = async () => {
     if (selectedDIY && scanData) {
       await logSelection(selectedDIY);
-      router.push(buildProjectUrl({ scanId, projectTitle: selectedDIY.title }));
+      router.push(buildProjectUrl({ scanId, projectTitle: selectedDIY.title, filters: diyFilters }));
     }
   };
 
@@ -428,7 +449,7 @@ function ResultsContent() {
           </div>
         )}
         <div className="bg-white rounded-2xl shadow-lg p-6 mb-6">
-          <h1 className="text-xl font-bold text-gray-900 mb-1">{scanData.product_name}</h1>
+          <h1 className="text-xl font-bold text-gray-900 mb-1">{displayScanName(scanData.product_name, scanData.packaging_type)}</h1>
           <p className="text-gray-500 capitalize">{scanData.packaging_type}</p>
         </div>
 

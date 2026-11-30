@@ -20,7 +20,8 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type DIYIdea } from '@/lib/data/supabase';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
-import { buildVerifyUrl, openAddDiy } from '@/lib/diy-continue';
+import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
+import { filtersFromSearchParams } from '@/lib/diy-filters';
 import UserMenu from '@/components/UserMenu';
 
 // Loading fallback
@@ -63,6 +64,10 @@ async function pushChecklist(scanId: string, projectTitle: string, steps: number
 function ProjectContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  // The results page's active filters, carried in this page's URL:
+  // "Pick another idea" and "Verify this project" hand them on so
+  // the return trip lands back on the same filtered results.
+  const filters = filtersFromSearchParams(searchParams);
   const [scanId, setScanId] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
   const [idea, setIdea] = useState<DIYIdea | null>(null);
@@ -219,7 +224,7 @@ function ProjectContent() {
     setChoosingAgain(true);
     setError(null);
     try {
-      await openAddDiy(router, scanId);
+      await openAddDiy(router, scanId, false, filters);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -285,7 +290,7 @@ function ProjectContent() {
             <div className="bg-white rounded-2xl shadow-lg p-6">
               <h1 className="text-xl font-bold text-gray-900 mb-1">{idea.title}</h1>
               {productName && (
-                <p className="text-gray-500 text-sm mb-3">From scan: {productName}</p>
+                <p className="text-gray-500 text-sm mb-3">From scan: {displayScanName(productName, packagingType)}</p>
               )}
               <div className="flex flex-wrap gap-2">
                 <span
@@ -392,6 +397,7 @@ function ProjectContent() {
                       projectTitle: idea.title,
                       packagingType,
                       estimatedCo2Saved: idea.estimated_co2_saved_kg,
+                      filters,
                     }),
                   )
                 }

@@ -33,6 +33,7 @@ import {
   getScanDiyState,
   buildVerifyUrl,
   buildProjectUrl,
+  displayScanName,
   openAddDiy,
   type DiyActionLike,
   type DiyScanLike,
@@ -247,14 +248,19 @@ export default function DashboardPage() {
     if (!continueData) return [];
     const items: { key: string; scanId: string; title: string; subtitle: string; cta: string; onClick: () => void; onUploadPhoto?: () => void; onChooseAgain?: () => void; onEndProject?: () => void }[] = [];
     for (const scan of continueData.scans) {
+      // Packaging type for the display name, from the scan's
+      // 'scanned' action — the scan row itself carries none.
+      const scannedPackaging = continueData.actions.find(
+        (a) => a.scan_id === scan.id && a.action_type === 'scanned',
+      )?.packaging_type ?? null;
       const diy = getScanDiyState(scan.id, continueData.actions);
       if (diy.status === 'selected' && diy.selectedAction) {
         const sel = diy.selectedAction;
         items.push({
           key: `chosen-${scan.id}`,
           scanId: scan.id,
-          title: sel.project_title || scan.product_name || 'Your project',
-          subtitle: `From scan: ${scan.product_name} — DIY chosen, not completed yet`,
+          title: sel.project_title || displayScanName(scan.product_name, scannedPackaging),
+          subtitle: `From scan: ${displayScanName(scan.product_name, scannedPackaging)} — DIY chosen, not completed yet`,
           cta: 'Continue',
           onClick: () => router.push(buildProjectUrl({
             scanId: scan.id,
@@ -276,7 +282,12 @@ export default function DashboardPage() {
         items.push({
           key: `scanned-${scan.id}`,
           scanId: scan.id,
-          title: scan.product_name,
+          title: displayScanName(
+            scan.product_name,
+            continueData.actions.find(
+              (a) => a.scan_id === scan.id && a.action_type === 'scanned',
+            )?.packaging_type ?? null,
+          ),
           subtitle: 'Just scanned — no DIY project yet',
           cta: 'Add DIY',
           onClick: () => handleAddDiy(scan),

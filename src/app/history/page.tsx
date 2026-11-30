@@ -9,7 +9,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
-import { getScanDiyState, buildVerifyUrl, buildProjectUrl, openAddDiy } from '@/lib/diy-continue';
+import { getScanDiyState, buildVerifyUrl, buildProjectUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
 import ConfirmModal from '@/components/ConfirmModal';
 import {
   deleteButtonClass,
@@ -65,6 +65,11 @@ interface HistoryData {
 export default function HistoryPage() {
   const router = useRouter();
   const [data, setData] = useState<HistoryData | null>(null);
+  // Packaging type for a scan, from its 'scanned' action — the scan
+  // row itself carries none. The display name falls back to it when
+  // the product name says "Unknown".
+  const scanPackagingType = (scanId: string): string | null =>
+    data?.actions?.find((a) => a.scan_id === scanId && a.action_type === 'scanned')?.packaging_type ?? null;
   const [isLoading, setIsLoading] = useState(true);
   // Paged history: the page used to read through /api/dashboard (10
   // scans / 20 actions), so older items were unreachable. Scans and
@@ -805,7 +810,7 @@ export default function HistoryPage() {
                     )}
                     <div className="flex-1">
                       <div className="flex items-center space-x-2">
-                        <h3 className="font-semibold text-gray-900">{scan.product_name}</h3>
+                        <h3 className="font-semibold text-gray-900">{displayScanName(scan.product_name, scanPackagingType(scan.id))}</h3>
                         <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 ${
                           diy.status === 'completed'
                             ? 'bg-green-100 text-green-700'
@@ -939,7 +944,7 @@ export default function HistoryPage() {
                 const linkedScan = action.scan_id
                   ? data?.scans.find((s) => s.id === action.scan_id)
                   : undefined;
-                const projectName = action.project_title || linkedScan?.product_name || 'DIY Project';
+                const projectName = action.project_title || (linkedScan ? displayScanName(linkedScan.product_name, scanPackagingType(linkedScan.id)) : 'DIY Project');
                 // Resume verification with this row's chosen idea (the
                 // selected action for the scan carries the packaging
                 // type and CO2 estimate).
@@ -994,7 +999,7 @@ export default function HistoryPage() {
                         </p>
                         {action.project_title && linkedScan && (
                           <p className="text-xs text-gray-500 mt-1">
-                            From scan: {linkedScan.product_name}
+                            From scan: {displayScanName(linkedScan.product_name, scanPackagingType(linkedScan.id))}
                           </p>
                         )}
                         {!action.image_url && (
@@ -1108,7 +1113,7 @@ export default function HistoryPage() {
                 const linkedScan = action.scan_id
                   ? data?.scans.find((s) => s.id === action.scan_id)
                   : undefined;
-                const projectName = action.project_title || linkedScan?.product_name || 'DIY Project';
+                const projectName = action.project_title || (linkedScan ? displayScanName(linkedScan.product_name, scanPackagingType(linkedScan.id)) : 'DIY Project');
                 const diy = action.scan_id ? getScanDiyState(action.scan_id, data?.actions || []) : null;
                 const resumeUrl = action.scan_id ? buildVerifyUrl({
                   scanId: action.scan_id,
@@ -1127,7 +1132,7 @@ export default function HistoryPage() {
                     </p>
                     {linkedScan && (
                       <p className="text-xs text-gray-500 mt-1">
-                        From scan: {linkedScan.product_name}
+                        From scan: {displayScanName(linkedScan.product_name, scanPackagingType(linkedScan.id))}
                       </p>
                     )}
                     <p className="text-xs text-amber-700 mt-1">

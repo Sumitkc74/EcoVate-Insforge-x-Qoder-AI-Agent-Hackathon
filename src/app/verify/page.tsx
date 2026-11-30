@@ -25,6 +25,7 @@ import { downscaleImageFile } from '@/lib/vision/image-resize';
 import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';
+import { filtersFromSearchParams } from '@/lib/diy-filters';
 
 // Loading fallback
 function VerifyLoading() {
@@ -41,6 +42,10 @@ type Challenge = { code: string; token: string };
 function VerifyContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  // The results page's active filters, carried in this page's URL:
+  // "Pick another idea" hands them on so the return trip lands
+  // back on the same filtered results.
+  const filters = filtersFromSearchParams(searchParams);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [scanId, setScanId] = useState('');
@@ -238,7 +243,7 @@ function VerifyContent() {
     setChoosingAgain(true);
     setError(null);
     try {
-      await openAddDiy(router, scanId);
+      await openAddDiy(router, scanId, false, filters);
     } catch (e) {
       setError((e as Error).message);
     } finally {
