@@ -23,6 +23,7 @@ import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { storageKeyFromUrl } from '@/lib/data/storage';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
+import { runResearchAgent } from '@/lib/agents/research-agent';
 import { NO_FILTERS, type DiyFilters } from '@/lib/diy-filters';
 import {
   assertServiceKey,
@@ -203,6 +204,25 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // The Impact figures the results page shows (material
+    // breakdown + assumed weight) are recomputed here from the
+    // stored materials and packaging type, so a return trip
+    // ("Pick another idea", "Continue" from History) shows the
+    // same basis as the first results load. runResearchAgent is a
+    // local table lookup — no AI call, no cap — and deterministic,
+    // so the recomputed figures match the ones the scan computed.
+    // A failed recompute just means the return trip falls back to
+    // the old behaviour (empty breakdown, generic estimate note).
+    const { result: research } = await runResearchAgent(scan.materials || [], packagingType);
+    const researchJson = research
+      ? {
+          carbon_footprint_kg: research.carbon_footprint_kg,
+          recyclability_score: research.recyclability_score,
+          material_breakdown: research.material_breakdown,
+          estimated_weight_kg: research.estimated_weight_kg,
+        }
+      : null;
+
     // The scan's own ideas first: the three the results page showed
     // when the scan ran. A fresh set is generated only on an explicit
     // refresh, or for scans made before ideas were stored — and then
@@ -240,6 +260,7 @@ export async function GET(request: NextRequest) {
         packagingType,
         diyIdeas: ideas,
         fromStored: true,
+        research: researchJson,
       });
     }
 
@@ -322,6 +343,7 @@ export async function GET(request: NextRequest) {
       packagingType,
       diyIdeas: ideas,
       fromStored: false,
+      research: researchJson,
     });
   } catch (error) {
     return handleRouteError(error, 'DIY ideas API error:');
