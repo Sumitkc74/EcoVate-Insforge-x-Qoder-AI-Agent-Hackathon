@@ -13,6 +13,11 @@
  *   scissors, knives, cutters, saws, blades. If the model did not
  *   report a cutting tool, the idea passes — the check can only see
  *   what the model said.
+ * - Supplies match by exact string (case-insensitive) from the
+ *   ideas themselves, so a ticked supply always matches — no fuzzy
+ *   matching. The picker remembers owned supplies in this browser
+ *   only; it is not synced to the account like the project
+ *   checklist is.
  */
 
 import type { DIYIdea } from './data/supabase';
@@ -74,6 +79,67 @@ export function rankIdeas(ideas: DIYIdea[]): DIYIdea[] {
   });
 }
 
-export function filterAndRankIdeas(ideas: DIYIdea[], filters: DiyFilters): DIYIdea[] {
-  return rankIdeas(ideas.filter((idea) => ideaMatchesFilters(idea, filters)));
+// "Use what I have", supplies picker: the supplies the user
+// already owns, as the materials strings from the ideas
+// themselves — so a ticked supply always matches exactly, with no
+// fuzzy matching. The picker shows the union of the scan's
+// materials; ranking counts how many each idea still needs.
+export function normalizeSupply(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+// The distinct materials across the ideas, in first-seen order,
+// for the picker. The packaging itself is never listed — the user
+// already has it.
+export function allSupplies(ideas: DIYIdea[]): string[] {
+  const seen = new Set<string>();
+  const supplies: string[] = [];
+  for (const idea of ideas) {
+    for (const material of idea.materials_needed || []) {
+      const key = normalizeSupply(material);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        supplies.push(material);
+      }
+    }
+  }
+  return supplies;
+}
+
+export function missingMaterials(idea: DIYIdea, ownedSupplies: string[]): string[] {
+  const owned = new Set(ownedSupplies.map(normalizeSupply));
+  return (idea.materials_needed || []).filter((m) => !owned.has(normalizeSupply(m)));
+}
+
+// One line for the idea card when the picker is active.
+export function missingSuppliesLabel(idea: DIYIdea, ownedSupplies: string[]): string {
+  const missing = missingMaterials(idea, ownedSupplies);
+  return missing.length === 0 ? 'You have everything for this one' : `Still need: ${missing.join(', ')}`;
+}
+
+// Rank with supplies owned: fewest missing supplies first, then
+// the usual quickest-and-simplest order. With nothing owned this
+// is exactly rankIdeas.
+export function rankIdeasWithSupplies(ideas: DIYIdea[], ownedSupplies: string[]): DIYIdea[] {
+  if (ownedSupplies.length === 0) return rankIdeas(ideas);
+  return [...ideas].sort((a, b) => {
+    const aMissing = missingMaterials(a, ownedSupplies).length;
+    const bMissing = missingMaterials(b, ownedSupplies).length;
+    if (aMissing !== bMissing) return aMissing - bMissing;
+    const aTime = a.estimated_time_minutes ?? Infinity;
+    const bTime = b.estimated_time_minutes ?? Infinity;
+    if (aTime !== bTime) return aTime - bTime;
+    return (a.materials_needed || []).length - (b.materials_needed || []).length;
+  });
+}
+
+export function filterAndRankIdeas(
+  ideas: DIYIdea[],
+  filters: DiyFilters,
+  ownedSupplies: string[] = [],
+): DIYIdea[] {
+  return rankIdeasWithSupplies(
+    ideas.filter((idea) => ideaMatchesFilters(idea, filters)),
+    ownedSupplies,
+  );
 }

@@ -9,7 +9,7 @@
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
-import { filterAndRankIdeas, filtersActive, type DiyFilters } from '@/lib/diy-filters';
+import { allSupplies, filterAndRankIdeas, filtersActive, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
@@ -41,8 +41,48 @@ function ResultsContent() {
     setDiyFilters(next);
     setSelectedDIY(null);
   };
-  // The ideas the filters leave, quickest and simplest first.
-  const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters);
+  // Supplies the user already owns, ticked in the picker below.
+  // Remembered in this browser only (localStorage), not on the
+  // account: losing them on another device just means re-ticking
+  // a few boxes, not losing progress. Changing the picks clears
+  // the selection, like the filters — the ranking can reorder
+  // the ideas, so Start Project can never point at a stale order.
+  const OWNED_SUPPLIES_KEY = 'ecovate-owned-supplies';
+  const [ownedSupplies, setOwnedSupplies] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(OWNED_SUPPLIES_KEY) || '[]');
+      if (Array.isArray(saved)) {
+        setOwnedSupplies(saved.filter((s): s is string => typeof s === 'string'));
+      }
+    } catch {
+      // Corrupt saved state: start with nothing owned.
+    }
+  }, []);
+  const toggleSupply = (supply: string) => {
+    const next = ownedSupplies.includes(supply)
+      ? ownedSupplies.filter((s) => s !== supply)
+      : [...ownedSupplies, supply];
+    setOwnedSupplies(next);
+    setSelectedDIY(null);
+    try {
+      localStorage.setItem(OWNED_SUPPLIES_KEY, JSON.stringify(next));
+    } catch {
+      // Storage full or blocked: the picks just don't persist.
+    }
+  };
+  const clearSupplies = () => {
+    setOwnedSupplies([]);
+    setSelectedDIY(null);
+    try {
+      localStorage.removeItem(OWNED_SUPPLIES_KEY);
+    } catch {
+      // Nothing to clear.
+    }
+  };
+  // The ideas the filters leave, fewest missing supplies first
+  // when the picker is active, then quickest and simplest.
+  const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters, ownedSupplies);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -468,6 +508,45 @@ function ResultsContent() {
                       />
                       No cutting
                     </label>
+                    {allSupplies(scanData.diy_ideas || []).length > 0 && (
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <p className="text-sm font-medium text-gray-700">What do you already have?</p>
+                          {ownedSupplies.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={clearSupplies}
+                              className="text-xs text-gray-500 underline hover:text-gray-700"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2" role="group" aria-label="Supplies you already own">
+                          {allSupplies(scanData.diy_ideas || []).map((supply) => {
+                            const owned = ownedSupplies.includes(supply);
+                            return (
+                              <button
+                                key={supply}
+                                type="button"
+                                aria-pressed={owned}
+                                onClick={() => toggleSupply(supply)}
+                                className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
+                                  owned
+                                    ? 'bg-green-700 text-white'
+                                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                }`}
+                              >
+                                {supply}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="text-xs text-gray-500 mt-2">
+                          Remembered in this browser. Ideas needing the fewest things you don&apos;t have come first.
+                        </p>
+                      </div>
+                    )}
                     {filtersActive(diyFilters) && (
                       <p className="text-sm text-gray-600">
                         {visibleIdeas.length} of {scanData.diy_ideas?.length || 0} ideas match
@@ -517,6 +596,12 @@ function ResultsContent() {
                         <> · Tools: {idea.tools_needed.join(', ')}</>
                       )}
                     </span>
+
+                    {ownedSupplies.length > 0 && (
+                      <span className="block text-sm text-gray-600 mb-3">
+                        {missingSuppliesLabel(idea, ownedSupplies)}
+                      </span>
+                    )}
 
                     <span className="flex items-center justify-between">
                       <span className="text-sm text-green-700 font-medium">
