@@ -10,10 +10,16 @@
 //
 // The wording stays general on purpose: curbside lists differ by
 // city, so each entry says what most programs do and the panel
-// always adds the local-rules note below.
+// leads with the local-rules note above the steps.
 
 export const RECYCLING_LOCAL_RULES_NOTE =
-  'Recycling rules are local — what your curbside program takes depends on your city. When in doubt, check your local program\u2019s list rather than guessing.';
+  'If your local program accepts this packaging, follow the steps below. Recycling rules are local — what your curbside program takes depends on your city.';
+
+// Where to check: Earth911's search takes a material and a ZIP code
+// and lists nearby drop-off sites and curbside programs. Verified
+// live 30 November 2026 — the page loads as "Recycling Center
+// Search" with a material + ZIP search.
+export const RECYCLING_SEARCH_URL = 'https://search.earth911.com';
 
 const RECYCLING_GUIDANCE: Record<string, string> = {
   'pet plastic':

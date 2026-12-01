@@ -12,7 +12,7 @@ import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
-import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE } from '@/lib/recycling-guidance';
+import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL } from '@/lib/recycling-guidance';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
 
@@ -888,9 +888,20 @@ function ResultsContent() {
 
             {activeTab === 'recycle' && (
               <div className="space-y-4" role="tabpanel" id="panel-recycle" aria-labelledby="tab-recycle">
-                {/* What to do with it instead of a project: static
-                    guidance per detected material, plus the local-rules
-                    note — recycling lists differ by city. */}
+                {/* The caveat leads, before any bin instructions: the
+                    steps below only apply if the local program takes
+                    this packaging, and the link is how to check. */}
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
+                  <p className="text-sm text-gray-700 mb-2">{RECYCLING_LOCAL_RULES_NOTE}</p>
+                  <a
+                    href={RECYCLING_SEARCH_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm font-medium text-green-700 underline"
+                  >
+                    Find local recycling rules
+                  </a>
+                </div>
                 {scanData.recyclability_score != null && (
                   <p className="text-sm text-gray-600">
                     Estimated recyclability: {scanData.recyclability_score}% — based on the detected materials.
@@ -906,7 +917,6 @@ function ResultsContent() {
                     </div>
                   ))
                 )}
-                <p className="text-sm text-gray-600 border-t border-gray-200 pt-4">{RECYCLING_LOCAL_RULES_NOTE}</p>
               </div>
             )}
           </div>
