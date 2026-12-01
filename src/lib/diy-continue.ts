@@ -154,9 +154,9 @@ export function buildProjectUrl(args: {
 // session token goes in the header — the user id is never in
 // the URL anymore.
 //
-// refresh=false ("Continue"): the scan's stored ideas — the same
-// three the results page showed when the scan ran. refresh=true
-// ("Choose again" / "Get different ideas"): the user explicitly
+// refresh=false ("Continue"): the scan's stored ideas — the set
+// generated on the first open of the results page's DIY tab.
+// refresh=true ("Choose again" / "Get different ideas"): the user explicitly
 // asked for different ones, so the AI runs again and the stored
 // set is replaced.
 export async function openAddDiy(

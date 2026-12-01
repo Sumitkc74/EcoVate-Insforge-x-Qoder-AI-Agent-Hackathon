@@ -19,10 +19,9 @@ import UserMenu from '@/components/UserMenu';
 // after the analysis. The page shows one of these while the scan
 // runs; nothing is timed or guessed, so a step only ever appears
 // once the server has actually started it.
-type ScanStep = 'identifying' | 'ideas' | 'saving';
+type ScanStep = 'identifying' | 'saving';
 const SCAN_STEP_MESSAGES: Record<ScanStep, string> = {
   identifying: 'Identifying packaging…',
-  ideas: 'Generating DIY ideas…',
   saving: 'Saving your scan…',
 };
 
@@ -867,7 +866,7 @@ export default function ScanPage() {
               </svg>
             </div>
             <h2 className="text-xl font-bold text-gray-900 mb-2">Analyzing your product...</h2>
-            <p className="text-gray-600">{scanStep ? SCAN_STEP_MESSAGES[scanStep] : 'Our AI agents are examining the packaging materials and generating upcycling ideas.'}</p>
+            <p className="text-gray-600">{scanStep ? SCAN_STEP_MESSAGES[scanStep] : 'Our AI agents are examining the packaging materials.'}</p>
           </div>
         ) : showCamera ? (
           // Camera View

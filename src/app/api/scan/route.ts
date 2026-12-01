@@ -1,8 +1,11 @@
 /**
  * POST /api/scan
  * 
- * Coordinator Agent endpoint that orchestrates Vision → Research → DIY agents.
- * Accepts an image file, runs the multi-agent pipeline, and returns results.
+ * Coordinator Agent endpoint that orchestrates Vision → Research.
+ * DIY ideas are NOT generated here: they load separately on the
+ * results page via /api/diy-ideas, so a failed idea generation
+ * can never fail the scan. Accepts an image file, runs the
+ * identification pipeline, and returns results.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -27,7 +30,7 @@ import {
 // Diagnostic marker: GET /api/scan returns this version, so a live
 // check can prove which code the deployed site is actually running.
 // Bump it on every diagnostic change.
-export const SCAN_API_VERSION = 'imgcheck15-sse-steps';
+export const SCAN_API_VERSION = 'imgcheck16-decoupled-diy';
 
 export async function GET() {
   return NextResponse.json({ ok: true, version: SCAN_API_VERSION });
@@ -219,7 +222,7 @@ export async function POST(request: NextRequest) {
     // The flow below runs inside runScan so the stream can report
     // its stages; its returns are { status, body }, not responses.
     const runScan = async (
-      sendStep: (step: 'identifying' | 'ideas' | 'saving') => void,
+      sendStep: (step: 'identifying' | 'saving') => void,
     ): Promise<{ status: number; body: unknown }> => {
     console.log('Starting Coordinator Agent...');
     const coordinatorPromise = runCoordinatorAgent(base64Image, manual, deadlineMs, (step) => sendStep(step));

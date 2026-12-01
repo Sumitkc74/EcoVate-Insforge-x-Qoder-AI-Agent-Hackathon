@@ -1,14 +1,16 @@
 /**
  * Coordinator Agent
- * 
- * Orchestrates the 3 sub-agents in sequence:
- * Vision Agent → Research Agent → DIY Agent
- * Returns aggregated results with error handling.
+ *
+ * Orchestrates the identification stages in sequence:
+ * Vision Agent → Research Agent. DIY ideas are NOT part of
+ * the scan: they load separately on the results page, so a
+ * failed idea generation can never fail the scan or hide the
+ * Details and Recycle tabs. Returns aggregated results with
+ * error handling.
  */
 
 import { runVisionAgent } from './vision-agent';
 import { runResearchAgent } from './research-agent';
-import { runDIYAgent } from './diy-agent';
 import { mergeVisionWithHints } from '../vision/vision-merge';
 import type { ScanResult } from '../data/supabase';
 
@@ -32,29 +34,21 @@ export interface ManualScanInput {
 // start — the scan page shows them while the analysis runs, so a
 // long scan says what it is doing instead of one generic line.
 // Only stages that actually run are reported: research is a local
-// calculation that finishes instantly alongside DIY, so it has no
-// step of its own, and vision is skipped entirely when manual
-// details are supplied.
-export type ScanStep = 'identifying' | 'ideas';
+// calculation that finishes instantly, so it has no step of its
+// own, and vision is skipped entirely when manual details are
+// supplied. DIY ideas have no step here at all: they load
+// separately on the results page.
+export type ScanStep = 'identifying';
 
 /**
  * Free-plan fallback: when the caller supplies a product name and a
  * packaging type, Vision AI is skipped entirely. This keeps scans working
  * on backends where the Insforge AI gateway is unavailable (for example,
- * gated behind a paid plan), using only the deterministic research agent
- * and the DIY agent. The DIY agent has no fallback ideas of its own:
- * if both AI models fail, the scan stops (see below) instead of
- * showing generic template ideas.
+ * gated behind a paid plan), using only the deterministic research agent.
+ * DIY ideas load separately on the results page, so the scan never
+ * depends on the idea-generation models at all.
  */
 
-// User-facing message when the DIY ideas cannot be generated.
-// It deliberately does not say the AI is down: a single failed
-// attempt and a real outage look identical from here — the retry
-// a moment later is what tells them apart — so the message says
-// only that this attempt did not finish, and to try again. The
-// technical error goes to the server log only.
-const DIY_UNAVAILABLE_MESSAGE =
-  "The analysis didn't finish, so we couldn't create DIY ideas for this photo. Please try again.";
 export async function runCoordinatorAgent(
   imageBase64: string,
   manual?: ManualScanInput,
@@ -165,17 +159,15 @@ export async function runCoordinatorAgent(
       (partialData.detected_materials?.length === 1 &&
         partialData.detected_materials[0].toLowerCase() === 'mixed plastic');
 
-    // Step 2 & 3: Run Research and DIY agents in PARALLEL for speed
-    console.log('Coordinator: Running Research and DIY Agents in parallel...');
-    // Research is a local calculation that finishes instantly; the
-    // long pole here is the DIY agent's AI call, so that is the
-    // step the user sees.
-    onStep?.('ideas');
-
-    const [researchResult, diyResult] = await Promise.all([
-      runResearchAgent(partialData.detected_materials!, partialData.packaging_type!),
-      runDIYAgent(partialData.packaging_type!, partialData.detected_materials!, deadlineMs),
-    ]);
+    // Step 2: Research only. It is a local calculation that
+    // finishes instantly, so there is no step of its own — and no
+    // DIY call here at all: ideas load separately on the results
+    // page, so a failed idea generation can never fail this scan.
+    console.log('Coordinator: Running Research Agent...');
+    const researchResult = await runResearchAgent(
+      partialData.detected_materials!,
+      partialData.packaging_type!,
+    );
 
     // Process Research Agent result
     if (researchResult.error || !researchResult.result) {
@@ -195,29 +187,12 @@ export async function runCoordinatorAgent(
       }));
     }
 
-    // Process DIY Agent result. The DIY agent has no fallback
-    // ideas: when its AI calls fail, the whole scan fails instead
-    // of showing generic template ideas. The project is AI-driven,
-    // so a scan with no AI-made ideas is not a scan at all. The
-    // technical error stays in the server log; the user sees only
-    // the plain message below, and the scan route returns it as a
-    // 500 the scan page shows with a Try again button.
-    if (diyResult.error || !diyResult.ideas || diyResult.ideas.length === 0) {
-      if (diyResult.error) {
-        console.error('DIY Agent failed:', diyResult.error);
-      }
-      if (errors.length > 0) {
-        // A research failure too: keep it in the server log even
-        // though the user only sees the DIY message.
-        console.error('Coordinator: other scan errors:', errors);
-      }
-      return {
-        success: false,
-        errors: [DIY_UNAVAILABLE_MESSAGE],
-        executionTimeMs: Date.now() - startTime,
-      };
-    }
-    partialData.diy_ideas = diyResult.ideas;
+    // No DIY ideas here by design: they load separately on the
+    // results page via /api/diy-ideas, so this scan succeeds with
+    // identification + research even when idea generation is down.
+    // The field is required on ScanResult, so it is an empty list
+    // until the results page fills it.
+    partialData.diy_ideas = [];
 
     const executionTimeMs = Date.now() - startTime;
 

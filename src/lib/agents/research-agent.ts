@@ -95,7 +95,7 @@ export async function runResearchAgent(
     const energyConsumption = materialBreakdown.reduce((sum, m) => sum + m.energy_consumption, 0);
     
     // Calculate weighted recyclability score
-    const recyclabilityScore = Math.round(
+    let recyclabilityScore = Math.round(
       materialBreakdown.reduce((sum, m) => {
         const materialData = Object.entries(CARBON_DATABASE).find(([key]) => 
           m.material.toLowerCase().includes(key.toLowerCase())
@@ -104,6 +104,16 @@ export async function runResearchAgent(
         return sum + (recyclability * m.percentage / 100);
       }, 0)
     );
+
+    // A lined carton is judged as the assembled item, not its
+    // layers: paper, plastic and aluminium are each recyclable
+    // on their own, but the carton as a whole usually is not
+    // taken curbside. Its score is the tetra pak row's 60, not
+    // the average of the layers.
+    const packagingLower = packagingType.toLowerCase();
+    if (packagingLower === 'carton' || packagingLower === 'tetra pak') {
+      recyclabilityScore = CARBON_DATABASE['tetra pak'].recyclability;
+    }
 
     const result: ResearchResult = {
       carbon_footprint_kg: Math.round(carbonFootprint * 1000) / 1000,

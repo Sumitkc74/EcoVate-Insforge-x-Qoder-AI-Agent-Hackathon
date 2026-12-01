@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
@@ -195,12 +195,14 @@ function ResultsContent() {
   const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters, ownedSupplies);
   // Recycle tab: guidance per detected material. The breakdown's
   // names are the research agent's canonical ones, so they match the
-  // guidance table; fall back to the scan's material list.
+  // guidance table; fall back to the scan's material list. The
+  // packaging type rides along so a lined carton shows the single
+  // assembled-carton entry instead of one line per layer.
   const recyclingMaterials =
     scanData?.material_breakdown && scanData.material_breakdown.length > 0
       ? scanData.material_breakdown.map((item) => item.material)
       : scanData?.detected_materials ?? [];
-  const recyclingEntries = getRecyclingGuidance(recyclingMaterials);
+  const recyclingEntries = getRecyclingGuidance(recyclingMaterials, scanData?.packaging_type);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -279,8 +281,9 @@ function ResultsContent() {
 
   // "Get different ideas": the user explicitly asked for a fresh
   // set, so the AI runs again and the stored set is replaced. The
-  // ideas shown otherwise are the scan's own — the three from when
-  // the scan ran — and "Add DIY" later shows those same three.
+  // ideas shown otherwise are the scan's own — generated on the
+  // first open of this tab and stored on the scan row — and
+  // "Add DIY" later shows those same three.
   const [isRefreshingIdeas, setIsRefreshingIdeas] = useState(false);
   const [refreshIdeasError, setRefreshIdeasError] = useState<string | null>(null);
   // A refresh (plain or fitted) replaces the stored set AND the
@@ -314,6 +317,50 @@ function ResultsContent() {
       setIsRefreshingIdeas(false);
     }
   };
+
+  // DIY ideas load separately from the scan: the scan saves
+  // identification + research only, and this tab generates the
+  // ideas on first open. A failed generation keeps the rest of
+  // the results and shows Try again here — it never fails the
+  // scan. Each generation costs one idea refresh, exactly like
+  // "Get different ideas".
+  const [isLoadingIdeas, setIsLoadingIdeas] = useState(false);
+  const [loadIdeasError, setLoadIdeasError] = useState<string | null>(null);
+  // Guards the auto-load so one open spends exactly one refresh:
+  // without it a re-render (or StrictMode's double effect in dev)
+  // would fire the generation twice.
+  const ideasLoadAttemptedRef = useRef(false);
+  const loadIdeas = async () => {
+    if (!scanId || scanId.startsWith('temp_')) return;
+    setIsLoadingIdeas(true);
+    setLoadIdeasError(null);
+    try {
+      const response = await authedFetch(`/api/diy-ideas?scanId=${encodeURIComponent(scanId)}`);
+      const result = await readApiJson(response);
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Could not generate DIY ideas');
+      }
+      replaceIdeasInUrl(result.diyIdeas || []);
+      setSelectedDIY(null);
+    } catch (e) {
+      setLoadIdeasError((e as Error).message);
+    } finally {
+      setIsLoadingIdeas(false);
+    }
+  };
+  // First open of the DIY tab with no ideas yet: generate them.
+  // loadIdeas is deliberately not in the deps: the ref above is
+  // the real guard, and the effect always runs with the fresh
+  // closure when its listed deps change.
+  useEffect(() => {
+    if (activeTab !== 'diy') return;
+    if ((scanData?.diy_ideas?.length || 0) > 0) return;
+    if (!scanId || scanId.startsWith('temp_')) return;
+    if (ideasLoadAttemptedRef.current) return;
+    ideasLoadAttemptedRef.current = true;
+    void loadIdeas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, scanData, scanId]);
 
   // "Generate ideas that fit": same refresh, but the active
   // filters ride along and constrain the generation prompt, so the
@@ -650,9 +697,53 @@ function ResultsContent() {
               <div className="space-y-4" role="tabpanel" id="panel-diy" aria-labelledby="tab-diy">
                 <p className="text-gray-600 mb-4">Choose a project to upcycle this packaging:</p>
 
+                {/* No ideas yet: the scan saves identification +
+                    research only, and ideas generate on first open
+                    of this tab. A failed generation shows Try again
+                    here and leaves the rest of the results alone. */}
+                {(scanData.diy_ideas?.length || 0) === 0 && (
+                  <div className="text-center border-2 border-dashed border-gray-200 rounded-xl p-6">
+                    {isLoadingIdeas ? (
+                      <>
+                        <p className="text-sm font-semibold text-gray-900 mb-1">Generating DIY ideas…</p>
+                        <p className="text-sm text-gray-600">This takes a few seconds. Uses one idea refresh.</p>
+                      </>
+                    ) : loadIdeasError ? (
+                      <>
+                        <p className="text-sm font-semibold text-gray-900 mb-1">Couldn&apos;t generate DIY ideas.</p>
+                        <p className="text-sm text-gray-600 mb-3">{loadIdeasError}</p>
+                        <button
+                          type="button"
+                          onClick={() => void loadIdeas()}
+                          disabled={isLoadingIdeas}
+                          className="w-full inline-flex items-center justify-center rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-800 transition-colors disabled:opacity-50 mb-2"
+                        >
+                          Try again
+                        </button>
+                        <p className="text-xs text-gray-500">Uses one idea refresh.</p>
+                      </>
+                    ) : scanId.startsWith('temp_') ? (
+                      <p className="text-sm text-gray-600">This scan wasn&apos;t saved, so DIY ideas can&apos;t be generated for it.</p>
+                    ) : (
+                      <>
+                        <p className="text-sm text-gray-600 mb-3">No DIY ideas yet for this scan.</p>
+                        <button
+                          type="button"
+                          onClick={() => void loadIdeas()}
+                          disabled={isLoadingIdeas}
+                          className="w-full inline-flex items-center justify-center rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-800 transition-colors disabled:opacity-50 mb-2"
+                        >
+                          Generate DIY ideas
+                        </button>
+                        <p className="text-xs text-gray-500">Uses one idea refresh.</p>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 {/* Use what I have: filter the ideas by time, extra
                     supplies, and cutting. Client-side only — the
-                    ideas are the scan's own three. */}
+                    ideas are the scan's stored set. */}
                 {(scanData.diy_ideas?.length || 0) > 0 && (
                   <div className="border border-gray-200 rounded-xl p-4 space-y-3">
                     <p className="text-sm font-semibold text-gray-900">Find a project that fits what you have</p>

@@ -2,12 +2,13 @@
  * GET /api/diy-ideas?scanId=...[&refresh=1]
  *
  * DIY ideas for a saved scan ("Add DIY" from History or the
- * dashboard). The scan's own ideas are shown — the three the results
- * page showed when the scan ran, stored on the scan row — so the
- * user sees the same recommendations every time they come back.
- * Only an explicit refresh (the "Get different ideas" button, or
- * "Choose again" after a choice was made) runs the DIY agent again
- * and replaces the stored set. A refresh may carry the results
+ * dashboard, and the results page's DIY tab on first open). The
+ * scan itself never generates ideas — the first open generates
+ * a set and stores it on the scan row, so the user sees the same
+ * recommendations every time they come back. Only an explicit
+ * refresh (the "Get different ideas" button, or "Choose again"
+ * after a choice was made) runs the DIY agent again and replaces
+ * the stored set. A refresh may carry the results
  * page's active filters (maxMinutes, noSupplies, noCutting) — the
  * "Generate ideas that fit" action — which go into the generation
  * prompt as constraints. Scans made before the ideas were
@@ -223,10 +224,11 @@ export async function GET(request: NextRequest) {
         }
       : null;
 
-    // The scan's own ideas first: the three the results page showed
-    // when the scan ran. A fresh set is generated only on an explicit
-    // refresh, or for scans made before ideas were stored — and then
-    // stored, so the next open shows the same set.
+    // The scan's own ideas first: the set generated on the first
+    // open of the results page's DIY tab and stored on the scan
+    // row. A fresh set is generated only on an explicit refresh,
+    // or when the scan has no stored ideas yet — and then stored,
+    // so the next open shows the same set.
     const storedIdeas = Array.isArray((scan as { diy_ideas?: unknown }).diy_ideas)
       ? ((scan as { diy_ideas: unknown[] }).diy_ideas as { title?: string }[])
           .filter((idea) => idea && typeof idea.title === 'string')

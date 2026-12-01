@@ -4,8 +4,10 @@
 // A static table, deliberately — same pattern as the research agent's
 // material table. No AI call and no cap burned: the guidance is fixed
 // per material, and the only thing that varies is which materials the
-// scan detected. Keys match the research agent's material names;
-// lookup is case-insensitive and also accepts a bare "PET" / "HDPE".
+// scan detected — except a lined carton, which is judged as the
+// assembled item (see getRecyclingGuidance), not its layers.
+// Keys match the research agent's material names; lookup is
+// case-insensitive and also accepts a bare "PET" / "HDPE".
 // Anything unknown gets the generic line, never a made-up rule.
 //
 // The wording stays general on purpose: curbside lists differ by
@@ -77,7 +79,16 @@ function normalizeMaterial(value: string): string {
 
 // One entry per distinct detected material, in first-seen order.
 // Unknown materials get the generic line with known: false.
-export function getRecyclingGuidance(materials: string[]): RecyclingGuidance[] {
+// A lined carton is the exception: its layers (paper, plastic,
+// aluminium) are each recyclable on their own, but whether the
+// local program takes the assembled carton is a different
+// question — so a carton shows the single carton entry instead
+// of one line per layer.
+export function getRecyclingGuidance(materials: string[], packagingType?: string): RecyclingGuidance[] {
+  const packagingLower = (packagingType || '').trim().toLowerCase();
+  if (packagingLower === 'carton' || packagingLower === 'tetra pak') {
+    return [{ material: 'Carton', guidance: RECYCLING_GUIDANCE['tetra pak'], known: true }];
+  }
   const seen = new Set<string>();
   const entries: RecyclingGuidance[] = [];
   for (const material of materials) {
