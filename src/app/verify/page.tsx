@@ -653,10 +653,10 @@ function VerifyContent() {
           <div className="bg-red-50 border border-red-200 rounded-2xl p-4 mb-6">
             <p className="text-sm text-red-600">{challengeError}</p>
             <button
-              onClick={() => router.push('/dashboard')}
+              onClick={() => router.push(challengeError === 'Please log in again' ? '/login' : '/dashboard')}
               className="mt-3 w-full bg-white border-2 border-gray-200 hover:border-green-400 text-gray-700 font-semibold py-3 px-4 rounded-xl transition-all duration-200"
             >
-              View Dashboard
+              {challengeError === 'Please log in again' ? 'Sign in' : 'View Dashboard'}
             </button>
           </div>
         ) : null}

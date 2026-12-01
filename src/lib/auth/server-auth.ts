@@ -559,7 +559,14 @@ export async function refundAttempt(
 }
 
 export function unauthorizedResponse(): NextResponse {
-  return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // The body is user-facing across the app: every client that hits
+  // a dead session shows data.error verbatim (challenge fetch,
+  // verify submit, DIY load), so it carries plain language, not
+  // the raw word. The status code is the technical signal; the
+  // message tells the user what to do. The scan page overrides it
+  // with its own wording by status, and the backup token routes
+  // keep their own machine-facing message.
+  return NextResponse.json({ error: 'Please log in again' }, { status: 401 });
 }
 
 // Supabase storage remove() takes an array of paths and reports
