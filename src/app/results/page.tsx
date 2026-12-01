@@ -908,8 +908,17 @@ function ResultsContent() {
                   {/* Fallback when Earth911 is down (it timed out on
                       30 Nov 2026): search the user's own city or
                       hauler guide instead. The query goes to Google
-                      in a new tab; nothing is sent to our servers. */}
-                  <div className="mt-3 pt-3 border-t border-amber-200">
+                      in a new tab; nothing is sent to our servers.
+                      A real form, so Enter in the field and the
+                      Search button do the same thing. */}
+                  <form
+                    className="mt-3 pt-3 border-t border-amber-200"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const url = cityRecyclingSearchUrl(recycleCity);
+                      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                    }}
+                  >
                     <label htmlFor="recycle-city" className="block text-sm text-gray-700 mb-1">
                       Earth911 not loading? Search your city&apos;s guide:
                     </label>
@@ -923,18 +932,14 @@ function ResultsContent() {
                         className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
                       />
                       <button
-                        type="button"
+                        type="submit"
                         disabled={recycleCity.trim() === ''}
-                        onClick={() => {
-                          const url = cityRecyclingSearchUrl(recycleCity);
-                          if (url) window.open(url, '_blank', 'noopener,noreferrer');
-                        }}
                         className="shrink-0 rounded-xl bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 transition-colors disabled:opacity-50"
                       >
                         Search
                       </button>
                     </div>
-                  </div>
+                  </form>
                 </div>
                 {scanData.recyclability_score != null && (
                   <p className="text-sm text-gray-600">
