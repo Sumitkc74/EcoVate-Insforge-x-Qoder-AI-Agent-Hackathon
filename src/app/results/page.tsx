@@ -12,7 +12,7 @@ import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
-import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL } from '@/lib/recycling-guidance';
+import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
 
@@ -111,6 +111,10 @@ function ResultsContent() {
   // check answers): a guest account lives in this browser only, so
   // it never gets the cross-device wording.
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
+  // City/ZIP typed into the Recycle tab's fallback search (used when
+  // Earth911 is down): the search opens in a new tab, nothing is sent
+  // to EcoVate's servers.
+  const [recycleCity, setRecycleCity] = useState('');
   useEffect(() => {
     // No identity yet: the browser key depends on who is signed
     // in, so the picks load once the identity check answers.
@@ -901,6 +905,36 @@ function ResultsContent() {
                   >
                     Find local recycling rules
                   </a>
+                  {/* Fallback when Earth911 is down (it timed out on
+                      30 Nov 2026): search the user's own city or
+                      hauler guide instead. The query goes to Google
+                      in a new tab; nothing is sent to our servers. */}
+                  <div className="mt-3 pt-3 border-t border-amber-200">
+                    <label htmlFor="recycle-city" className="block text-sm text-gray-700 mb-1">
+                      Earth911 not loading? Search your city&apos;s guide:
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="recycle-city"
+                        type="text"
+                        value={recycleCity}
+                        onChange={(e) => setRecycleCity(e.target.value)}
+                        placeholder="City or ZIP code"
+                        className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                      />
+                      <button
+                        type="button"
+                        disabled={recycleCity.trim() === ''}
+                        onClick={() => {
+                          const url = cityRecyclingSearchUrl(recycleCity);
+                          if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                        }}
+                        className="shrink-0 rounded-xl bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 transition-colors disabled:opacity-50"
+                      >
+                        Search
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 {scanData.recyclability_score != null && (
                   <p className="text-sm text-gray-600">

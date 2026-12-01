@@ -18,8 +18,21 @@ export const RECYCLING_LOCAL_RULES_NOTE =
 // Where to check: Earth911's search takes a material and a ZIP code
 // and lists nearby drop-off sites and curbside programs. Verified
 // live 30 November 2026 — the page loads as "Recycling Center
-// Search" with a material + ZIP search.
+// Search" with a material + ZIP search. NOTE: the search subdomain
+// was unreachable the same evening (502 for the user, connection
+// timeout from this VM while earth911.com itself answered 200), so
+// the panel also carries the city-search fallback below.
 export const RECYCLING_SEARCH_URL = 'https://search.earth911.com';
+
+// Fallback for when Earth911 is down: a web search for the user's
+// own city or ZIP code plus "recycling guide", which is how a city's
+// or hauler's official guide is found. Blank input returns '' — the
+// panel disables the Search button until something is typed.
+export function cityRecyclingSearchUrl(city: string): string {
+  const place = city.trim();
+  if (!place) return '';
+  return `https://www.google.com/search?q=${encodeURIComponent(`${place} recycling guide`)}`;
+}
 
 const RECYCLING_GUIDANCE: Record<string, string> = {
   'pet plastic':
