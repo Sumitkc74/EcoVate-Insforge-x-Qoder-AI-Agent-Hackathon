@@ -543,7 +543,14 @@ function VerifyContent() {
             </div>
           )}
           {error && (
-            <p className="text-sm text-red-600 mb-4">{error}</p>
+            <p className="text-sm text-red-600 mb-4">{error}
+              {error === 'Please log in again' && (
+                <>
+                  {' '}
+                  <button type="button" onClick={() => router.push('/login')} className="font-semibold underline">Sign in</button>
+                </>
+              )}
+            </p>
           )}
           {usageLine && (
             <p className="text-sm text-gray-500 mb-4">{usageLine}</p>
@@ -610,6 +617,15 @@ function VerifyContent() {
         {error && (
           <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
             <p className="text-sm text-red-600">{error}</p>
+            {error === 'Please log in again' && (
+              <button
+                type="button"
+                onClick={() => router.push('/login')}
+                className="mt-2 w-full text-sm font-semibold text-red-600 underline"
+              >
+                Sign in
+              </button>
+            )}
           </div>
         )}
 

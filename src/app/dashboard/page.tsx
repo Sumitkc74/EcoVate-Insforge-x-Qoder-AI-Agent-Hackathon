@@ -432,7 +432,14 @@ export default function DashboardPage() {
             <h2 className="text-lg font-semibold text-gray-900 mb-1">Continue</h2>
             <p className="text-sm text-gray-500 mb-4">Pick up a scan or finish a DIY project.</p>
             {diyError && (
-              <p className="text-sm text-red-600 mb-3">Could not load DIY ideas: {diyError}</p>
+              <p className="text-sm text-red-600 mb-3">Could not load DIY ideas: {diyError}
+                {diyError === 'Please log in again' && (
+                  <>
+                    {' '}
+                    <button type="button" onClick={() => router.push('/login')} className="font-semibold underline">Sign in</button>
+                  </>
+                )}
+              </p>
             )}
             {endError && (
               <p className="text-sm text-red-600 mb-3">Could not end the project: {endError}</p>

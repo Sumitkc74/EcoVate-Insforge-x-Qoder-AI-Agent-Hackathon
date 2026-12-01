@@ -47,11 +47,14 @@ export type ScanStep = 'identifying' | 'ideas';
  * showing generic template ideas.
  */
 
-// User-facing message when the DIY ideas cannot be generated
-// because the AI is unavailable. The technical error goes to the
-// server log only — the user sees this, and the scan stops.
+// User-facing message when the DIY ideas cannot be generated.
+// It deliberately does not say the AI is down: a single failed
+// attempt and a real outage look identical from here — the retry
+// a moment later is what tells them apart — so the message says
+// only that this attempt did not finish, and to try again. The
+// technical error goes to the server log only.
 const DIY_UNAVAILABLE_MESSAGE =
-  "Our AI is unavailable right now, so we can't create DIY ideas for this photo. Please try again later.";
+  "The analysis didn't finish, so we couldn't create DIY ideas for this photo. Please try again.";
 export async function runCoordinatorAgent(
   imageBase64: string,
   manual?: ManualScanInput,
