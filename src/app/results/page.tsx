@@ -1,7 +1,7 @@
 /**
  * Results Page
  * 
- * Displays scan results with 3 tabs: Product Details, Environmental Impact, DIY Upcycling.
+ * Displays scan results with 4 tabs: Product Details, Environmental Impact, DIY Upcycling, Recycling.
  */
 
 'use client';
@@ -12,6 +12,7 @@ import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
+import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE } from '@/lib/recycling-guidance';
 import UserMenu from '@/components/UserMenu';
 import { retryIcon } from '@/components/action-buttons';
 
@@ -49,7 +50,7 @@ async function pushSupplies(supplies: string[]): Promise<boolean | null> {
 function ResultsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<'details' | 'impact' | 'diy'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'impact' | 'diy' | 'recycle'>('details');
   const [scanData, setScanData] = useState<ScanResult | null>(null);
   const [scanId, setScanId] = useState<string>('');
   const [selectedDIY, setSelectedDIY] = useState<DIYIdea | null>(null);
@@ -62,7 +63,7 @@ function ResultsContent() {
     mutate(params);
     router.replace(`/results?${params.toString()}`);
   };
-  const updateActiveTab = (tab: 'details' | 'impact' | 'diy') => {
+  const updateActiveTab = (tab: 'details' | 'impact' | 'diy' | 'recycle') => {
     setActiveTab(tab);
     replaceUrlParams((params) => {
       if (tab === 'details') params.delete('tab');
@@ -188,6 +189,14 @@ function ResultsContent() {
   // The ideas the filters leave, fewest missing supplies first
   // when the picker is active, then quickest and simplest.
   const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters, ownedSupplies);
+  // Recycle tab: guidance per detected material. The breakdown's
+  // names are the research agent's canonical ones, so they match the
+  // guidance table; fall back to the scan's material list.
+  const recyclingMaterials =
+    scanData?.material_breakdown && scanData.material_breakdown.length > 0
+      ? scanData.material_breakdown.map((item) => item.material)
+      : scanData?.detected_materials ?? [];
+  const recyclingEntries = getRecyclingGuidance(recyclingMaterials);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -234,7 +243,7 @@ function ResultsContent() {
     // The tab also rides in the URL on every switch, so going back
     // from /project or /verify restores the tab the user was on.
     const tabParam = searchParams.get('tab');
-    if (tabParam === 'diy' || tabParam === 'impact') {
+    if (tabParam === 'diy' || tabParam === 'impact' || tabParam === 'recycle') {
       setActiveTab(tabParam);
     }
     // Signed-in user for the header menu (name + Sign out dropdown).
@@ -497,6 +506,20 @@ function ResultsContent() {
               }`}
             >
               DIY Ideas
+            </button>
+            <button
+              id="tab-recycle"
+              role="tab"
+              aria-selected={activeTab === 'recycle'}
+              aria-controls="panel-recycle"
+              onClick={() => updateActiveTab('recycle')}
+              className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
+                activeTab === 'recycle'
+                  ? 'text-green-700 border-b-2 border-green-700 bg-green-50'
+                  : 'text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              Recycle
             </button>
           </div>
 
@@ -860,6 +883,30 @@ function ResultsContent() {
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {activeTab === 'recycle' && (
+              <div className="space-y-4" role="tabpanel" id="panel-recycle" aria-labelledby="tab-recycle">
+                {/* What to do with it instead of a project: static
+                    guidance per detected material, plus the local-rules
+                    note — recycling lists differ by city. */}
+                {scanData.recyclability_score != null && (
+                  <p className="text-sm text-gray-600">
+                    Estimated recyclability: {scanData.recyclability_score}% — based on the detected materials.
+                  </p>
+                )}
+                {recyclingEntries.length === 0 ? (
+                  <p className="text-sm text-gray-600">We don&apos;t have specific guidance for this item. Check your local program&apos;s list before putting it in the bin.</p>
+                ) : (
+                  recyclingEntries.map((entry) => (
+                    <div key={entry.material}>
+                      <h3 className="font-semibold text-gray-900 capitalize">{entry.material}</h3>
+                      <p className="text-sm text-gray-600">{entry.guidance}</p>
+                    </div>
+                  ))
+                )}
+                <p className="text-sm text-gray-600 border-t border-gray-200 pt-4">{RECYCLING_LOCAL_RULES_NOTE}</p>
               </div>
             )}
           </div>
