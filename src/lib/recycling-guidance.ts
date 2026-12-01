@@ -13,7 +13,7 @@
 // leads with the local-rules note above the steps.
 
 export const RECYCLING_LOCAL_RULES_NOTE =
-  'If your local program accepts this packaging, follow the steps below. Recycling rules are local — what your curbside program takes depends on your city.';
+  'If your local program accepts this packaging, follow the guidance below. Recycling rules are local — what your curbside program takes depends on your city.';
 
 // Where to check: Earth911's search takes a material and a ZIP code
 // and lists nearby drop-off sites and curbside programs. Verified

@@ -893,7 +893,7 @@ function ResultsContent() {
             {activeTab === 'recycle' && (
               <div className="space-y-4" role="tabpanel" id="panel-recycle" aria-labelledby="tab-recycle">
                 {/* The caveat leads, before any bin instructions: the
-                    steps below only apply if the local program takes
+                    guidance below only applies if the local program takes
                     this packaging, and the link is how to check. */}
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
                   <p className="text-sm text-gray-700 mb-2">{RECYCLING_LOCAL_RULES_NOTE}</p>
