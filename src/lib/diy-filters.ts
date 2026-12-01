@@ -137,10 +137,28 @@ export function missingMaterials(idea: DIYIdea, ownedSupplies: string[]): string
   return (idea.materials_needed || []).filter((m) => !owned.has(normalizeSupply(m)));
 }
 
-// One line for the idea card when the picker is active.
+// One line for the idea card when the picker is active: the gap
+// against what the user already has — "You have 3 of 4 supplies.
+// Still need: cotton wick." Counts are distinct materials, so a
+// repeated entry cannot inflate them.
 export function missingSuppliesLabel(idea: DIYIdea, ownedSupplies: string[]): string {
-  const missing = missingMaterials(idea, ownedSupplies);
-  return missing.length === 0 ? 'You have everything for this one' : `Still need: ${missing.join(', ')}`;
+  const materials = idea.materials_needed || [];
+  const seen = new Set<string>();
+  const distinct: string[] = [];
+  for (const material of materials) {
+    const key = normalizeSupply(material);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      distinct.push(material);
+    }
+  }
+  if (distinct.length === 0) return 'No extra supplies needed — just the packaging.';
+  const owned = new Set(ownedSupplies.map(normalizeSupply));
+  const missing = distinct.filter((m) => !owned.has(normalizeSupply(m)));
+  const have = distinct.length - missing.length;
+  const noun = distinct.length === 1 ? 'supply' : 'supplies';
+  if (missing.length === 0) return `You have all ${distinct.length} ${noun}.`;
+  return `You have ${have} of ${distinct.length} ${noun}. Still need: ${missing.join(', ')}`;
 }
 
 // Rank with supplies owned: fewest missing supplies first, then

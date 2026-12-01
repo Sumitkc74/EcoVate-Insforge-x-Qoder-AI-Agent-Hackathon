@@ -767,15 +767,22 @@ function ResultsContent() {
                       {(idea.materials_needed || []).length > 0 ? idea.materials_needed.join(', ') : 'None — just the packaging'}
                     </span>
 
-                    <span className="block text-sm text-gray-600 mb-3">
+                    <span className="block text-sm text-gray-600 mb-1">
                       <span className="font-medium">Time:</span>{' '}
                       {idea.estimated_time_minutes != null
                         ? `About ${idea.estimated_time_minutes} min`
                         : 'Time not listed'}
-                      {(idea.tools_needed || []).length > 0 && (
-                        <> · Tools: {idea.tools_needed.join(', ')}</>
-                      )}
                     </span>
+
+                    {/* Tools on their own line, apart from the supplies
+                        gap below: the user can tell at a glance whether
+                        they can start, without mixing the two lists. */}
+                    {(idea.tools_needed || []).length > 0 && (
+                      <span className="block text-sm text-gray-600 mb-3">
+                        <span className="font-medium">Tools needed:</span>{' '}
+                        {idea.tools_needed.join(', ')}
+                      </span>
+                    )}
 
                     {ownedSupplies.length > 0 && (
                       <span className="block text-sm text-gray-600 mb-3">
