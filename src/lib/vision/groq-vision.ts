@@ -15,7 +15,12 @@ const GROQ_MODEL = process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 
 async function callGroqVision(prompt: string, imageDataUrl: string, timeoutMs = 25000, temperature = 0.2, secondImageDataUrl?: string): Promise<Record<string, unknown> | null> {
   const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) {
+    // A missing key fails exactly like a rejected call from the
+    // caller's side, so name it here instead of returning silently.
+    console.error('Groq vision error: GROQ_API_KEY is not set');
+    return null;
+  }
   try {
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -41,7 +46,19 @@ async function callGroqVision(prompt: string, imageDataUrl: string, timeoutMs = 
         temperature,
       }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      // Log the status instead of swallowing it: a 401 (bad key), a
+      // 404 (retired model) and a 429 (rate limit) all return null
+      // below, and without this line they are indistinguishable.
+      let detail = '';
+      try {
+        detail = (await response.text()).slice(0, 200);
+      } catch {
+        // The status alone is the useful part.
+      }
+      console.error(`Groq vision error: HTTP ${response.status} ${detail}`);
+      return null;
+    }
     const json = await response.json();
     const content = json?.choices?.[0]?.message?.content || '';
     const match = typeof content === 'string' ? content.match(/\{[\s\S]*\}/) : null;
@@ -74,7 +91,10 @@ async function callGroqText(
   temperature = 0.7,
 ): Promise<unknown> {
   const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) {
+    console.error('Groq text error: GROQ_API_KEY is not set');
+    return null;
+  }
   try {
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -92,7 +112,18 @@ async function callGroqText(
         temperature,
       }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      // Same as the vision call: log the status so a bad key, a
+      // retired model and a rate limit stop looking identical.
+      let detail = '';
+      try {
+        detail = (await response.text()).slice(0, 200);
+      } catch {
+        // The status alone is the useful part.
+      }
+      console.error(`Groq text error: HTTP ${response.status} ${detail}`);
+      return null;
+    }
     const json = await response.json();
     const content = json?.choices?.[0]?.message?.content || '';
     if (typeof content !== 'string') return null;
