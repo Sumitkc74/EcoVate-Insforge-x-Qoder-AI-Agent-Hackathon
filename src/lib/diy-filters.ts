@@ -4,9 +4,9 @@
  *
  * Pure functions, no I/O, so they unit-test without a server. The
  * results page applies them client-side to the scan's three ideas;
- * a fitted refresh re-asks the AI with the constraints in the
- * prompt (see constraintsPromptNote), then still filters the
- * returned batch — the model estimates time itself and can miss,
+ * a refresh with filters active re-asks the AI with the constraints
+ * in the prompt (see constraintsPromptNote), then still filters
+ * the returned batch — the model estimates time itself and can miss,
  * so the prompt is a request, not a guarantee. Two honest limits:
  *
  * - Time is the model's estimate, not a measured value. An idea
@@ -211,4 +211,36 @@ export function filterAndRankIdeas(
     ideas.filter((idea) => ideaMatchesFilters(idea, filters)),
     ownedSupplies,
   );
+}
+
+// Why nothing matched, in one line for the empty state: which
+// single active filter, if relaxed, would show ideas — so the
+// page names the blocking constraint instead of listing every
+// filter (including ones that are not set). Null when there is
+// nothing to explain (no ideas, or no filter active).
+export function relaxationHint(ideas: DIYIdea[], filters: DiyFilters): string | null {
+  if (ideas.length === 0 || !filtersActive(filters)) return null;
+  const countIf = (relaxed: DiyFilters) =>
+    ideas.filter((idea) => ideaMatchesFilters(idea, relaxed)).length;
+  const parts: string[] = [];
+  if (filters.noCutting) {
+    const n = countIf({ ...filters, noCutting: false });
+    if (n > 0) parts.push(`allowing cutting would show ${n} ${n === 1 ? 'idea' : 'ideas'}`);
+  }
+  if (filters.noExtraSupplies) {
+    const n = countIf({ ...filters, noExtraSupplies: false });
+    if (n > 0) parts.push(`allowing extra supplies would show ${n} ${n === 1 ? 'idea' : 'ideas'}`);
+  }
+  if (filters.maxMinutes !== null) {
+    const n = countIf({ ...filters, maxMinutes: null });
+    if (n > 0) parts.push(`a longer time would show ${n} ${n === 1 ? 'idea' : 'ideas'}`);
+  }
+  if (parts.length === 0) {
+    return 'No single change is enough for these ideas — try generating ideas that fit, or show all ideas.';
+  }
+  const joined =
+    parts.length === 1
+      ? parts[0]
+      : `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}`;
+  return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
 }

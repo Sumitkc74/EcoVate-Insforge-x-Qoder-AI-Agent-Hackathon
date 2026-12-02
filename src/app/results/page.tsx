@@ -9,7 +9,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
-import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, type DiyFilters } from '@/lib/diy-filters';
+import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
@@ -72,9 +72,9 @@ function ResultsContent() {
   };
   // "Use what I have" filters (DIY tab): time budget, no extra
   // supplies, no cutting. Applied client-side to the scan's own
-  // ideas. A fitted refresh re-asks the AI with the constraints in
-  // the prompt (see handleGenerateFittingIdeas), then still filters
-  // the returned batch. Changing a filter clears the selection, so
+  // ideas. A refresh with filters active re-asks the AI with the
+  // constraints in the prompt, then still filters the returned
+  // batch. Changing a filter clears the selection, so
   // Start Project can never point at an idea the filter just hid.
   // Filters start from the URL, so going back from /project or
   // /verify restores them; every change writes them back.
@@ -279,11 +279,16 @@ function ResultsContent() {
     setSelectedDIY(diy);
   };
 
-  // "Get different ideas": the user explicitly asked for a fresh
-  // set, so the AI runs again and the stored set is replaced. The
+  // Refreshing ideas: the user explicitly asked for a fresh set,
+  // so the AI runs again and the stored set is replaced. The
   // ideas shown otherwise are the scan's own — generated on the
   // first open of this tab and stored on the scan row — and
-  // "Add DIY" later shows those same three.
+  // "Add DIY" later shows those same three. Both refresh buttons
+  // ("Get different ideas" and the empty state's "Generate ideas
+  // that fit these filters") run the same request, with the
+  // active filters riding along so the new batch is asked to fit
+  // them; the client still filters the returned batch, because
+  // the model can miss. Each refresh costs one idea refresh.
   const [isRefreshingIdeas, setIsRefreshingIdeas] = useState(false);
   const [refreshIdeasError, setRefreshIdeasError] = useState<string | null>(null);
   // A refresh (plain or fitted) replaces the stored set AND the
@@ -299,12 +304,16 @@ function ResultsContent() {
     params.set('data', JSON.stringify(next));
     router.replace(`/results?${params.toString()}`);
   };
-  const handleRefreshIdeas = async () => {
+  const runRefresh = async (setLoading: (loading: boolean) => void) => {
     if (!scanId || scanId.startsWith('temp_')) return;
-    setIsRefreshingIdeas(true);
+    setLoading(true);
     setRefreshIdeasError(null);
     try {
-      const response = await authedFetch(`/api/diy-ideas?scanId=${encodeURIComponent(scanId)}&refresh=1`);
+      const params = new URLSearchParams({ scanId, refresh: '1' });
+      if (diyFilters.maxMinutes !== null) params.set('maxMinutes', String(diyFilters.maxMinutes));
+      if (diyFilters.noExtraSupplies) params.set('noSupplies', '1');
+      if (diyFilters.noCutting) params.set('noCutting', '1');
+      const response = await authedFetch(`/api/diy-ideas?${params.toString()}`);
       const result = await readApiJson(response);
       if (!response.ok || !result.success) {
         throw new Error(result.error || 'Could not load different ideas');
@@ -314,9 +323,10 @@ function ResultsContent() {
     } catch (e) {
       setRefreshIdeasError((e as Error).message);
     } finally {
-      setIsRefreshingIdeas(false);
+      setLoading(false);
     }
   };
+  const handleRefreshIdeas = () => void runRefresh(setIsRefreshingIdeas);
 
   // DIY ideas load separately from the scan: the scan saves
   // identification + research only, and this tab generates the
@@ -362,35 +372,15 @@ function ResultsContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, scanData, scanId]);
 
-  // "Generate ideas that fit": same refresh, but the active
-  // filters ride along and constrain the generation prompt, so the
-  // new batch is asked to fit instead of filtered afterwards. The
-  // filters still run on the returned batch — the model estimates
-  // time itself and can miss — so a new batch can still come back
-  // with zero matches, and the empty state says so. Costs one
-  // idea refresh, exactly like "Get different ideas".
+  // The empty state's "Generate ideas that fit these filters":
+  // the same refresh as "Get different ideas" (runRefresh above),
+  // with its own loading state for its own label. A new batch can
+  // still come back with zero matches — the model can miss — and
+  // the empty state says so.
   const [isGeneratingFitting, setIsGeneratingFitting] = useState(false);
-  const handleGenerateFittingIdeas = async () => {
-    if (!scanId || scanId.startsWith('temp_') || !filtersActive(diyFilters)) return;
-    setIsGeneratingFitting(true);
-    setRefreshIdeasError(null);
-    try {
-      const params = new URLSearchParams({ scanId, refresh: '1' });
-      if (diyFilters.maxMinutes !== null) params.set('maxMinutes', String(diyFilters.maxMinutes));
-      if (diyFilters.noExtraSupplies) params.set('noSupplies', '1');
-      if (diyFilters.noCutting) params.set('noCutting', '1');
-      const response = await authedFetch(`/api/diy-ideas?${params.toString()}`);
-      const result = await readApiJson(response);
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || 'Could not load ideas that fit');
-      }
-      replaceIdeasInUrl(result.diyIdeas || []);
-      setSelectedDIY(null);
-    } catch (e) {
-      setRefreshIdeasError((e as Error).message);
-    } finally {
-      setIsGeneratingFitting(false);
-    }
+  const handleGenerateFittingIdeas = () => {
+    if (!filtersActive(diyFilters)) return;
+    void runRefresh(setIsGeneratingFitting);
   };
 
   // Record the chosen idea (with its title, packaging type and CO2
@@ -933,7 +923,7 @@ function ResultsContent() {
                 {visibleIdeas.length === 0 && (scanData.diy_ideas?.length || 0) > 0 && (
                   <div className="text-center border-2 border-dashed border-gray-200 rounded-xl p-6">
                     <p className="text-sm font-semibold text-gray-900 mb-1">No ideas match these filters.</p>
-                    <p className="text-sm text-gray-600 mb-3">Try a longer time, or allow extra supplies or cutting.</p>
+                    <p className="text-sm text-gray-600 mb-3">{relaxationHint(scanData.diy_ideas || [], diyFilters) ?? 'Try a longer time, or allow extra supplies or cutting.'}</p>
                     <button
                       type="button"
                       onClick={handleGenerateFittingIdeas}
