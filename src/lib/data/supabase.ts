@@ -206,6 +206,17 @@ export interface DIYIdea {
   // none (older stored ideas): the verify page falls back to its
   // generic tips.
   photo_tips: string[];
+  // User-reported problems with this idea (Missing supply /
+  // Doesn't fit my packaging / Unclear step), stored with the idea
+  // in scans.diy_ideas so the backup carries concrete examples.
+  issue_reports?: {
+    reason: 'missing_supply' | 'doesnt_fit_packaging' | 'unclear_step';
+    details?: string;
+    reported_at: string;
+  }[];
+  // A reported idea preserved across a refresh as a hidden
+  // regression example. Never shown as a current idea.
+  reported_example?: boolean;
 }
 
 // Scan result type

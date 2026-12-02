@@ -23,6 +23,7 @@ import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-
 import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams, withEffectiveRequirements } from '@/lib/diy-filters';
 import UserMenu from '@/components/UserMenu';
+import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 
 // Loading fallback
 function ProjectLoading() {
@@ -385,6 +386,14 @@ function ProjectContent() {
                   );
                 })}
               </div>
+            </div>
+
+            <div className="bg-white rounded-2xl shadow-lg p-6">
+              <ReportIdeaIssue
+                scanId={scanId}
+                ideaTitle={idea.title}
+                initialReportedReasons={(idea.issue_reports || []).map((report) => report.reason)}
+              />
             </div>
 
             {/* Verify + choose again */}

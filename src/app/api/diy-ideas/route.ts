@@ -27,6 +27,7 @@ import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
 import { NO_FILTERS, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
+import { preserveReportedExamples, visibleStoredIdeas } from '@/lib/diy-idea-reports';
 import {
   assertServiceKey,
   requireUser,
@@ -52,6 +53,7 @@ async function fillMissingPhotoTips(
   refreshCap: number,
   scanId: string,
   storedIdeas: DIYIdea[],
+  reportedExamples: DIYIdea[] = [],
 ): Promise<DIYIdea[] | null> {
   try {
     if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) return null;
@@ -82,7 +84,7 @@ async function fillMissingPhotoTips(
     // Best-effort store, like the refresh branch below: a failed
     // store never fails the request, the next open just refills.
     try {
-      await serverDb.from('scans').update({ diy_ideas: merged }).eq('id', scanId);
+      await serverDb.from('scans').update({ diy_ideas: [...merged, ...reportedExamples] }).eq('id', scanId);
     } catch {
       // Ideas still return fine below.
     }
@@ -236,12 +238,17 @@ export async function GET(request: NextRequest) {
     // empty, or propose a project this packaging cannot support.
     // The effective, feasible lists are what the card, project
     // page, and filters should see; fewer ideas is fine.
+    const rawStoredIdeas = Array.isArray((scan as { diy_ideas?: unknown }).diy_ideas)
+      ? (((scan as { diy_ideas: unknown[] }).diy_ideas as DIYIdea[]).filter(
+          (idea) => idea && typeof idea.title === 'string',
+        ) as DIYIdea[])
+      : [];
+    // Reported ideas preserved across a refresh are regression
+    // examples, not current ideas: hide them here and keep them
+    // when the stored set is rewritten below.
+    const reportedExamples = preserveReportedExamples(rawStoredIdeas);
     const storedIdeas = filterFeasibleIdeas(
-      Array.isArray((scan as { diy_ideas?: unknown }).diy_ideas)
-        ? ((scan as { diy_ideas: unknown[] }).diy_ideas as { title?: string }[])
-            .filter((idea) => idea && typeof idea.title === 'string')
-            .map((idea) => withEffectiveRequirements(idea as DIYIdea))
-        : [],
+      visibleStoredIdeas(rawStoredIdeas).map((idea) => withEffectiveRequirements(idea)),
       packagingType,
       scan.materials || [],
     );
@@ -278,7 +285,7 @@ export async function GET(request: NextRequest) {
           ((idea as { photo_tips?: string[] }).photo_tips ?? []).length === 0,
       );
       if (needsTips) {
-        const filled = await fillMissingPhotoTips(userId, user.isAnonymous, refreshCap, scanId, storedIdeas);
+        const filled = await fillMissingPhotoTips(userId, user.isAnonymous, refreshCap, scanId, storedIdeas, reportedExamples);
         if (filled) ideas = filled;
       }
       return NextResponse.json({
@@ -363,7 +370,7 @@ export async function GET(request: NextRequest) {
     try {
       await serverDb
         .from('scans')
-        .update({ diy_ideas: ideas })
+        .update({ diy_ideas: [...ideas, ...preserveReportedExamples(rawStoredIdeas)] })
         .eq('id', scanId);
     } catch {
       // Column missing — ideas still return fine below.

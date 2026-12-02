@@ -51,6 +51,11 @@ export default function PrivacyPage() {
             <span className="font-semibold text-gray-900">Your DIY projects</span> — checked when
             you verify them, awarded points when complete, and shown in your History.
           </li>
+          <li>
+            <span className="font-semibold text-gray-900">Issue reports you send</span> — the
+            reason you pick, any details you add, and the idea and packaging they refer to, used
+            to improve future DIY ideas.
+          </li>
         </ul>
         <h2 className="text-base font-semibold text-gray-900">Age</h2>
         <p>

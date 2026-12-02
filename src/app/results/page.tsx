@@ -15,6 +15,7 @@ import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
 import UserMenu from '@/components/UserMenu';
+import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
 
 // Loading fallback
@@ -198,8 +199,9 @@ function ResultsContent() {
   // the picker is active, then quickest and simplest. The
   // effective lists add any required item named only in a step, so
   // an older stored idea cannot claim it needs nothing extra.
+  const storedVisibleIdeas = (scanData?.diy_ideas || []).filter((idea) => !idea.reported_example);
   const feasibleIdeas = filterFeasibleIdeas(
-    scanData?.diy_ideas || [],
+    storedVisibleIdeas,
     scanData?.packaging_type,
     scanData?.detected_materials || [],
   );
@@ -737,7 +739,7 @@ function ResultsContent() {
                       <p className="text-sm text-gray-600">This scan wasn&apos;t saved, so DIY ideas can&apos;t be generated for it.</p>
                     ) : (
                       <>
-                        <p className="text-sm text-gray-600 mb-3">{(scanData.diy_ideas?.length || 0) > 0 ? 'No feasible DIY ideas for this packaging yet.' : 'No DIY ideas yet for this scan.'}</p>
+                        <p className="text-sm text-gray-600 mb-3">{storedVisibleIdeas.length > 0 ? 'No feasible DIY ideas for this packaging yet.' : 'No DIY ideas yet for this scan.'}</p>
                         <button
                           type="button"
                           onClick={() => void loadIdeas()}
@@ -865,16 +867,19 @@ function ResultsContent() {
                 )}
 
                 {visibleIdeas.map((idea, idx) => (
-                  <button
-                    type="button"
+                  <div
                     key={idx}
-                    onClick={() => handleDIYSelect(idea)}
-                    aria-pressed={selectedDIY?.title === idea.title}
-                    className={`w-full text-left border-2 rounded-xl p-4 transition-all ${
+                    className={`w-full border-2 rounded-xl p-4 transition-all ${
                       selectedDIY?.title === idea.title
                         ? 'border-green-500 bg-green-50'
                         : 'border-gray-200 hover:border-green-300'
                     }`}
+                  >
+                  <button
+                    type="button"
+                    onClick={() => handleDIYSelect(idea)}
+                    aria-pressed={selectedDIY?.title === idea.title}
+                    className="w-full text-left"
                   >
                     <span className="flex items-start justify-between mb-2">
                       <span className="font-bold text-gray-900">{idea.title}</span>
@@ -930,6 +935,12 @@ function ResultsContent() {
                       )}
                     </span>
                   </button>
+                  <ReportIdeaIssue
+                    scanId={scanId}
+                    ideaTitle={idea.title}
+                    initialReportedReasons={(idea.issue_reports || []).map((report) => report.reason)}
+                  />
+                  </div>
                 ))}
 
                 {visibleIdeas.length === 0 && feasibleIdeas.length > 0 && (
