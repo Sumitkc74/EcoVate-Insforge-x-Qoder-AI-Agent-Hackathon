@@ -205,6 +205,21 @@ export function ideaFeasibilityReasons(
   ) {
     reasons.push('Melting or welding this packaging is not a safe home step.');
   }
+  // Carton shapes vary (gable-top, brick, juice box): a usable
+  // center crease, side flaps, gable top, or spout cannot be
+  // assumed from the packaging type alone. Shape-adaptive steps
+  // make the crease, fold side edges, or give an if/instead
+  // fallback; bare assumptions are dropped.
+  if (
+    packaging === 'carton' &&
+    has(stepText, /\b(?:center crease|centre crease|side flaps?|existing flaps?|gable top|pouring spout)\b/) &&
+    !has(
+      stepText,
+      /\bif\b|\binstead\b|\bside edges\b|\b(?:make|create|mark)\b[^.]{0,30}\bcrease\b/,
+    )
+  ) {
+    reasons.push('The steps assume a specific carton shape (center crease or side flaps) without a shape-adaptive fallback.');
+  }
 
   // Functional titles need a mechanism in the steps.
   if (
