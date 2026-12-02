@@ -673,7 +673,11 @@ function ResultsContent() {
                   </div>
                 </div>
 
-                {/* Material Breakdown */}
+                {/* Material Breakdown — hidden when there is no
+                    breakdown to show (the material was never
+                    determined): the heading and the split note
+                    would describe rows that are not there. */}
+                {(scanData.material_breakdown?.length || 0) > 0 && (
                 <div>
                   <h3 className="font-semibold text-gray-900 mb-3">Material Breakdown</h3>
                   <p className="text-sm text-gray-600 mb-3">Estimated split — the weight is shared equally across the detected materials, since the photo can&apos;t show how much of each there is.</p>
@@ -694,6 +698,7 @@ function ResultsContent() {
                     ))}
                   </div>
                 </div>
+                )}
               </div>
             )}
 
