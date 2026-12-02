@@ -83,6 +83,11 @@ export default function DashboardPage() {
   // only): scans and verifications are separate caps of 2 each.
   const [guestUsage, setGuestUsage] = useState<{ scans: number; verifications: number } | null>(null);
   const [guestPoolExhausted, setGuestPoolExhausted] = useState(false);
+  // DIY idea refreshes used today, from the dashboard API (both
+  // guests and signed-in users): 10/day for guests, 30/day
+  // signed-in. Shown so the cap is visible before the DIY tab
+  // refuses a refresh, instead of only in its error.
+  const [refreshUsage, setRefreshUsage] = useState<{ used: number; cap: number } | null>(null);
   // A leftover guest session in this browser while signed in with
   // Google — the callback normally moves it, this is the retry.
   const [leftoverGuest, setLeftoverGuest] = useState<AnonSession | null>(null);
@@ -139,6 +144,7 @@ export default function DashboardPage() {
           const data = await readApiJson(response);
           if (data.guestUsage) setGuestUsage(data.guestUsage);
           if (typeof data.guestPoolExhausted === 'boolean') setGuestPoolExhausted(data.guestPoolExhausted);
+          if (data.refreshUsage) setRefreshUsage(data.refreshUsage);
           if (data.profile) {
             setUser(prev => prev ? { ...prev, sustainability_score: data.profile.sustainability_score || 0 } : null);
           }
@@ -369,8 +375,13 @@ export default function DashboardPage() {
               {guestPoolExhausted
                 ? 'Guest logins are exhausted for the day — sign in with Google to continue.'
                 : guestUsage
-                  ? `Guest — ${guestUsage.scans}/2 scans · ${guestUsage.verifications}/2 verifications used today`
+                  ? `Guest — ${guestUsage.scans}/2 scans · ${guestUsage.verifications}/2 verifications${refreshUsage ? ` · ${refreshUsage.used}/${refreshUsage.cap} idea refreshes` : ''} used today`
                   : 'Guest — 2 scans and 2 verifications a day, in this browser only.'}
+            </p>
+          )}
+          {user && !user.isAnonymous && refreshUsage && (
+            <p className="text-xs text-gray-500 text-center">
+              {`${refreshUsage.used}/${refreshUsage.cap} idea refreshes used today`}
             </p>
           )}
 

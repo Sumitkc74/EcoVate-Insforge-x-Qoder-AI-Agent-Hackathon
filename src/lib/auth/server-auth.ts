@@ -351,6 +351,25 @@ export async function signedInVerifyUsage(
   }
 }
 
+// DIY idea refreshes used today, for display only: the diy-ideas
+// route enforces the cap (10/day guests, 30/day signed-in), this
+// just shows it, so it counts exactly what the route counts
+// (usage_attempts rows of kind 'diy_refresh'). There is no legacy
+// fallback — diy_refresh never wrote a row anywhere else — so a
+// missing table means 0 used, and any other counting failure
+// reports the cap as used: the route refuses attempts when it
+// cannot count, so the page must not promise one.
+export async function diyRefreshUsage(
+  userId: string,
+  isAnonymous: boolean,
+): Promise<{ used: number; cap: number }> {
+  const cap = isAnonymous ? 10 : 30;
+  const attempts = await countAttempts(userId, 'diy_refresh', cap);
+  if (typeof attempts === 'number') return { used: Math.min(attempts, cap), cap };
+  if (attempts === 'error') return { used: cap, cap };
+  return { used: 0, cap };
+}
+
 // Daily cap on AI-costly endpoints, counted from tables that already
 // exist — no new infrastructure. Returns true when this user already
 // has `cap` rows in the last 24 hours, i.e. the next one would be

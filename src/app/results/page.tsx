@@ -637,7 +637,7 @@ function ResultsContent() {
                     <h3 className="font-semibold text-gray-900">Carbon Footprint</h3>
                     <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : `${Number(scanData.carbon_footprint_kg.toFixed(2))} kg`}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'The research step failed for this scan, so no figure is available.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimated CO₂ equivalent from production — based on standard factors for the detected materials, not a measurement.'}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimated CO₂ equivalent from production — based on standard factors for the detected materials, not a measurement.'}</p>
                 </div>
 
                 {/* Recyclability Score */}
@@ -651,7 +651,11 @@ function ResultsContent() {
                         </span>
                       </div>
                       <div className="text-right">
-                        <span className="text-2xl font-bold text-green-700">{scanData.recyclability_score == null ? '—' : `${scanData.recyclability_score}%`}</span>
+                        {scanData.recyclability_score == null ? (
+                          <span className="text-lg font-bold text-gray-500">Recyclability unknown</span>
+                        ) : (
+                          <span className="text-2xl font-bold text-green-700">{scanData.recyclability_score}%</span>
+                        )}
                       </div>
                     </div>
                     <div className="overflow-hidden h-4 mb-4 text-xs flex rounded-full bg-gray-200">
@@ -661,7 +665,7 @@ function ResultsContent() {
                       ></div>
                     </div>
                     {scanData.recyclability_score == null && (
-                      <p className="text-sm text-gray-600">The research step failed for this scan, so no score is available.</p>
+                      <p className="text-sm text-gray-600">No score is available for this scan — there wasn&apos;t enough evidence to score it.</p>
                     )}
                     {scanData.recyclability_score != null && (
                       <p className="text-sm text-gray-600">Estimated score based on the detected materials.</p>
@@ -1032,10 +1036,12 @@ function ResultsContent() {
                     </div>
                   </form>
                 </div>
-                {scanData.recyclability_score != null && (
+                {scanData.recyclability_score != null ? (
                   <p className="text-sm text-gray-600">
                     Estimated recyclability: {scanData.recyclability_score}% — based on the detected materials.
                   </p>
+                ) : (
+                  <p className="text-sm text-gray-600">Recyclability unknown.</p>
                 )}
                 {recyclingEntries.length === 0 ? (
                   <p className="text-sm text-gray-600">We don&apos;t have specific guidance for this item. Check your local program&apos;s list before putting it in the bin.</p>

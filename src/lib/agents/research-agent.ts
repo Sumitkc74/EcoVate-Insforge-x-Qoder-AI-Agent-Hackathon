@@ -6,9 +6,18 @@
  */
 
 export interface ResearchResult {
-  carbon_footprint_kg: number;
-  recyclability_score: number;
-  material_breakdown: { material: string; percentage: number; carbon_intensity: number }[];
+  // Null when the item could not be scored at all (no materials
+  // detected, or none the table knows): null means "no evidence",
+  // and the results page says the score is unknown — a 0 here used
+  // to render as a fabricated "0%" next to the uncertainty note,
+  // and a material the table had never heard of used to score a
+  // flat 50.
+  carbon_footprint_kg: number | null;
+  recyclability_score: number | null;
+  // carbon_intensity is absent for a material the table does not
+  // know: the results page hides the per-material intensity line
+  // instead of showing a guessed factor as that material's own.
+  material_breakdown: { material: string; percentage: number; carbon_intensity?: number }[];
   water_usage_liters: number;
   energy_consumption_mj: number;
   // Assumed weight (kg) the footprint math used — the Impact tab
@@ -65,8 +74,8 @@ export async function runResearchAgent(
     const shareRemainder = 100 - shareBase * detectedMaterials.length;
     const materialBreakdown = detectedMaterials.map((material, index) => {
       const normalizedMaterial = material.toLowerCase();
-      let matchedData = CARBON_DATABASE['mixed plastic']; // default
-      
+      let matchedData: (typeof CARBON_DATABASE)[string] | null = null;
+
       // Find matching material in database
       for (const [key, data] of Object.entries(CARBON_DATABASE)) {
         if (normalizedMaterial.includes(key.toLowerCase())) {
@@ -74,18 +83,29 @@ export async function runResearchAgent(
           break;
         }
       }
-      
+
+      // An unmatched material has no known factor. The totals
+      // still use the mixed-plastic row as a central stand-in —
+      // the figure is labelled an estimate, and dropping the
+      // layer would understate it — but the per-material
+      // intensity is left off: showing 2.5 for a material we
+      // know nothing about would present a guess as that
+      // material's factor.
+      const estimateData = matchedData ?? CARBON_DATABASE['mixed plastic'];
+
       // Estimate percentage (equal distribution for simplicity)
       const percentage = shareBase + (index === 0 ? shareRemainder : 0);
       const weight = estimatedWeight * (percentage / 100);
-      
+
       return {
         material,
         percentage,
-        carbon_intensity: matchedData.carbon_per_kg,
-        carbon_footprint: weight * matchedData.carbon_per_kg,
-        water_usage: weight * matchedData.water_per_kg,
-        energy_consumption: weight * matchedData.energy_per_kg,
+        matched: matchedData !== null,
+        recyclability: matchedData?.recyclability ?? null,
+        carbon_intensity: matchedData?.carbon_per_kg,
+        carbon_footprint: weight * estimateData.carbon_per_kg,
+        water_usage: weight * estimateData.water_per_kg,
+        energy_consumption: weight * estimateData.energy_per_kg,
       };
     });
 
@@ -94,16 +114,20 @@ export async function runResearchAgent(
     const waterUsage = materialBreakdown.reduce((sum, m) => sum + m.water_usage, 0);
     const energyConsumption = materialBreakdown.reduce((sum, m) => sum + m.energy_consumption, 0);
     
-    // Calculate weighted recyclability score
-    let recyclabilityScore = Math.round(
-      materialBreakdown.reduce((sum, m) => {
-        const materialData = Object.entries(CARBON_DATABASE).find(([key]) => 
-          m.material.toLowerCase().includes(key.toLowerCase())
-        );
-        const recyclability = materialData ? materialData[1].recyclability : 50;
-        return sum + (recyclability * m.percentage / 100);
-      }, 0)
-    );
+    // The score averages only the materials the table knows,
+    // renormalised over their share. An unknown material
+    // contributes no evidence: if nothing matched, there is no
+    // score at all (null — the results page says "Recyclability
+    // unknown"), not the old flat 50 for any material the table
+    // had never heard of.
+    const matchedItems = materialBreakdown.filter((m) => m.matched);
+    const matchedShare = matchedItems.reduce((sum, m) => sum + m.percentage, 0);
+    let recyclabilityScore: number | null = null;
+    if (matchedItems.length > 0 && matchedShare > 0) {
+      recyclabilityScore = Math.round(
+        matchedItems.reduce((sum, m) => sum + ((m.recyclability ?? 0) * m.percentage) / matchedShare, 0),
+      );
+    }
 
     // A lined carton is judged as the assembled item, not its
     // layers: paper, plastic and aluminium are each recyclable
@@ -116,8 +140,16 @@ export async function runResearchAgent(
     }
 
     const result: ResearchResult = {
-      carbon_footprint_kg: Math.round(carbonFootprint * 1000) / 1000,
-      recyclability_score: Math.min(100, Math.max(0, recyclabilityScore)),
+      // No materials detected means no evidence to score the item
+      // from: both figures are null, not 0 — the results page
+      // shows "Recyclability unknown" instead of a fabricated 0%.
+      // The weight stays (it comes from the packaging type, which
+      // is still known) and the breakdown stays empty.
+      carbon_footprint_kg: detectedMaterials.length > 0 ? Math.round(carbonFootprint * 1000) / 1000 : null,
+      recyclability_score:
+        detectedMaterials.length > 0 && recyclabilityScore !== null
+          ? Math.min(100, Math.max(0, recyclabilityScore))
+          : null,
       material_breakdown: materialBreakdown.map(m => ({
         material: m.material,
         percentage: m.percentage,

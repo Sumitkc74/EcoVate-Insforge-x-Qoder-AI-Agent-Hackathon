@@ -13,6 +13,7 @@ import {
   guestPoolUsed,
   guestPersonalUsage,
   signedInVerifyUsage,
+  diyRefreshUsage,
   GUEST_DAILY_POOL,
   unauthorizedResponse,
   handleRouteError,
@@ -199,17 +200,22 @@ async function dashboardResponse(user: { id: string; isAnonymous: boolean }) {
   // number. Signed-in users get their verification use too (30/day),
   // so the verify page can show what is left before submitting.
   if (!user.isAnonymous) {
-    const verifyUsage = await signedInVerifyUsage(user.id);
-    return NextResponse.json({ ...data, verifyUsage });
+    const [verifyUsage, refreshUsage] = await Promise.all([
+      signedInVerifyUsage(user.id),
+      diyRefreshUsage(user.id, false),
+    ]);
+    return NextResponse.json({ ...data, verifyUsage, refreshUsage });
   }
-  const [usage, poolUsed] = await Promise.all([
+  const [usage, poolUsed, refreshUsage] = await Promise.all([
     guestPersonalUsage(user.id),
     guestPoolUsed(),
+    diyRefreshUsage(user.id, true),
   ]);
   return NextResponse.json({
     ...data,
     guestUsage: usage,
     guestPoolExhausted: poolUsed >= GUEST_DAILY_POOL,
+    refreshUsage,
   });
 }
 
