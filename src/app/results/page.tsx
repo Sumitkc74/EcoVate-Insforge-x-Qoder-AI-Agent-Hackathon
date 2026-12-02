@@ -10,6 +10,7 @@ import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
+import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
@@ -190,11 +191,19 @@ function ResultsContent() {
       if (up !== null) setSuppliesSynced(up);
     });
   };
-  // The ideas the filters leave, fewest missing supplies first
-  // when the picker is active, then quickest and simplest. The
+  // Feasibility first: an older stored or URL-carried idea that
+  // this packaging cannot support is dropped before display, so
+  // the user may see fewer than three ideas. The filters then
+  // leave the ideas that fit, fewest missing supplies first when
+  // the picker is active, then quickest and simplest. The
   // effective lists add any required item named only in a step, so
   // an older stored idea cannot claim it needs nothing extra.
-  const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters, ownedSupplies)
+  const feasibleIdeas = filterFeasibleIdeas(
+    scanData?.diy_ideas || [],
+    scanData?.packaging_type,
+    scanData?.detected_materials || [],
+  );
+  const visibleIdeas = filterAndRankIdeas(feasibleIdeas, diyFilters, ownedSupplies)
     .map(withEffectiveRequirements);
   // Recycle tab: guidance per detected material. The breakdown's
   // names are the research agent's canonical ones, so they match the
@@ -367,7 +376,7 @@ function ResultsContent() {
   // closure when its listed deps change.
   useEffect(() => {
     if (activeTab !== 'diy') return;
-    if ((scanData?.diy_ideas?.length || 0) > 0) return;
+    if (feasibleIdeas.length > 0) return;
     if (!scanId || scanId.startsWith('temp_')) return;
     if (ideasLoadAttemptedRef.current) return;
     ideasLoadAttemptedRef.current = true;
@@ -703,7 +712,7 @@ function ResultsContent() {
                     research only, and ideas generate on first open
                     of this tab. A failed generation shows Try again
                     here and leaves the rest of the results alone. */}
-                {(scanData.diy_ideas?.length || 0) === 0 && (
+                {feasibleIdeas.length === 0 && (
                   <div className="text-center border-2 border-dashed border-gray-200 rounded-xl p-6">
                     {isLoadingIdeas ? (
                       <>
@@ -728,7 +737,7 @@ function ResultsContent() {
                       <p className="text-sm text-gray-600">This scan wasn&apos;t saved, so DIY ideas can&apos;t be generated for it.</p>
                     ) : (
                       <>
-                        <p className="text-sm text-gray-600 mb-3">No DIY ideas yet for this scan.</p>
+                        <p className="text-sm text-gray-600 mb-3">{(scanData.diy_ideas?.length || 0) > 0 ? 'No feasible DIY ideas for this packaging yet.' : 'No DIY ideas yet for this scan.'}</p>
                         <button
                           type="button"
                           onClick={() => void loadIdeas()}
@@ -746,7 +755,7 @@ function ResultsContent() {
                 {/* Use what I have: filter the ideas by time, extra
                     supplies, and cutting. Client-side only — the
                     ideas are the scan's stored set. */}
-                {(scanData.diy_ideas?.length || 0) > 0 && (
+                {feasibleIdeas.length > 0 && (
                   <div className="border border-gray-200 rounded-xl p-4 space-y-3">
                     <p className="text-sm font-semibold text-gray-900">Find a project that fits what you have</p>
                     <div className="flex flex-wrap gap-2" role="group" aria-label="Time available">
@@ -788,7 +797,7 @@ function ResultsContent() {
                       />
                       No cutting
                     </label>
-                    {allSupplies(scanData.diy_ideas || []).length > 0 && (
+                    {allSupplies(feasibleIdeas).length > 0 && (
                       <div>
                         <div className="flex items-center justify-between mb-2">
                           <p className="text-sm font-medium text-gray-700">What do you already have?</p>
@@ -803,7 +812,7 @@ function ResultsContent() {
                           )}
                         </div>
                         <div className="flex flex-wrap gap-2" role="group" aria-label="Supplies you already own">
-                          {allSupplies(scanData.diy_ideas || []).map((supply) => {
+                          {allSupplies(feasibleIdeas).map((supply) => {
                             const owned = ownedSupplies.includes(supply);
                             return (
                               <button
@@ -839,10 +848,10 @@ function ResultsContent() {
                     )}
                     {filtersActive(diyFilters) && (
                       <p className="text-sm text-gray-600">
-                        {visibleIdeas.length} of {scanData.diy_ideas?.length || 0} ideas match
+                        {visibleIdeas.length} of {feasibleIdeas.length} ideas match
                       </p>
                     )}
-                    {filtersActive(diyFilters) && visibleIdeas.length < (scanData.diy_ideas?.length || 0) && (
+                    {filtersActive(diyFilters) && visibleIdeas.length < feasibleIdeas.length && (
                       <button
                         type="button"
                         onClick={handleGenerateFittingIdeas}
@@ -923,10 +932,10 @@ function ResultsContent() {
                   </button>
                 ))}
 
-                {visibleIdeas.length === 0 && (scanData.diy_ideas?.length || 0) > 0 && (
+                {visibleIdeas.length === 0 && feasibleIdeas.length > 0 && (
                   <div className="text-center border-2 border-dashed border-gray-200 rounded-xl p-6">
                     <p className="text-sm font-semibold text-gray-900 mb-1">No ideas match these filters.</p>
-                    <p className="text-sm text-gray-600 mb-3">{relaxationHint(scanData.diy_ideas || [], diyFilters) ?? 'Try a longer time, or allow extra supplies or cutting.'}</p>
+                    <p className="text-sm text-gray-600 mb-3">{relaxationHint(feasibleIdeas, diyFilters) ?? 'Try a longer time, or allow extra supplies or cutting.'}</p>
                     <button
                       type="button"
                       onClick={handleGenerateFittingIdeas}
@@ -946,7 +955,7 @@ function ResultsContent() {
                   </div>
                 )}
 
-                {!scanId.startsWith('temp_') && (scanData.diy_ideas?.length || 0) > 0 && (
+                {!scanId.startsWith('temp_') && feasibleIdeas.length > 0 && (
                   <div className="mt-2">
                     <button
                       onClick={handleRefreshIdeas}

@@ -26,6 +26,7 @@ import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
 import { NO_FILTERS, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
+import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import {
   assertServiceKey,
   requireUser,
@@ -229,15 +230,21 @@ export async function GET(request: NextRequest) {
     // row. A fresh set is generated only on an explicit refresh,
     // or when the scan has no stored ideas yet — and then stored,
     // so the next open shows the same set.
-    // Stored ideas are corrected on read: an older set may name a
-    // required object only in a step (a plant pot, box, tin, or
-    // handle) while materials_needed is empty. The effective lists
-    // are what the card, project page, and filters should see.
-    const storedIdeas = Array.isArray((scan as { diy_ideas?: unknown }).diy_ideas)
-      ? ((scan as { diy_ideas: unknown[] }).diy_ideas as { title?: string }[])
-          .filter((idea) => idea && typeof idea.title === 'string')
-          .map((idea) => withEffectiveRequirements(idea as DIYIdea))
-      : [];
+    // Stored ideas are corrected and feasibility-checked on read:
+    // an older set may name a required object only in a step (a
+    // plant pot, box, tin, or handle) while materials_needed is
+    // empty, or propose a project this packaging cannot support.
+    // The effective, feasible lists are what the card, project
+    // page, and filters should see; fewer ideas is fine.
+    const storedIdeas = filterFeasibleIdeas(
+      Array.isArray((scan as { diy_ideas?: unknown }).diy_ideas)
+        ? ((scan as { diy_ideas: unknown[] }).diy_ideas as { title?: string }[])
+            .filter((idea) => idea && typeof idea.title === 'string')
+            .map((idea) => withEffectiveRequirements(idea as DIYIdea))
+        : [],
+      packagingType,
+      scan.materials || [],
+    );
     // The refresh cap, also spent by a photo-tips backfill below:
     // 10 for guests, 30 signed in. Stored ideas cost nothing and
     // are not counted — only generation and a backfill are. Needs
@@ -245,6 +252,19 @@ export async function GET(request: NextRequest) {
     // 'diy_refresh'; until then the log fails silently and the cap
     // cannot be enforced.
     const refreshCap = user.isAnonymous ? 10 : 30;
+    // The project page asks for stored ideas only: opening an old
+    // project whose idea is no longer feasible must not burn a
+    // refresh generating a replacement set.
+    if (!refresh && request.nextUrl.searchParams.get('storedOnly') === '1' && storedIdeas.length === 0) {
+      return NextResponse.json({
+        success: true,
+        scan,
+        packagingType,
+        diyIdeas: [],
+        fromStored: true,
+        research: researchJson,
+      });
+    }
     if (!refresh && storedIdeas.length > 0) {
       let ideas = storedIdeas;
       // Lazy photo-tips backfill: ideas stored before photo_tips
@@ -321,12 +341,17 @@ export async function GET(request: NextRequest) {
     // the AI calls were made — but the user keeps their current
     // ideas (if any) and can retry.
     if (error) {
+      const noFeasible = error.message.includes('no feasible ideas');
       return NextResponse.json(
         {
           success: false,
-          error: refresh
-            ? 'Could not generate new ideas right now — the AI service failed. Your current ideas are unchanged; try again.'
-            : 'Could not generate DIY ideas right now — the AI service failed. Please try again later.',
+          error: noFeasible
+            ? refresh
+              ? 'No feasible new idea for this packaging came back. Your current ideas are unchanged; try again.'
+              : 'No feasible DIY idea for this packaging came back. Please try again.'
+            : refresh
+              ? 'Could not generate new ideas right now — the AI service failed. Your current ideas are unchanged; try again.'
+              : 'Could not generate DIY ideas right now — the AI service failed. Please try again later.',
         },
         { status: 503 },
       );

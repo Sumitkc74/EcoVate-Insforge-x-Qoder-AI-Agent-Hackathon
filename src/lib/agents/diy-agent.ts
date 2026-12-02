@@ -22,6 +22,7 @@
 
 import { generateIdeasWithGroq, generatePhotoTipsForIdeas } from '../vision/groq-vision';
 import { constraintsPromptNote, NO_FILTERS, stepRequiredItems, withEffectiveRequirements, type DiyFilters } from '../diy-filters';
+import { filterFeasibleIdeas } from '../diy-feasibility';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vision/gemini-backoff';
 import type { DIYIdea } from '../data/supabase';
 
@@ -34,7 +35,7 @@ You are a creative DIY upcycling expert. Given the following packaging informati
 Packaging Type: ${packagingType}
 Materials: ${detectedMaterials.join(', ')}
 
-Generate 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}
+Generate up to 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}
 
 For each idea, provide:
 1. A catchy title
@@ -47,6 +48,8 @@ For each idea, provide:
 8. Photo tips for verifying the finished project: 2-3 short tips naming what must be visible in the verification photo — the key parts of this project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention the handwritten code: the app already explains that separately.
 
 Every step may only use the packaging itself and items from that idea's own materials_needed and tools_needed lists — never name a supply in a step that is not in those lists. Any object the project is used on, in, around, or attached to counts as a material and must be listed, even when it is not consumed — for example a plant pot, box, tin, or handle. A step that is purely decorative (it only makes the project look nicer) must end with (optional). List each item once: a tool goes only in tools_needed, never in materials_needed.
+
+Feasibility matters more than novelty. Use one package only and respect its actual size, shape, rigidity, openings, folds, and material properties; prefer projects that use its existing folds, opening, or shape. Do not claim magnetic, electronic, waterproof, heat-safe, load-bearing, or large-scale function unless a listed material provides that property and a step explains the mechanism. A single small carton, bottle, or wrapper cannot become a pet bed, chair, shelf, or similar large or load-bearing item without listed materials that supply the missing scale, cushioning, or structure. Return fewer than 3 ideas rather than filler — one finishable project is enough.
 
 Think step by step about each idea and make them practical and appealing.
 
@@ -192,9 +195,13 @@ function labelOptionalSteps(materials: string[], tools: string[], steps: string[
   });
 }
 
-export function validateIdeas(ideas: unknown): DIYIdea[] | null {
+export function validateIdeas(
+  ideas: unknown,
+  packagingType: string = 'unknown',
+  detectedMaterials: readonly string[] = [],
+): DIYIdea[] | null {
   if (!Array.isArray(ideas) || ideas.length === 0) return null;
-  return (ideas as Record<string, unknown>[]).map((idea) => {
+  const validated = (ideas as Record<string, unknown>[]).map((idea) => {
     const toolsNeeded: string[] = Array.isArray(idea.tools_needed)
       ? (idea.tools_needed as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
       : [];
@@ -243,6 +250,11 @@ export function validateIdeas(ideas: unknown): DIYIdea[] | null {
       : [],
     });
   });
+  // Drop clear physical mismatches before storage or display:
+  // fewer ideas is better than a project the user cannot finish.
+  // An empty array (not null) means the model answered but every
+  // idea failed feasibility, so the caller can try the other model.
+  return filterFeasibleIdeas(validated, packagingType, detectedMaterials);
 }
 
 export async function runDIYAgent(
@@ -256,8 +268,10 @@ export async function runDIYAgent(
       deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
     const geminiIdeas = validateIdeas(
       await generateIdeasWithGemini(packagingType, detectedMaterials, deadlineMs, constraints),
+      packagingType,
+      detectedMaterials,
     );
-    if (geminiIdeas) return { ideas: geminiIdeas, error: null };
+    if (geminiIdeas && geminiIdeas.length > 0) return { ideas: geminiIdeas, error: null };
 
     // Too little time left in the scan's budget for a second model
     // call: return the error instead of starting a Groq call
@@ -275,8 +289,13 @@ export async function runDIYAgent(
         Math.min(25000, Math.max(5000, remainingMs() - 5000)),
         constraints,
       ),
+      packagingType,
+      detectedMaterials,
     );
-    if (groqIdeas) return { ideas: groqIdeas, error: null };
+    if (groqIdeas && groqIdeas.length > 0) return { ideas: groqIdeas, error: null };
+    if (geminiIdeas !== null || groqIdeas !== null) {
+      throw new Error('DIY generation produced no feasible ideas for this packaging');
+    }
 
     throw new Error('Free DIY generation unavailable (Gemini and Groq both failed)');
   } catch (error) {

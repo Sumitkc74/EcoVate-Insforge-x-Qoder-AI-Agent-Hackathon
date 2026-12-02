@@ -110,7 +110,7 @@ const REQUIREMENT_PATTERNS: RequirementPattern[] = [
   { kind: 'material', source: '\\b(tape)\\b(?!\\s+measure\\b)' },
   { kind: 'material', source: '\\b(paint)\\b' },
   { kind: 'material', source: '\\b(?:with|using|add|attach|tie|wrap|a|an|some|piece\\s+of)\\s+(?:a\\s+|an\\s+|some\\s+)?(string|twine|yarn|thread|wire|fabric|felt|foam|cotton)\\b' },
-  { kind: 'material', source: '\\b(wick|candle|screws|nails|magnets|batteries)\\b' },
+  { kind: 'material', source: '\\b(wick|candle|screws|nails|magnet|magnets|battery|batteries|cushion|blanket|pillow|bedding|solar\\s+panel|bluetooth\\s+module|sensor|motor|circuit\\s+board)\\b' },
   { kind: 'material', source: '\\b(light\\s+bulb|led\\s+light|led)\\b' },
   { kind: 'tool', source: '\\b(glue\\s+gun)\\b' },
   { kind: 'tool', source: '\\b(scissors|knife|cutter|saw|blade)\\b' },

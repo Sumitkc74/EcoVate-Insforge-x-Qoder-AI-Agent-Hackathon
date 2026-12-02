@@ -125,7 +125,7 @@ function ProjectContent() {
         .then((response) => readApiJson(response).then((result) => ({ response, result })))
         .catch(() => null);
       try {
-        const response = await authedFetch(`/api/diy-ideas?scanId=${encodeURIComponent(id)}`);
+        const response = await authedFetch(`/api/diy-ideas?scanId=${encodeURIComponent(id)}&storedOnly=1`);
         const result = await readApiJson(response);
         if (!response.ok || !result.success) {
           throw new Error(result.error || 'Could not load this project');
