@@ -20,12 +20,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverDb, serverStorage } from '@/lib/data/supabase';
+import { serverDb, serverStorage, type DIYIdea } from '@/lib/data/supabase';
 import { storageKeyFromUrl } from '@/lib/data/storage';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
-import { NO_FILTERS, type DiyFilters } from '@/lib/diy-filters';
+import { NO_FILTERS, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import {
   assertServiceKey,
   requireUser,
@@ -50,8 +50,8 @@ async function fillMissingPhotoTips(
   isGuest: boolean,
   refreshCap: number,
   scanId: string,
-  storedIdeas: { title?: string }[],
-): Promise<{ title?: string }[] | null> {
+  storedIdeas: DIYIdea[],
+): Promise<DIYIdea[] | null> {
   try {
     if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) return null;
     if (isGuest && (await guestPoolUsed()) >= GUEST_DAILY_POOL) return null;
@@ -229,9 +229,14 @@ export async function GET(request: NextRequest) {
     // row. A fresh set is generated only on an explicit refresh,
     // or when the scan has no stored ideas yet — and then stored,
     // so the next open shows the same set.
+    // Stored ideas are corrected on read: an older set may name a
+    // required object only in a step (a plant pot, box, tin, or
+    // handle) while materials_needed is empty. The effective lists
+    // are what the card, project page, and filters should see.
     const storedIdeas = Array.isArray((scan as { diy_ideas?: unknown }).diy_ideas)
       ? ((scan as { diy_ideas: unknown[] }).diy_ideas as { title?: string }[])
           .filter((idea) => idea && typeof idea.title === 'string')
+          .map((idea) => withEffectiveRequirements(idea as DIYIdea))
       : [];
     // The refresh cap, also spent by a photo-tips backfill below:
     // 10 for guests, 30 signed in. Stored ideas cost nothing and

@@ -21,7 +21,7 @@
  */
 
 import { generateIdeasWithGroq, generatePhotoTipsForIdeas } from '../vision/groq-vision';
-import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
+import { constraintsPromptNote, NO_FILTERS, stepRequiredItems, withEffectiveRequirements, type DiyFilters } from '../diy-filters';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vision/gemini-backoff';
 import type { DIYIdea } from '../data/supabase';
 
@@ -46,7 +46,7 @@ For each idea, provide:
 7. Tools needed (besides the packaging itself), e.g. scissors, glue gun, paintbrush — an empty list when no tools are needed
 8. Photo tips for verifying the finished project: 2-3 short tips naming what must be visible in the verification photo — the key parts of this project, e.g. the wick and the water reservoir for a self-watering planter. Do not mention the handwritten code: the app already explains that separately.
 
-Every step may only use the packaging itself and items from that idea's own materials_needed and tools_needed lists — never name a supply in a step that is not in those lists. A step that is purely decorative (it only makes the project look nicer) must end with (optional). List each item once: a tool goes only in tools_needed, never in materials_needed.
+Every step may only use the packaging itself and items from that idea's own materials_needed and tools_needed lists — never name a supply in a step that is not in those lists. Any object the project is used on, in, around, or attached to counts as a material and must be listed, even when it is not consumed — for example a plant pot, box, tin, or handle. A step that is purely decorative (it only makes the project look nicer) must end with (optional). List each item once: a tool goes only in tools_needed, never in materials_needed.
 
 Think step by step about each idea and make them practical and appealing.
 
@@ -164,9 +164,11 @@ async function generateIdeasWithGemini(
 // marked optional instead of silently demanding a supply the user
 // was never told to have. The prompt (above) tells the model not
 // to do this at all; this is the backstop for when it does anyway.
-// It deliberately covers only decorative items: a general supply
-// ("potting soil") can't be told apart from ordinary step wording
-// by string matching, so that case rests on the prompt rule.
+// Required non-decorative items named only in a step are handled
+// separately by withEffectiveRequirements below, which adds them
+// to materials_needed or tools_needed. A step that also names a
+// required item is never relabeled optional just because it names
+// a decorative one too.
 const DECORATIVE_SUPPLIES = [
   'stones', 'pebbles', 'sand', 'glitter', 'beads', 'ribbon',
   'moss', 'shells', 'gravel', 'sequins', 'stickers', 'gems', 'crystals',
@@ -177,6 +179,12 @@ function labelOptionalSteps(materials: string[], tools: string[], steps: string[
   return steps.map((step) => {
     const lower = step.toLowerCase();
     if (lower.includes('(optional)')) return step;
+    const required = stepRequiredItems({
+      materials_needed: [],
+      tools_needed: [],
+      steps: [step],
+    });
+    if (required.materials.length > 0 || required.tools.length > 0) return step;
     const namesUnlistedDecor = DECORATIVE_SUPPLIES.some(
       (supply) => lower.includes(supply) && !listed.includes(supply),
     );
@@ -206,7 +214,10 @@ export function validateIdeas(ideas: unknown): DIYIdea[] | null {
     const steps: string[] = Array.isArray(idea.steps)
       ? (idea.steps as unknown[]).filter((s): s is string => typeof s === 'string' && s.trim() !== '')
       : [];
-    return {
+    // Add any required object, supply, or tool the steps name but
+    // the model's lists omitted, so the stored idea, the card, the
+    // project page, and the filters all agree on what is needed.
+    return withEffectiveRequirements({
     title: typeof idea.title === 'string' && idea.title ? idea.title : 'Untitled Project',
     difficulty: ['easy', 'medium', 'hard'].includes(idea.difficulty as string)
       ? (idea.difficulty as 'easy' | 'medium' | 'hard')
@@ -230,7 +241,7 @@ export function validateIdeas(ideas: unknown): DIYIdea[] | null {
     photo_tips: Array.isArray(idea.photo_tips)
       ? (idea.photo_tips as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
       : [],
-    };
+    });
   });
 }
 

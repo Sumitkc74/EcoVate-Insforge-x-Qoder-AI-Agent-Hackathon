@@ -21,7 +21,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { type DIYIdea } from '@/lib/data/supabase';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
-import { filtersFromSearchParams } from '@/lib/diy-filters';
+import { filtersFromSearchParams, withEffectiveRequirements } from '@/lib/diy-filters';
 import UserMenu from '@/components/UserMenu';
 
 // Loading fallback
@@ -136,7 +136,7 @@ function ProjectContent() {
           setError('This project is not in the scan’s saved ideas anymore — the ideas may have been refreshed. Pick a different one.');
           return;
         }
-        setIdea(found);
+        setIdea(withEffectiveRequirements(found));
         setProductName(result.scan?.product_name || '');
         setPackagingType(result.packagingType || 'packaging');
         let localSteps: number[] = [];

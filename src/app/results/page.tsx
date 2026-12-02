@@ -9,7 +9,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
-import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, type DiyFilters } from '@/lib/diy-filters';
+import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
@@ -191,8 +191,11 @@ function ResultsContent() {
     });
   };
   // The ideas the filters leave, fewest missing supplies first
-  // when the picker is active, then quickest and simplest.
-  const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters, ownedSupplies);
+  // when the picker is active, then quickest and simplest. The
+  // effective lists add any required item named only in a step, so
+  // an older stored idea cannot claim it needs nothing extra.
+  const visibleIdeas = filterAndRankIdeas(scanData?.diy_ideas || [], diyFilters, ownedSupplies)
+    .map(withEffectiveRequirements);
   // Recycle tab: guidance per detected material. The breakdown's
   // names are the research agent's canonical ones, so they match the
   // guidance table; fall back to the scan's material list. The

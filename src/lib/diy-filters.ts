@@ -12,10 +12,16 @@
  * - Time is the model's estimate, not a measured value. An idea
  *   with no reported time never matches a time filter — the page
  *   says "Time not listed" instead of guessing.
- * - "No cutting" is a name check on the tools the model reported:
- *   scissors, knives, cutters, saws, blades. If the model did not
- *   report a cutting tool, the idea passes — the check can only see
- *   what the model said.
+ * - "No cutting" checks the reported tools and the step text for
+ *   cutting tools or cutting actions. The step check is a targeted
+ *   lexicon, not general language understanding.
+ * - "No extra supplies" checks the reported materials plus required
+ *   objects and common supplies named only in the steps (for
+ *   example a plant pot the project covers, a box or tin it lines,
+ *   or a handle it wraps). That detection is also a targeted
+ *   lexicon with context guards, so the generation prompt still
+ *   has to list every required item; this is the backstop for the
+ *   cases string matching can identify reliably.
  * - Supplies match by exact string (case-insensitive) from the
  *   ideas themselves, so a ticked supply always matches — no fuzzy
  *   matching. The picker remembers owned supplies in this browser
@@ -58,7 +64,7 @@ export function constraintsPromptNote(filters: DiyFilters): string {
     );
   }
   if (filters.noExtraSupplies) {
-    lines.push('Use only the packaging itself: every idea must have an empty materials_needed list.');
+    lines.push('Use only the packaging itself: every idea must have an empty materials_needed list, and the steps must not require any other object, container, or supply — including an object the project is used on, in, around, or attached to, such as a plant pot, box, tin, or handle.');
   }
   if (filters.noCutting) {
     lines.push('No cutting tools: no scissors, knife, cutter, saw, or blade in tools_needed — but do list any other tools the project needs, so the tools list is not left empty. The steps must not require cutting the packaging either: only suggest projects that work without cutting it open.');
@@ -67,15 +73,220 @@ export function constraintsPromptNote(filters: DiyFilters): string {
   return ` The user only wants ideas that fit what they have:\n${lines.map((line) => `- ${line}`).join('\n')}`;
 }
 
+// Required items named only in the steps. The model is told to
+// list every material and tool, but the Dec 2 live test found
+// projects whose steps required a plant pot, a box or tin, or a
+// handle while materials_needed was empty — so "What you need"
+// said "Nothing — just the packaging" and the no-extra-supplies
+// filter passed them. This targeted lexicon is the deterministic
+// backstop: it recognizes common required objects, consumables,
+// and tools in step text, with context guards for optional,
+// negated, comparison, and packaging-becomes-the-object mentions.
+// It is not general language understanding; the prompt rule still
+// carries anything outside the lexicon.
+export interface IdeaRequirementSource {
+  materials_needed?: string[] | null;
+  tools_needed?: string[] | null;
+  steps?: string[] | null;
+}
+
+type RequirementKind = 'material' | 'tool';
+
+interface RequirementPattern {
+  kind: RequirementKind;
+  source: string;
+}
+
+const REQUIREMENT_PATTERNS: RequirementPattern[] = [
+  { kind: 'material', source: '\\b(plant\\s+pot|flower\\s+pot)\\b' },
+  { kind: 'material', source: '\\b(?:a|an|another|your|separate|second)\\s+(?:small\\s+|large\\s+|sturdy\\s+|empty\\s+|cardboard\\s+|wooden\\s+|storage\\s+)?(box)\\b(?!\\s+cutter\\b)' },
+  { kind: 'material', source: '\\b(?:(?:a|an|another|your|separate|second)\\s+(?:small\\s+|empty\\s+|metal\\s+)?|or\\s+(?:a\\s+|an\\s+)?)(tin)\\b' },
+  { kind: 'material', source: '\\b(?:a|an|another|your|separate|second)\\s+(?:small\\s+|large\\s+|empty\\s+|glass\\s+|wooden\\s+|metal\\s+)?(jar|vase|basket|tray|bowl|mug|bucket|crate|frame|hook|hanger|shelf|drawer)\\b' },
+  { kind: 'material', source: '\\b(?:a|an|another|your|separate|second)\\s+(?:door\\s+|drawer\\s+|cabinet\\s+|mug\\s+|cup\\s+|bag\\s+)?(handle)\\b' },
+  { kind: 'material', source: '\\b(?:a|an|another|your|separate|small|live)\\s+(?:small\\s+|live\\s+)?(plant)\\b' },
+  { kind: 'material', source: '\\b(potting\\s+soil|soil)\\b' },
+  { kind: 'material', source: '\\b(seeds)\\b' },
+  { kind: 'material', source: '\\b(glue)\\b' },
+  { kind: 'material', source: '\\b(tape)\\b(?!\\s+measure\\b)' },
+  { kind: 'material', source: '\\b(paint)\\b' },
+  { kind: 'material', source: '\\b(?:with|using|add|attach|tie|wrap|a|an|some|piece\\s+of)\\s+(?:a\\s+|an\\s+|some\\s+)?(string|twine|yarn|thread|wire|fabric|felt|foam|cotton)\\b' },
+  { kind: 'material', source: '\\b(wick|candle|screws|nails|magnets|batteries)\\b' },
+  { kind: 'material', source: '\\b(light\\s+bulb|led\\s+light|led)\\b' },
+  { kind: 'tool', source: '\\b(glue\\s+gun)\\b' },
+  { kind: 'tool', source: '\\b(scissors|knife|cutter|saw|blade)\\b' },
+  { kind: 'tool', source: '\\b(drill|hammer|screwdriver|pliers|wrench|paintbrush|stapler|hole\\s+punch|sandpaper)\\b' },
+  { kind: 'tool', source: '\\b(?:with|using|a|an)\\s+(?:a\\s+|an\\s+)?(ruler|marker|pen|pencil)\\b' },
+];
+
+interface RequirementCandidate {
+  label: string;
+  kind: RequirementKind;
+  start: number;
+  end: number;
+}
+
+function hasNegationBefore(lowerStep: string, start: number): boolean {
+  const clauseStart = Math.max(
+    lowerStep.lastIndexOf('.', start),
+    lowerStep.lastIndexOf(';', start),
+    lowerStep.lastIndexOf(':', start),
+  ) + 1;
+  const before = lowerStep.slice(clauseStart, start);
+  return /\b(no|not|never|without|avoid|skip|omit|don't|do not|doesn't|does not|isn't|is not|aren't|are not)\b[^.;:]*$/.test(before);
+}
+
+function isNonRequiringMention(lowerStep: string, start: number, label: string): boolean {
+  if (hasNegationBefore(lowerStep, start)) return true;
+  const clauseStart = Math.max(
+    lowerStep.lastIndexOf('.', start),
+    lowerStep.lastIndexOf(';', start),
+    lowerStep.lastIndexOf(':', start),
+  ) + 1;
+  const before = lowerStep.slice(clauseStart, start);
+  // The packaging becomes or resembles the named object; the
+  // object itself is not an extra item to have.
+  if (/\b(as|like)\s+(?:a\s+|an\s+|the\s+|your\s+)?(?:small\s+|large\s+|empty\s+)?$/.test(before)) return true;
+  if (/\b(fold|shape|form|turn|convert|roll|bend)\b[^.;:]*\binto\s+(?:a\s+|an\s+|the\s+)?(?:small\s+|large\s+|empty\s+)?$/.test(before)) return true;
+  const resultNouns = new Set([
+    'box', 'tin', 'jar', 'vase', 'basket', 'tray', 'bowl', 'mug',
+    'bucket', 'crate', 'frame', 'hook', 'hanger', 'shelf', 'drawer', 'handle',
+  ]);
+  return resultNouns.has(label) &&
+    /\b(make|create|build|form|shape)\s+(?:a\s+|an\s+|the\s+)?(?:small\s+|large\s+|empty\s+|wooden\s+|cardboard\s+)?$/.test(before);
+}
+
+function requirementCandidatesInStep(step: string): RequirementCandidate[] {
+  if (step.toLowerCase().includes('(optional)')) return [];
+  const lower = step.toLowerCase();
+  const candidates: RequirementCandidate[] = [];
+  for (const { kind, source } of REQUIREMENT_PATTERNS) {
+    const regex = new RegExp(source, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(step)) !== null) {
+      const captured = match[1];
+      if (!captured) continue;
+      const start = match.index + match[0].toLowerCase().indexOf(captured.toLowerCase());
+      const label = captured.toLowerCase().replace(/\s+/g, ' ');
+      if (isNonRequiringMention(lower, start, label)) continue;
+      candidates.push({ label, kind, start, end: start + captured.length });
+    }
+  }
+  // Longest span wins an overlap: "plant pot" over "plant",
+  // "glue gun" over "glue", "potting soil" over "soil".
+  const accepted: RequirementCandidate[] = [];
+  for (const candidate of [...candidates].sort(
+    (a, b) => (b.end - b.start) - (a.end - a.start) || a.start - b.start,
+  )) {
+    if (!accepted.some((other) => candidate.start < other.end && other.start < candidate.end)) {
+      accepted.push(candidate);
+    }
+  }
+  accepted.sort((a, b) => a.start - b.start);
+  // Alternatives are one requirement, not two: "box or tin" and
+  // "glue or tape" each stay a single listed item.
+  const merged: RequirementCandidate[] = [];
+  for (const candidate of accepted) {
+    const previous = merged[merged.length - 1];
+    if (
+      previous &&
+      previous.kind === candidate.kind &&
+      /^\s*(?:or|\/)\s*(?:a\s+|an\s+|the\s+|your\s+)?$/i.test(lower.slice(previous.end, candidate.start))
+    ) {
+      previous.label = `${previous.label} or ${candidate.label}`;
+      previous.end = candidate.end;
+    } else {
+      merged.push({ ...candidate });
+    }
+  }
+  return merged;
+}
+
+function requirementCovered(label: string, listed: string[]): boolean {
+  return label.split(' or ').some((part) =>
+    listed.some((item) => {
+      const normalized = normalizeSupply(item).replace(/\s+/g, ' ');
+      return normalized === part ||
+        normalized.endsWith(` ${part}`) ||
+        part.endsWith(` ${normalized}`);
+    }),
+  );
+}
+
+export function stepRequiredItems(
+  idea: IdeaRequirementSource,
+): { materials: string[]; tools: string[] } {
+  const listed = [...(idea.materials_needed || []), ...(idea.tools_needed || [])];
+  const materials: string[] = [];
+  const tools: string[] = [];
+  const seen = new Set<string>();
+  for (const step of idea.steps || []) {
+    for (const candidate of requirementCandidatesInStep(step)) {
+      if (requirementCovered(candidate.label, listed)) continue;
+      const key = `${candidate.kind}:${candidate.label}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (candidate.kind === 'material') materials.push(candidate.label);
+      else tools.push(candidate.label);
+    }
+  }
+  return { materials, tools };
+}
+
+function dedupeRequirements(items: string[]): string[] {
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    const key = normalizeSupply(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(trimmed);
+  }
+  return deduped;
+}
+
+export function effectiveMaterialsNeeded(idea: IdeaRequirementSource): string[] {
+  return dedupeRequirements([
+    ...(idea.materials_needed || []),
+    ...stepRequiredItems(idea).materials,
+  ]);
+}
+
+export function effectiveToolsNeeded(idea: IdeaRequirementSource): string[] {
+  return dedupeRequirements([
+    ...(idea.tools_needed || []),
+    ...stepRequiredItems(idea).tools,
+  ]);
+}
+
+export function withEffectiveRequirements<T extends IdeaRequirementSource>(idea: T): T {
+  return {
+    ...idea,
+    materials_needed: effectiveMaterialsNeeded(idea),
+    tools_needed: effectiveToolsNeeded(idea),
+  } as T;
+}
+
+function stepRequiresCutting(step: string): boolean {
+  if (step.toLowerCase().includes('(optional)')) return false;
+  const lower = step.toLowerCase().replace(/\bcutting board\b/g, 'board');
+  const regex = /\b(cut|cutting|slice|slicing|snip|snipping|saw|sawing)\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(lower)) !== null) {
+    if (!hasNegationBefore(lower, match.index)) return true;
+  }
+  return false;
+}
+
 // Tool names that mean the project involves cutting. Matched as a
 // case-insensitive substring, so "craft knife" and "box cutter"
 // both count, and "scissor" catches "scissors".
 const CUTTING_TOOL_WORDS = ['scissor', 'knife', 'cutter', 'saw', 'blade'];
 
 export function needsCutting(idea: DIYIdea): boolean {
-  return (idea.tools_needed || []).some((tool) =>
+  return effectiveToolsNeeded(idea).some((tool) =>
     CUTTING_TOOL_WORDS.some((word) => tool.toLowerCase().includes(word)),
-  );
+  ) || (idea.steps || []).some(stepRequiresCutting);
 }
 
 export function ideaMatchesFilters(idea: DIYIdea, filters: DiyFilters): boolean {
@@ -84,7 +295,7 @@ export function ideaMatchesFilters(idea: DIYIdea, filters: DiyFilters): boolean 
       return false;
     }
   }
-  if (filters.noExtraSupplies && (idea.materials_needed || []).length > 0) {
+  if (filters.noExtraSupplies && effectiveMaterialsNeeded(idea).length > 0) {
     return false;
   }
   if (filters.noCutting && needsCutting(idea)) {
@@ -101,7 +312,7 @@ export function rankIdeas(ideas: DIYIdea[]): DIYIdea[] {
     const aTime = a.estimated_time_minutes ?? Infinity;
     const bTime = b.estimated_time_minutes ?? Infinity;
     if (aTime !== bTime) return aTime - bTime;
-    return (a.materials_needed || []).length - (b.materials_needed || []).length;
+    return effectiveMaterialsNeeded(a).length - effectiveMaterialsNeeded(b).length;
   });
 }
 
@@ -121,7 +332,7 @@ export function allSupplies(ideas: DIYIdea[]): string[] {
   const seen = new Set<string>();
   const supplies: string[] = [];
   for (const idea of ideas) {
-    for (const material of idea.materials_needed || []) {
+    for (const material of effectiveMaterialsNeeded(idea)) {
       const key = normalizeSupply(material);
       if (key && !seen.has(key)) {
         seen.add(key);
@@ -134,7 +345,7 @@ export function allSupplies(ideas: DIYIdea[]): string[] {
 
 export function missingMaterials(idea: DIYIdea, ownedSupplies: string[]): string[] {
   const owned = new Set(ownedSupplies.map(normalizeSupply));
-  return (idea.materials_needed || []).filter((m) => !owned.has(normalizeSupply(m)));
+  return effectiveMaterialsNeeded(idea).filter((m) => !owned.has(normalizeSupply(m)));
 }
 
 // One line for the idea card when the picker is active: the gap
@@ -142,7 +353,7 @@ export function missingMaterials(idea: DIYIdea, ownedSupplies: string[]): string
 // Still need: cotton wick." Counts are distinct materials, so a
 // repeated entry cannot inflate them.
 export function missingSuppliesLabel(idea: DIYIdea, ownedSupplies: string[]): string {
-  const materials = idea.materials_needed || [];
+  const materials = effectiveMaterialsNeeded(idea);
   const seen = new Set<string>();
   const distinct: string[] = [];
   for (const material of materials) {
@@ -173,7 +384,7 @@ export function rankIdeasWithSupplies(ideas: DIYIdea[], ownedSupplies: string[])
     const aTime = a.estimated_time_minutes ?? Infinity;
     const bTime = b.estimated_time_minutes ?? Infinity;
     if (aTime !== bTime) return aTime - bTime;
-    return (a.materials_needed || []).length - (b.materials_needed || []).length;
+    return effectiveMaterialsNeeded(a).length - effectiveMaterialsNeeded(b).length;
   });
 }
 
