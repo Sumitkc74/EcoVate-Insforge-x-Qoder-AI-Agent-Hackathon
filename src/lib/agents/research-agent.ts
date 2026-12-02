@@ -7,11 +7,13 @@
 
 export interface ResearchResult {
   // Null when the item could not be scored at all (no materials
-  // detected, or none the table knows): null means "no evidence",
-  // and the results page says the score is unknown — a 0 here used
-  // to render as a fabricated "0%" next to the uncertainty note,
-  // and a material the table had never heard of used to score a
-  // flat 50.
+  // detected, or none the table knows, or the material was never
+  // determined and the list holds only the 'mixed plastic'
+  // default — except a carton, whose score comes from the
+  // packaging type): null means "no evidence", and the results
+  // page says the score is unknown — a 0 here used to render as
+  // a fabricated "0%" next to the uncertainty note, and a
+  // material the table had never heard of used to score a flat 50.
   carbon_footprint_kg: number | null;
   recyclability_score: number | null;
   // carbon_intensity is absent for a material the table does not
@@ -62,7 +64,13 @@ function estimateWeight(packagingType: string): number {
 
 export async function runResearchAgent(
   detectedMaterials: string[],
-  packagingType: string
+  packagingType: string,
+  // True when the material was never determined and the list
+  // holds only the generic 'mixed plastic' default: the figures
+  // the table produces for that default are not this item's
+  // figures, so they are dropped (below) and the results page
+  // says the score is unknown.
+  options?: { materialUnknown?: boolean },
 ): Promise<{ result: ResearchResult | null; error: Error | null }> {
   try {
     const estimatedWeight = estimateWeight(packagingType);
@@ -139,22 +147,37 @@ export async function runResearchAgent(
       recyclabilityScore = CARBON_DATABASE['tetra pak'].recyclability;
     }
 
+    // When the material was never determined, the figures the
+    // table produced for the 'mixed plastic' default are not
+    // this item's figures: there is no score and no footprint
+    // to show, and the breakdown — which would list the default
+    // as if it were the item — is dropped too. The one exception
+    // is a carton: its 60 comes from the packaging type, which
+    // is known, not from the unknown layers, so a carton keeps
+    // its score and its footprint estimate (the breakdown still
+    // goes, since the layers are unknown).
+    const materialUnknown = options?.materialUnknown === true;
+    const cartonScore = packagingLower === 'carton' || packagingLower === 'tetra pak';
+    const scored = !materialUnknown || cartonScore;
+
     const result: ResearchResult = {
       // No materials detected means no evidence to score the item
       // from: both figures are null, not 0 — the results page
       // shows "Recyclability unknown" instead of a fabricated 0%.
       // The weight stays (it comes from the packaging type, which
       // is still known) and the breakdown stays empty.
-      carbon_footprint_kg: detectedMaterials.length > 0 ? Math.round(carbonFootprint * 1000) / 1000 : null,
+      carbon_footprint_kg: detectedMaterials.length > 0 && scored ? Math.round(carbonFootprint * 1000) / 1000 : null,
       recyclability_score:
-        detectedMaterials.length > 0 && recyclabilityScore !== null
+        detectedMaterials.length > 0 && scored && recyclabilityScore !== null
           ? Math.min(100, Math.max(0, recyclabilityScore))
           : null,
-      material_breakdown: materialBreakdown.map(m => ({
-        material: m.material,
-        percentage: m.percentage,
-        carbon_intensity: m.carbon_intensity,
-      })),
+      material_breakdown: materialUnknown
+        ? []
+        : materialBreakdown.map(m => ({
+            material: m.material,
+            percentage: m.percentage,
+            carbon_intensity: m.carbon_intensity,
+          })),
       water_usage_liters: Math.round(waterUsage * 10) / 10,
       energy_consumption_mj: Math.round(energyConsumption * 10) / 10,
       estimated_weight_kg: estimatedWeight,

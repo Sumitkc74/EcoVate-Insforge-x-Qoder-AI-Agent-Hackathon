@@ -152,8 +152,10 @@ export async function runCoordinatorAgent(
     // A material that is only the generic 'mixed plastic' default
     // is not a determination either: the warning under-reported
     // before, because material_unknown was only set when the list
-    // was empty. A genuinely mixed item still scores as an estimate,
-    // which is what the warning says.
+    // was empty. The research agent gets the same flag, so the
+    // score it would compute from that default is dropped and
+    // the results page says the score is unknown — except a
+    // carton, whose 60 comes from the packaging type.
     partialData.material_unknown =
       materialUnknown ||
       (partialData.detected_materials?.length === 1 &&
@@ -167,6 +169,7 @@ export async function runCoordinatorAgent(
     const researchResult = await runResearchAgent(
       partialData.detected_materials!,
       partialData.packaging_type!,
+      { materialUnknown: partialData.material_unknown === true },
     );
 
     // Process Research Agent result
