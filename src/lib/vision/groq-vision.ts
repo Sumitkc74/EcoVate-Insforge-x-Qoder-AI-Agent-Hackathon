@@ -249,7 +249,7 @@ export async function analyzePackagingWithGroq(
     `Analyze this product packaging image and extract the following information:
 
 1. Product name: the exact brand and product name as printed on the packaging. If it cannot be read, return "Unknown" rather than guessing.
-2. Detected materials: name the specific material when visible (PET plastic, HDPE plastic, glass, cardboard, paper, metal, etc.), not just "plastic".
+2. Detected materials: name the specific material when visible (PET plastic, HDPE plastic, glass, cardboard, paper, metal, etc.), not just "plastic". Include the packaging body material, not only the label: a steel or aluminum can with a paper label is ["steel", "paper"] or ["aluminum", "paper"].
 3. Label text (any recycling symbols, material codes, or environmental claims)
 4. Packaging type (bottle, box, bag, jar, can, wrapper, etc.)
 

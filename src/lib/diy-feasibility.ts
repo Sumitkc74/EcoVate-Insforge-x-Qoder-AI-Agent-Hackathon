@@ -205,6 +205,15 @@ export function ideaFeasibilityReasons(
   ) {
     reasons.push('Melting or welding this packaging is not a safe home step.');
   }
+  // Vague repair/adjustment steps are not instructions: metal
+  // dents cannot simply be smoothed by hand, and rotating a can
+  // does not adjust its opening size.
+  if (
+    has(stepText, /\bsmooth out\b[^.]{0,40}\bdents?\b/) ||
+    has(stepText, /\brotate\b[^.]{0,60}\badjust the opening\b/)
+  ) {
+    reasons.push('A step claims a vague repair or adjustment that does not work as described.');
+  }
   // Carton shapes vary (gable-top, brick, juice box): a usable
   // center crease, side flaps, gable top, or spout cannot be
   // assumed from the packaging type alone. Shape-adaptive steps

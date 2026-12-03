@@ -11,7 +11,7 @@
 
 import { runVisionAgent } from './vision-agent';
 import { runResearchAgent } from './research-agent';
-import { downgradeLowConfidenceVision, mergeVisionWithHints, selectVisionHints, type VisionHints } from '../vision/vision-merge';
+import { downgradeLowConfidenceVision, mergeVisionWithHints, selectVisionHints, withPackagingBodyMaterial, type VisionHints } from '../vision/vision-merge';
 import type { ScanResult } from '../data/supabase';
 
 export interface CoordinatorResult {
@@ -152,18 +152,22 @@ export async function runCoordinatorAgent(
         // Vision stays the authority when it is specific; the
         // on-device results only fill in where its answer is vague
         // ("Unknown", just "plastic").
-        const merged = mergeVisionWithHints(
-          downgradeLowConfidenceVision(visionResult, visionResult.confidence),
-          selectVisionHints(
-            {
-              product_name: manualProduct,
-              packaging_type: manualPackaging,
-              detected_materials: manualMaterials,
-              label_text: manual?.label_text,
-            },
-            manual?.hints ?? {},
-            visionResult.confidence,
+        const selectedHints = selectVisionHints(
+          {
+            product_name: manualProduct,
+            packaging_type: manualPackaging,
+            detected_materials: manualMaterials,
+            label_text: manual?.label_text,
+          },
+          manual?.hints ?? {},
+          visionResult.confidence,
+        );
+        const merged = withPackagingBodyMaterial(
+          mergeVisionWithHints(
+            downgradeLowConfidenceVision(visionResult, visionResult.confidence),
+            selectedHints,
           ),
+          selectedHints,
         );
         partialData.product_name = merged.product_name;
         partialData.detected_materials = merged.detected_materials;

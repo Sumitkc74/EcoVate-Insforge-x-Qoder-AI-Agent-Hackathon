@@ -118,6 +118,29 @@ export function selectVisionHints(
   };
 }
 
+// The vision read can name only the label material (paper on a
+// steel soup can). When the packaging type is a can and a hint
+// names the metal body, add it: the body is the packaging, the
+// label is not the whole item.
+export function withPackagingBodyMaterial(
+  vision: VisionRead,
+  hints: VisionHints,
+): VisionRead {
+  if (vision.packaging_type.trim().toLowerCase() !== 'can') return vision;
+  const hasMetal = vision.detected_materials.some((m) =>
+    /^(steel|aluminum)$/i.test(m.trim()),
+  );
+  if (hasMetal) return vision;
+  const hintMetal = (hints.detected_materials || []).find((m) =>
+    /^(steel|aluminum)$/i.test(m.trim()),
+  );
+  if (!hintMetal) return vision;
+  return {
+    ...vision,
+    detected_materials: [...vision.detected_materials, hintMetal],
+  };
+}
+
 export function mergeVisionWithHints(
   vision: VisionRead,
   hints: VisionHints,
