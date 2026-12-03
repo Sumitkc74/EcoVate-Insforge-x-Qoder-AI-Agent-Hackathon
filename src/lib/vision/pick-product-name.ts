@@ -63,7 +63,16 @@ export function pickProductNameFromLabel(labelText: string): string {
     (line) =>
       looksLikeWords(line) &&
       !/[@®»]/.test(line) &&
-      !/\d\s*%/.test(line),
+      !/\d\s*%/.test(line) &&
+      // Short-word garble ("Pewee al") averages under 4 letters
+      // per word; real names ("Whole Milk", "Tomato Soup") do not.
+      (() => {
+        const words: string[] = line.match(/[a-z]+/gi) || [];
+        return (
+          words.length > 0 &&
+          words.reduce((sum: number, word: string) => sum + word.length, 0) / words.length >= 4
+        );
+      })(),
   );
   return productLine ? productLine.slice(0, 40) : '';
 }

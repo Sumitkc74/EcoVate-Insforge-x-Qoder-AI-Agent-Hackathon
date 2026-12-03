@@ -214,6 +214,11 @@ export function ideaFeasibilityReasons(
   ) {
     reasons.push('A step claims a vague repair or adjustment that does not work as described.');
   }
+  if (
+    has(stepText, /\b(?:run|slide|drag)\b[^.]{0,40}\bfinger\b[^.]{0,60}\b(?:sharp|edge|rim)\b/)
+  ) {
+    reasons.push('A step tells the user to test a possibly sharp edge with a finger.');
+  }
   // Carton shapes vary (gable-top, brick, juice box): a usable
   // center crease, side flaps, gable top, or spout cannot be
   // assumed from the packaging type alone. Shape-adaptive steps
