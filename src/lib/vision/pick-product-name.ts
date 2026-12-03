@@ -54,6 +54,16 @@ export function pickProductNameFromLabel(labelText: string): string {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
-  const productLine = lines.find((line) => looksLikeWords(line));
+  // A product name is stricter than readable label text: OCR
+  // garble like "Pasteurized » 35% Fat - Keep Refiger@®d" passes
+  // the letters ratio but is not a name. Reject lines carrying
+  // OCR symbol noise or a percentage claim; vision reads the
+  // real name on Analyze instead.
+  const productLine = lines.find(
+    (line) =>
+      looksLikeWords(line) &&
+      !/[@®»]/.test(line) &&
+      !/\d\s*%/.test(line),
+  );
   return productLine ? productLine.slice(0, 40) : '';
 }

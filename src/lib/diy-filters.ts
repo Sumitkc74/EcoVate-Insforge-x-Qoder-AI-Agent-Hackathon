@@ -69,6 +69,9 @@ export function constraintsPromptNote(filters: DiyFilters): string {
   if (filters.noCutting) {
     lines.push('No cutting tools: no scissors, knife, cutter, saw, or blade in tools_needed — but do list any other tools the project needs, so the tools list is not left empty. The steps must not require cutting the packaging either: only suggest projects that work without cutting it open.');
   }
+  if (filters.noExtraSupplies && filters.noCutting) {
+    lines.push('If no constructed project fits, return a simple use-as-is project instead of nothing: rinse and dry the packaging, stand or place it as it is, and use its existing opening or shape as an organizer or holder. Steps must stay physically actionable — no vague repair or adjustment claims.');
+  }
   if (lines.length === 0) return '';
   return ` The user only wants ideas that fit what they have:\n${lines.map((line) => `- ${line}`).join('\n')}`;
 }
