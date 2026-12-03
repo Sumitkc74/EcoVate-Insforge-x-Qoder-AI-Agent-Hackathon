@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson, createGuestSession, readAnonSession } from '@/lib/auth/client-auth';
 import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/vision/image-resize';
 import { pickProductNameFromLabel, hasReadableLabelText, readableLabelLines } from '@/lib/vision/pick-product-name';
+import { buildScanDetailsPayload } from '@/lib/scan-details';
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
 import UserMenu from '@/components/UserMenu';
 
@@ -617,16 +618,21 @@ export default function ScanPage() {
       // Call the scan API. The session token goes in the header — the
       // user id and profile fields are never sent in the body anymore;
       // the server takes the identity from the validated token.
-      // Hints from the on-device auto-check (OCR + shape + material
-      // guess) always travel: the coordinator merges them into vague
-      // vision answers and falls back to them outright when vision
-      // fails. They used to ride along only with the manual details,
-      // so on a labelless bottle the guess ran, filled the form, and
-      // was then dropped — vision ran with no hints at all. Only the
-      // product name + packaging type stay gated on both being
-      // filled: sending those is what skips vision entirely, and a
-      // guessed type is not a user-confirmed one.
-      const manualReady = productName.trim() !== '' && packagingType !== '';
+      // Automatic readings are hints, not user-confirmed details:
+      // only fields the user actually edited travel as manual
+      // details (those skip vision and get detail-checked).
+      // Auto-filled fields travel as hints the vision read can
+      // override — sending them as manual made the recheck reject
+      // a carton for disagreeing with its own auto-read "Bottle".
+      const details = buildScanDetailsPayload(
+        {
+          productName,
+          packagingType,
+          materials: materialsText.split(',').map((m) => m.trim()).filter(Boolean),
+          labelText: hasReadableLabelText(ocrText) ? ocrText.trim() : '',
+        },
+        manualEditedRef.current,
+      );
       const response = await authedFetch('/api/scan', {
         method: 'POST',
         headers: {
@@ -635,18 +641,14 @@ export default function ScanPage() {
         signal: controller.signal,
         body: JSON.stringify({
           image: base64Image,
-          materials: materialsText.split(',').map((m) => m.trim()).filter(Boolean),
-          // Text read from the image by the free OCR step, shown
-          // on the results page as the scan's label text — but
-          // only when it reads like real words. Unreadable labels
-          // come back as garbled symbols; sending those puts
-          // garbage in the stored label text and in the results
-          // URL, so they are dropped instead.
-          ...(hasReadableLabelText(ocrText) ? { label_text: ocrText.trim() } : {}),
-          ...(manualReady ? {
-            product_name: productName.trim(),
-            packaging_type: packagingType,
-          } : {}),
+          materials: details.manual.materials,
+          ...(details.manual.product_name
+            ? { product_name: details.manual.product_name }
+            : {}),
+          ...(details.manual.packaging_type
+            ? { packaging_type: details.manual.packaging_type }
+            : {}),
+          hints: details.hints,
         }),
       });
 

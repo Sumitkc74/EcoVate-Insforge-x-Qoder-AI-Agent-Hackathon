@@ -96,6 +96,28 @@ export function downgradeLowConfidenceVision(
   };
 }
 
+// Which hints may fill a vision read. User-entered hints always
+// may. Automatic hints (OCR/shape/material guess) may only fill
+// vague fields of a confident read: when vision itself is unsure
+// (blurry/indistinct), an automatic guess must not resurrect a
+// confident material the vision read just declined to claim.
+export function selectVisionHints(
+  userHints: VisionHints,
+  autoHints: VisionHints,
+  confidence: number,
+): VisionHints {
+  if (confidence < SECOND_OPINION_CONFIDENCE) return userHints;
+  return {
+    product_name: userHints.product_name || autoHints.product_name,
+    packaging_type: userHints.packaging_type || autoHints.packaging_type,
+    detected_materials:
+      userHints.detected_materials && userHints.detected_materials.length > 0
+        ? userHints.detected_materials
+        : autoHints.detected_materials,
+    label_text: userHints.label_text || autoHints.label_text,
+  };
+}
+
 export function mergeVisionWithHints(
   vision: VisionRead,
   hints: VisionHints,

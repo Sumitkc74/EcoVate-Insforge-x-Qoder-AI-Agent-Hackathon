@@ -216,7 +216,7 @@ export async function POST(request: NextRequest) {
             {
               parts: [
                 {
-                  text: `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: glass, PET plastic, HDPE plastic, aluminum, steel, cardboard, paper, mixed plastic. Also guess the packaging type, choosing only from: bottle, jar, can, box, bag, carton, wrapper, container.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If you cannot tell a field from appearance alone, use "unknown" for it.`,
+                  text: `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: glass, PET plastic, HDPE plastic, aluminum, steel, cardboard, paper, mixed plastic. Also guess the packaging type, choosing only from: bottle, jar, can, box, bag, carton, wrapper, container.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If the image is blurry or indistinct so a field cannot be identified reliably, use "unknown" for it instead of guessing from shape or colour alone.`,
                 },
                 { inlineData: { mimeType, data: base64 } },
               ],

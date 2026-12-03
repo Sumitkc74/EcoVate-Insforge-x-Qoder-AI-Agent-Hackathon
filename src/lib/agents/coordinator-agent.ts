@@ -11,7 +11,7 @@
 
 import { runVisionAgent } from './vision-agent';
 import { runResearchAgent } from './research-agent';
-import { downgradeLowConfidenceVision, mergeVisionWithHints } from '../vision/vision-merge';
+import { downgradeLowConfidenceVision, mergeVisionWithHints, selectVisionHints, type VisionHints } from '../vision/vision-merge';
 import type { ScanResult } from '../data/supabase';
 
 export interface CoordinatorResult {
@@ -28,6 +28,9 @@ export interface ManualScanInput {
   detected_materials?: string[];
   // Text read from the image by the free on-device OCR step.
   label_text?: string;
+  // Automatic readings (OCR/shape/material guess). Hints only:
+  // they never skip vision and never override an unsure read.
+  hints?: VisionHints;
 }
 
 // The coordinator's real stages, reported to the caller as they
@@ -104,11 +107,16 @@ export async function runCoordinatorAgent(
         // on-device results (label text, detected shape, material
         // guess) the caller sent as hints can still build a usable
         // scan. Only fail outright when there are no hints at all.
+        const autoHints = manual?.hints;
         const hasHints =
           manualProduct ||
           manualPackaging ||
           manualMaterials.length > 0 ||
-          manual?.label_text?.trim();
+          manual?.label_text?.trim() ||
+          autoHints?.product_name ||
+          autoHints?.packaging_type ||
+          (autoHints?.detected_materials?.length ?? 0) > 0 ||
+          autoHints?.label_text?.trim();
         if (!hasHints) {
           errors.push(`Vision Agent failed: ${visionError?.message || 'Unknown error'}`);
           return {
@@ -120,29 +128,42 @@ export async function runCoordinatorAgent(
         errors.push(
           `Vision Agent failed (${visionError?.message || 'Unknown error'}), using on-device results instead.`,
         );
-        partialData.product_name = manualProduct || 'Unknown';
-        partialData.packaging_type = manualPackaging || 'unknown';
+        partialData.product_name =
+          manualProduct || autoHints?.product_name || 'Unknown';
+        partialData.packaging_type =
+          manualPackaging || autoHints?.packaging_type || 'unknown';
         if (manualMaterials.length > 0) {
           partialData.detected_materials = manualMaterials;
+        } else if ((autoHints?.detected_materials?.length ?? 0) > 0) {
+          partialData.detected_materials = autoHints!.detected_materials;
+          // An automatic guess with vision down is not a
+          // determination: keep the material flagged unknown so
+          // no confident score is derived from the guess alone.
+          materialUnknown = true;
         } else {
           partialData.detected_materials = ['mixed plastic'];
           materialUnknown = true;
         }
-        partialData.label_text = manual?.label_text?.trim()
-          ? manual.label_text.trim()
-          : 'Read on-device (AI vision unavailable)';
+        partialData.label_text =
+          manual?.label_text?.trim() || autoHints?.label_text?.trim()
+            ? (manual?.label_text?.trim() || autoHints?.label_text?.trim())!
+            : 'Read on-device (AI vision unavailable)';
       } else {
         // Vision stays the authority when it is specific; the
         // on-device results only fill in where its answer is vague
         // ("Unknown", just "plastic").
         const merged = mergeVisionWithHints(
           downgradeLowConfidenceVision(visionResult, visionResult.confidence),
-          {
-            product_name: manualProduct,
-            packaging_type: manualPackaging,
-            detected_materials: manualMaterials,
-            label_text: manual?.label_text,
-          },
+          selectVisionHints(
+            {
+              product_name: manualProduct,
+              packaging_type: manualPackaging,
+              detected_materials: manualMaterials,
+              label_text: manual?.label_text,
+            },
+            manual?.hints ?? {},
+            visionResult.confidence,
+          ),
         );
         partialData.product_name = merged.product_name;
         partialData.detected_materials = merged.detected_materials;

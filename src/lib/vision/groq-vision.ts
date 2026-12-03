@@ -219,7 +219,7 @@ export async function guessMaterialAndPackagingWithGroq(
   // those photos. "unknown" for either field means that field was
   // not guessable, not that the whole guess failed.
   const parsed = await callGroqVision(
-    `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: ${materials.join(', ')}. Also guess the packaging type, choosing only from: ${packagingTypes.join(', ')}.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only: {"material": "<one of the list, or unknown>", "packaging_type": "<one of the list, or unknown>", "reason": "<short reason>"}.`,
+    `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: ${materials.join(', ')}. Also guess the packaging type, choosing only from: ${packagingTypes.join(', ')}.${shapeGuessPromptNote(shapeGuess)} If the image is blurry or indistinct so the material or packaging cannot be identified reliably, use "unknown" for that field instead of guessing from shape or colour alone. Reply with a JSON object only: {"material": "<one of the list, or unknown>", "packaging_type": "<one of the list, or unknown>", "reason": "<short reason>"}.`,
     imageDataUrl,
     25000,
     0,

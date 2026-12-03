@@ -189,11 +189,35 @@ export async function POST(request: NextRequest) {
       : typeof body.materials === 'string'
         ? body.materials.split(',').map((m: string) => m.trim()).filter(Boolean)
         : [];
+    const rawHints =
+      body.hints && typeof body.hints === 'object'
+        ? (body.hints as Record<string, unknown>)
+        : {};
+    const hintMaterials = Array.isArray(rawHints.materials)
+      ? rawHints.materials.filter(
+          (m): m is string => typeof m === 'string' && m.trim() !== '',
+        )
+      : [];
     const manual = {
       product_name: typeof body.product_name === 'string' ? body.product_name : undefined,
       packaging_type: typeof body.packaging_type === 'string' ? body.packaging_type : undefined,
       detected_materials: manualMaterials,
       label_text: typeof body.label_text === 'string' ? body.label_text : undefined,
+      hints: {
+        product_name:
+          typeof rawHints.product_name === 'string'
+            ? rawHints.product_name
+            : undefined,
+        packaging_type:
+          typeof rawHints.packaging_type === 'string'
+            ? rawHints.packaging_type
+            : undefined,
+        detected_materials: hintMaterials,
+        label_text:
+          typeof rawHints.label_text === 'string'
+            ? rawHints.label_text
+            : undefined,
+      },
     };
 
     // Shared time budget for the whole scan: 50s of the route's 60s
