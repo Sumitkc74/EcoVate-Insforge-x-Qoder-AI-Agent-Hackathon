@@ -10,6 +10,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { getScanDiyState, buildVerifyUrl, buildProjectUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
+import { scanSourceLabel } from '@/lib/scan-source';
 import ConfirmModal from '@/components/ConfirmModal';
 import {
   deleteButtonClass,
@@ -38,6 +39,7 @@ interface Scan {
   // is a failed scan — no points, no DIY ideas, no CO2 figures —
   // and History shows it with a Retry action instead of Add DIY.
   scan_error?: string | null;
+  scan_source?: string | null;
 }
 
 interface UserAction {
@@ -830,6 +832,11 @@ export default function HistoryPage() {
                         </span>
                       </div>
                       <p className="text-sm text-gray-500 capitalize">{scan.materials?.join(', ') || 'Unknown materials'}</p>
+                      {scanSourceLabel(scan.scan_source) && (
+                        <span className="inline-block mt-1 text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">
+                          {scanSourceLabel(scan.scan_source)}
+                        </span>
+                      )}
                       <div className="flex items-center mt-2 space-x-3">
                         {scan.carbon_footprint !== null && (
                           <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded">

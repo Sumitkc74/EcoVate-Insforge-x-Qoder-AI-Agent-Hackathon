@@ -422,6 +422,9 @@ export async function POST(request: NextRequest) {
       recyclability_score: researchValue(coordinatorResult.data!.recyclability_score),
       image_url: imageUrl,
       diy_ideas: coordinatorResult.data!.diy_ideas || [],
+      ...(coordinatorResult.data!.scan_source
+        ? { scan_source: coordinatorResult.data!.scan_source }
+        : {}),
     };
 
     let scanId: string | null = null;
@@ -433,10 +436,10 @@ export async function POST(request: NextRequest) {
         .select()
         .single();
 
-      if (dbError && /diy_ideas|42703/.test(
+      if (dbError && /diy_ideas|scan_source|42703/.test(
         `${(dbError as { code?: string }).code || ''} ${(dbError as { message?: string }).message || ''}`,
       )) {
-        const { diy_ideas: _dropped, ...fallbackData } = scanData;
+        const { diy_ideas: _dropped, scan_source: _droppedSource, ...fallbackData } = scanData;
         ({ data: scanRecord, error: dbError } = await serverDb
           .from('scans')
           .insert([fallbackData])

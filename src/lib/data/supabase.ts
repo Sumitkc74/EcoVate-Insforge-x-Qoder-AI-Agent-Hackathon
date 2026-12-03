@@ -231,6 +231,9 @@ export interface ScanResult {
   // the fallback as a confident reading. Scan-time only — it is not
   // stored on the scan row.
   material_unknown?: boolean;
+  // How the details were obtained: manual entry, AI vision, or
+  // the on-device reading when vision failed. Shown as a tag.
+  scan_source?: 'manual' | 'ai_vision' | 'on_device';
   // Null when the research step failed: there is no figure, and the
   // results page says so instead of showing a fabricated 0.
   carbon_footprint_kg: number | null;

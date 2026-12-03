@@ -11,6 +11,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
+import { scanSourceLabel } from '@/lib/scan-source';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
@@ -515,6 +516,11 @@ function ResultsContent() {
         <div className="bg-white rounded-2xl shadow-lg p-6 mb-6">
           <h1 className="text-xl font-bold text-gray-900 mb-1">{displayScanName(scanData.product_name, scanData.packaging_type)}</h1>
           <p className="text-gray-500 capitalize">{scanData.packaging_type}</p>
+          {scanSourceLabel(scanData.scan_source) && (
+            <span className="inline-block mt-2 text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">
+              {scanSourceLabel(scanData.scan_source)}
+            </span>
+          )}
         </div>
 
         {/* Tabs */}

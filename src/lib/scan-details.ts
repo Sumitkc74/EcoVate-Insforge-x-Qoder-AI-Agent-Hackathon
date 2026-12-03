@@ -31,6 +31,28 @@ export interface ScanDetailsPayload {
   };
 }
 
+// One-tap manual recovery after a vision failure: the user
+// confirms the details already on the form (auto-filled or
+// edited) instead of retyping them. A blank product name falls
+// back to the generic packaging label — the user is confirming
+// it, so it is their detail, not an invented brand. Packaging
+// type is required; materials may stay empty (unknown).
+export function manualFallbackDetails(
+  fields: ScanDetailFields,
+): ScanDetailFields | null {
+  const packaging = fields.packagingType.trim();
+  if (!packaging) return null;
+  const product =
+    fields.productName.trim() ||
+    packaging.charAt(0).toUpperCase() + packaging.slice(1);
+  return {
+    productName: product,
+    packagingType: packaging,
+    materials: fields.materials.map((m) => m.trim()).filter(Boolean),
+    labelText: fields.labelText,
+  };
+}
+
 export function buildScanDetailsPayload(
   fields: ScanDetailFields,
   edited: ReadonlySet<string>,

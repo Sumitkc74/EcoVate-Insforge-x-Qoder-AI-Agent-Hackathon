@@ -215,21 +215,37 @@ export async function POST(request: NextRequest) {
     // moved to now so it reads as a fresh scan in History. The
     // update only touches a row that is still failed, so two retries
     // racing each other cannot both log a 'scanned' action below.
-    const { data: updatedRows, error: updateError } = await serverDb
+    const updatePayload: Record<string, unknown> = {
+      product_name: coordinatorResult.data!.product_name,
+      materials: coordinatorResult.data!.detected_materials,
+      carbon_footprint: researchValue(coordinatorResult.data!.carbon_footprint_kg),
+      recyclability_score: researchValue(coordinatorResult.data!.recyclability_score),
+      diy_ideas: coordinatorResult.data!.diy_ideas || [],
+      ...(coordinatorResult.data!.scan_source
+        ? { scan_source: coordinatorResult.data!.scan_source }
+        : {}),
+      scan_error: null,
+      created_at: new Date().toISOString(),
+    };
+    let { data: updatedRows, error: updateError } = await serverDb
       .from('scans')
-      .update({
-        product_name: coordinatorResult.data!.product_name,
-        materials: coordinatorResult.data!.detected_materials,
-        carbon_footprint: researchValue(coordinatorResult.data!.carbon_footprint_kg),
-        recyclability_score: researchValue(coordinatorResult.data!.recyclability_score),
-        diy_ideas: coordinatorResult.data!.diy_ideas || [],
-        scan_error: null,
-        created_at: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq('id', scanId)
       .eq('user_id', userId)
       .not('scan_error', 'is', null)
       .select('id');
+    if (updateError && /scan_source|42703/.test(
+      `${(updateError as { code?: string }).code || ''} ${(updateError as { message?: string }).message || ''}`,
+    )) {
+      const { scan_source: _droppedSource, ...fallbackPayload } = updatePayload;
+      ({ data: updatedRows, error: updateError } = await serverDb
+        .from('scans')
+        .update(fallbackPayload)
+        .eq('id', scanId)
+        .eq('user_id', userId)
+        .not('scan_error', 'is', null)
+        .select('id'));
+    }
     if (updateError) {
       console.error('Scan retry: could not save the retried scan:', updateError);
       return NextResponse.json(

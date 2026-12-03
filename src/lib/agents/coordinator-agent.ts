@@ -83,6 +83,7 @@ export async function runCoordinatorAgent(
 
     if (manualProduct && manualPackaging) {
       console.log('Coordinator: Skipping Vision Agent, using manual details...');
+      partialData.scan_source = 'manual';
       partialData.product_name = manualProduct;
       partialData.packaging_type = manualPackaging;
       if (manualMaterials.length > 0) {
@@ -128,6 +129,7 @@ export async function runCoordinatorAgent(
         errors.push(
           `Vision Agent failed (${visionError?.message || 'Unknown error'}), using on-device results instead.`,
         );
+        partialData.scan_source = 'on_device';
         partialData.product_name =
           manualProduct || autoHints?.product_name || 'Unknown';
         partialData.packaging_type =
@@ -169,6 +171,7 @@ export async function runCoordinatorAgent(
           ),
           selectedHints,
         );
+        partialData.scan_source = 'ai_vision';
         partialData.product_name = merged.product_name;
         partialData.detected_materials = merged.detected_materials;
         partialData.label_text = merged.label_text;

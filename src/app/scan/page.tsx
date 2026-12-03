@@ -11,7 +11,7 @@ import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson, createGuestSession, readAnonSession } from '@/lib/auth/client-auth';
 import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/vision/image-resize';
 import { pickProductNameFromLabel, hasReadableLabelText, readableLabelLines } from '@/lib/vision/pick-product-name';
-import { buildScanDetailsPayload } from '@/lib/scan-details';
+import { buildScanDetailsPayload, manualFallbackDetails, type ScanDetailFields } from '@/lib/scan-details';
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
 import UserMenu from '@/components/UserMenu';
 
@@ -571,7 +571,7 @@ export default function ScanPage() {
   }, [previewImage, selectedFile, consentReady, runAutoCheck]);
 
   // Submit scan
-  const handleScan = useCallback(async () => {
+  const handleScan = useCallback(async (confirmedDetails?: ScanDetailFields) => {
     if (!selectedFile) {
       setError('Please select or capture an image first');
       return;
@@ -625,13 +625,15 @@ export default function ScanPage() {
       // override — sending them as manual made the recheck reject
       // a carton for disagreeing with its own auto-read "Bottle".
       const details = buildScanDetailsPayload(
-        {
+        confirmedDetails ?? {
           productName,
           packagingType,
           materials: materialsText.split(',').map((m) => m.trim()).filter(Boolean),
           labelText: hasReadableLabelText(ocrText) ? ocrText.trim() : '',
         },
-        manualEditedRef.current,
+        confirmedDetails
+          ? new Set(['product', 'packaging', 'materials'])
+          : manualEditedRef.current,
       );
       const response = await authedFetch('/api/scan', {
         method: 'POST',
@@ -749,6 +751,25 @@ export default function ScanPage() {
       clearTimeout(timeoutId);
     }
   }, [selectedFile, router, productName, packagingType, materialsText, ocrText]);
+
+  // One-tap manual recovery: confirm the details already on the
+  // form and re-run without vision. The user can still edit the
+  // fields below first; confirming makes them manual details.
+  const fallbackDetails = manualFallbackDetails({
+    productName,
+    packagingType,
+    materials: materialsText.split(',').map((m) => m.trim()).filter(Boolean),
+    labelText: hasReadableLabelText(ocrText) ? ocrText.trim() : '',
+  });
+  const visionFailed = Boolean(
+    error && /vision is unavailable|both failed/i.test(error),
+  );
+  const handleManualFallback = useCallback(() => {
+    if (!fallbackDetails) return;
+    manualEditedRef.current = new Set(['product', 'packaging', 'materials']);
+    setProductName(fallbackDetails.productName);
+    void handleScan(fallbackDetails);
+  }, [fallbackDetails, handleScan]);
 
   // Recovery for a dead session: start a fresh guest session in
   // place, keeping the name the guest already had, then re-run the
@@ -935,10 +956,28 @@ export default function ScanPage() {
                     </>
                   ) : (
                     <>
+                      {scanFailed && visionFailed && fallbackDetails && (
+                        <>
+                          <p className="mt-2 text-sm text-red-700">
+                            Continue with these details instead: {fallbackDetails.productName} · {fallbackDetails.packagingType}
+                            {fallbackDetails.materials.length > 0
+                              ? ` · ${fallbackDetails.materials.join(', ')}`
+                              : ''}
+                            . You can edit them below first if anything is wrong.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleManualFallback}
+                            className={`${primaryButtonClass} mt-2 w-full justify-center`}
+                          >
+                            Continue with these details
+                          </button>
+                        </>
+                      )}
                       {scanFailed && (
                         <button
                           type="button"
-                          onClick={handleScan}
+                          onClick={() => void handleScan()}
                           className={`${primaryButtonClass} mt-2 w-full justify-center`}
                         >
                           {retryIcon}
@@ -1086,7 +1125,7 @@ export default function ScanPage() {
                 </label>
               </div>
               <button
-                onClick={handleScan}
+                onClick={() => void handleScan()}
                 disabled={!photoConsent || (isGuest !== false && !ageConfirmed)}
                 className="w-full bg-gradient-to-r from-green-700 to-emerald-700 hover:from-green-700 hover:to-emerald-800 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200 shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
               >
