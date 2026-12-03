@@ -20,6 +20,7 @@
 import { analyzePackagingWithGroq } from './groq-vision';
 import { mergeVisionWithHints, isVagueVision } from './vision-merge';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
+import { RETRY_DELAY_MS, shouldRetryAfterFailure } from './retry-policy';
 
 export interface FreeVisionResult {
   product_name: string;
@@ -85,7 +86,7 @@ Respond ONLY with a JSON object in this exact format:
   "confidence": number between 0-1
 }
 
-Set confidence to reflect your least certain field. If any information is unclear, make your best estimate and set confidence accordingly.`;
+Set confidence to your confidence in the packaging type and detected materials only (an unreadable brand name alone does not lower it). If the image is blurry, indistinct, too small, or occluded so the packaging type or material cannot be identified reliably, do not guess from shape or colour alone: return product_name "Unknown", detected_materials [], label_text "", packaging_type "unknown", and confidence 0.4 or lower.`;
 
 // Validate + normalize a model's reply. Returns null when the reply
 // is unusable (not JSON, or missing the product name). The packaging
@@ -243,9 +244,23 @@ export async function analyzePackagingWithFreeVision(
         SECOND_OPINION_TIMEOUT_MS,
         Math.max(5000, remainingMs() - 5000),
       );
-  const groq = normalizeVision(
+  const groqStarted = Date.now();
+  let groq = normalizeVision(
     await analyzePackagingWithGroq(imageDataUrl, groqTimeout),
   );
+  // Groq first attempts fail transiently often enough that a
+  // manual retry usually succeeds (lined carton and metal can
+  // both failed first attempt in QA). Retry once automatically
+  // when the shared deadline still has room.
+  if (!groq && shouldRetryAfterFailure(Date.now() - groqStarted, remainingMs())) {
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    groq = normalizeVision(
+      await analyzePackagingWithGroq(
+        imageDataUrl,
+        Math.min(25000, Math.max(5000, remainingMs() - 5000)),
+      ),
+    );
+  }
   if (groq) {
     const merged = mergeVisionWithHints(groq, gemini ?? {});
     // The merged answer is only as confident as its weakest source:

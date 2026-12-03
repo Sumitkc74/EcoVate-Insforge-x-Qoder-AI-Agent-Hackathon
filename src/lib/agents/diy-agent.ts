@@ -24,6 +24,7 @@ import { generateIdeasWithGroq, generatePhotoTipsForIdeas } from '../vision/groq
 import { constraintsPromptNote, NO_FILTERS, stepRequiredItems, withEffectiveRequirements, type DiyFilters } from '../diy-filters';
 import { filterFeasibleIdeas } from '../diy-feasibility';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vision/gemini-backoff';
+import { RETRY_DELAY_MS, shouldRetryAfterFailure } from '../vision/retry-policy';
 import type { DIYIdea } from '../data/supabase';
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
@@ -281,19 +282,41 @@ export async function runDIYAgent(
     }
 
     // Up to 25s for the Groq ideas call, clamped to the shared
-    // budget so a slow call still ends inside the scan deadline.
-    const groqIdeas = validateIdeas(
-      await generateIdeasWithGroq(
+    // budget so a slow call still ends inside the deadline.
+    // Groq first attempts fail transiently (and a first batch can
+    // come back all-infeasible), so retry once automatically when
+    // the budget allows instead of showing no project cards.
+    let groqIdeas: DIYIdea[] | null = null;
+    let sawGroqAnswer = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const attemptStarted = Date.now();
+      const attemptIdeas = validateIdeas(
+        await generateIdeasWithGroq(
+          packagingType,
+          detectedMaterials,
+          Math.min(25000, Math.max(5000, remainingMs() - 5000)),
+          constraints,
+        ),
         packagingType,
         detectedMaterials,
-        Math.min(25000, Math.max(5000, remainingMs() - 5000)),
-        constraints,
-      ),
-      packagingType,
-      detectedMaterials,
-    );
+      );
+      if (attemptIdeas !== null) sawGroqAnswer = true;
+      if (attemptIdeas && attemptIdeas.length > 0) {
+        groqIdeas = attemptIdeas;
+        break;
+      }
+      if (
+        attempt === 0 &&
+        shouldRetryAfterFailure(Date.now() - attemptStarted, remainingMs())
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+        continue;
+      }
+      groqIdeas = attemptIdeas;
+      break;
+    }
     if (groqIdeas && groqIdeas.length > 0) return { ideas: groqIdeas, error: null };
-    if (geminiIdeas !== null || groqIdeas !== null) {
+    if (geminiIdeas !== null || sawGroqAnswer) {
       throw new Error('DIY generation produced no feasible ideas for this packaging');
     }
 

@@ -262,7 +262,7 @@ Respond ONLY with a JSON object in this exact format:
   "confidence": number between 0-1
 }
 
-Set confidence to reflect your least certain field. If any information is unclear, make your best estimate and set confidence accordingly.`,
+Set confidence to your confidence in the packaging type and detected materials only (an unreadable brand name alone does not lower it). If the image is blurry, indistinct, too small, or occluded so the packaging type or material cannot be identified reliably, do not guess from shape or colour alone: return product_name "Unknown", detected_materials [], label_text "", packaging_type "unknown", and confidence 0.4 or lower.`,
     imageDataUrl,
     timeoutMs,
   );

@@ -336,7 +336,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], undefined, constraints);
+    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints);
 
     // A failed generation never returns template ideas: there is
     // no fallback set anymore. On a refresh, return an error

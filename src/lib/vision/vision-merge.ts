@@ -77,6 +77,25 @@ export function isVagueVision(result: {
   );
 }
 
+// A low-confidence specific read is still a guess: a blurry,
+// indistinct package confidently called a cardboard box would
+// otherwise flow through as certain material + recycling
+// guidance. Below the second-opinion threshold, downgrade the
+// vision read to unknown before hints merge, so only on-device
+// or user-supplied hints can fill the fields back in.
+export function downgradeLowConfidenceVision(
+  vision: VisionRead,
+  confidence: number,
+): VisionRead {
+  if (confidence >= SECOND_OPINION_CONFIDENCE) return vision;
+  return {
+    product_name: 'Unknown',
+    detected_materials: [],
+    label_text: '',
+    packaging_type: 'unknown',
+  };
+}
+
 export function mergeVisionWithHints(
   vision: VisionRead,
   hints: VisionHints,
