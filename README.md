@@ -130,6 +130,8 @@ GEMINI_API_KEY=your_gemini_api_key
 GROQ_API_KEY=your_groq_api_key
 # Optional: override the Groq vision model (default is qwen/qwen3.8-27b)
 GROQ_VISION_MODEL=qwen/qwen3.8-27b
+# Optional: override the Gemini model (default is gemini-3.8-flash)
+GEMINI_MODEL=gemini-3.8-flash
 # Optional: needed only for the backup endpoints (GET /api/backup,
 # GET /api/backup/photos)
 BACKUP_TOKEN=a-long-random-value

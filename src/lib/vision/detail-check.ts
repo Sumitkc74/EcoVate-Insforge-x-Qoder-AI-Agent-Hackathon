@@ -17,6 +17,7 @@
 
 import { checkDetailsWithGroq } from './groq-vision';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
+import { GEMINI_MODEL } from '../gemini-model';
 
 export interface DetailCheckResult {
   matches: boolean;
@@ -35,7 +36,6 @@ export interface EnteredDetails {
 // details are accepted (the AI may be wrong about a blurry photo).
 export const DETAIL_MISMATCH_CONFIDENCE = 0.85;
 
-const GEMINI_MODEL = 'gemini-3.8-flash';
 
 // Shorter than the full vision calls (25s): the recheck is one
 // question, and the scan route still has to run the coordinator

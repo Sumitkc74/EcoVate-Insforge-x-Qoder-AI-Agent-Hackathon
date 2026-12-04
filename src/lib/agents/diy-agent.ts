@@ -24,10 +24,10 @@ import { generateIdeasWithGroq, generatePhotoTipsForIdeas } from '../vision/groq
 import { constraintsPromptNote, NO_FILTERS, stepRequiredItems, withEffectiveRequirements, type DiyFilters } from '../diy-filters';
 import { filterFeasibleIdeas } from '../diy-feasibility';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vision/gemini-backoff';
+import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from '../vision/retry-policy';
 import type { DIYIdea } from '../data/supabase';
 
-const GEMINI_MODEL = 'gemini-3.8-flash';
 
 function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS): string {
   return `

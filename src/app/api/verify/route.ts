@@ -37,6 +37,7 @@ import {
 } from '@/lib/auth/server-auth';
 import { validateChallengeToken, normalizeCode } from '@/lib/verify/verify-challenge';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
+import { GEMINI_MODEL } from '@/lib/gemini-model';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -521,7 +522,7 @@ async function runChallengeCheck(
           : []),
       ];
       const geminiResponse = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
@@ -584,7 +585,7 @@ async function runMatchCheck(
           : []),
       ];
       const geminiResponse = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },

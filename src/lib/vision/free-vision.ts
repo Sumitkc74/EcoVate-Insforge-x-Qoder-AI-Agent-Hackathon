@@ -20,6 +20,7 @@
 import { analyzePackagingWithGroq } from './groq-vision';
 import { mergeVisionWithHints, isVagueVision } from './vision-merge';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
+import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from './retry-policy';
 
 export interface FreeVisionResult {
@@ -30,7 +31,6 @@ export interface FreeVisionResult {
   confidence: number;
 }
 
-const GEMINI_MODEL = 'gemini-3.8-flash';
 
 // Shorter than the full first attempt (25s): the second opinion only
 // runs when the first read was weak, and both attempts still have to

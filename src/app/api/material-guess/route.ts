@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/vision/groq-vision';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
+import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { serverDb } from '@/lib/data/supabase';
 import {
   requireUser,
@@ -21,7 +22,7 @@ export const maxDuration = 60;
 // the browser code and never in the repo. Without a key this
 // route says so plainly instead of failing silently, so the
 // button can tell the user what setup is still missing.
-const MODEL = 'gemini-3.8-flash';
+const MODEL = GEMINI_MODEL;
 const MATERIALS = [
   'glass',
   'PET plastic',
