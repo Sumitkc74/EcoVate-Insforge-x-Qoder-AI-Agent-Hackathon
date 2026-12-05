@@ -85,6 +85,7 @@ async function checkDetailsWithGemini(
               ],
             },
           ],
+          generationConfig: { maxOutputTokens: 512 },
         }),
         signal: AbortSignal.timeout(RECHECK_TIMEOUT_MS),
       },

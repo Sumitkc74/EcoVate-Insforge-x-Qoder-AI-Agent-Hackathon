@@ -230,7 +230,7 @@ export async function POST(request: NextRequest) {
           // so the whole result flipped with it. Temperature 0 makes
           // the guess consistent; it does not make it right, so the
           // confirm-before-Analyze step stays the safety net.
-          generationConfig: { temperature: 0 },
+          generationConfig: { temperature: 0, maxOutputTokens: 256 },
         }),
         signal: AbortSignal.timeout(25000),
       },

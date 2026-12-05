@@ -117,6 +117,7 @@ async function generateIdeasWithGemini(
             contents: [{ parts: [{ text: buildPrompt(packagingType, detectedMaterials, constraints, avoidTitles) }] }],
             generationConfig: {
               temperature: 0.7,
+              maxOutputTokens: 2048,
               responseMimeType: 'application/json',
             },
           }),

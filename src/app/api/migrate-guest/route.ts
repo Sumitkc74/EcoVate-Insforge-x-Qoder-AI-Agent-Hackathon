@@ -107,12 +107,46 @@ export async function POST(request: NextRequest) {
     // The owned-supplies picks move too, so the "What do you
     // already have?" ranking survives the sign-in. Same
     // best-effort rule as the checklists above.
-    const { error: suppliesError } = await serverDb
-      .from('user_supplies')
-      .update({ user_id: googleId })
-      .eq('user_id', guestId);
-    if (suppliesError && !isMissingTableError(suppliesError)) {
-      console.error('Migrate user_supplies error:', suppliesError);
+    // One supplies row per user: a plain user_id update fails when
+    // the Google account already has picks, silently losing the
+    // guest's. Merge instead — union both lists onto the Google
+    // row, then remove the guest row.
+    try {
+      const { data: guestSupplies } = await serverDb
+        .from('user_supplies')
+        .select('supplies')
+        .eq('user_id', guestId)
+        .maybeSingle();
+      const guestPicks = Array.isArray((guestSupplies as { supplies?: unknown } | null)?.supplies)
+        ? ((guestSupplies as { supplies: unknown[] }).supplies.filter(
+            (pick): pick is string => typeof pick === 'string',
+          ))
+        : [];
+      if (guestPicks.length > 0) {
+        const { data: googleSupplies } = await serverDb
+          .from('user_supplies')
+          .select('supplies')
+          .eq('user_id', googleId)
+          .maybeSingle();
+        const googlePicks = Array.isArray((googleSupplies as { supplies?: unknown } | null)?.supplies)
+          ? ((googleSupplies as { supplies: unknown[] }).supplies.filter(
+              (pick): pick is string => typeof pick === 'string',
+            ))
+          : [];
+        const merged = [...new Set([...googlePicks, ...guestPicks])].slice(0, 100);
+        const { error: mergeError } = await serverDb.from('user_supplies').upsert({
+          user_id: googleId,
+          supplies: merged,
+          updated_at: new Date().toISOString(),
+        });
+        if (mergeError && !isMissingTableError(mergeError)) {
+          console.error('Migrate user_supplies error:', mergeError);
+        } else if (!mergeError) {
+          await serverDb.from('user_supplies').delete().eq('user_id', guestId);
+        }
+      }
+    } catch (suppliesErr) {
+      console.error('Migrate user_supplies error:', suppliesErr);
     }
     // A custom guest name carries over when the Google account never
     // picked one of its own (its row still matches its Google profile

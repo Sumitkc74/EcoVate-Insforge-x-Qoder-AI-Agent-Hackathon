@@ -168,6 +168,7 @@ async function analyzePackagingWithGemini(
               ],
             },
           ],
+          generationConfig: { maxOutputTokens: 512 },
         }),
         signal: AbortSignal.timeout(timeoutMs),
       },

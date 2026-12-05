@@ -9,7 +9,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
 import { runCoordinatorAgent } from '@/lib/agents';
+import { runResearchAgent } from '@/lib/agents/research-agent';
 import { serverDb } from '@/lib/data/supabase';
 import { uploadImage, imageUrlForDisplay } from '@/lib/data/storage';
 import { checkDetailsAgainstPhoto, DETAIL_MISMATCH_CONFIDENCE } from '@/lib/vision/detail-check';
@@ -153,6 +155,60 @@ export async function POST(request: NextRequest) {
         { error: 'That photo is too large. Please take a smaller photo and try again.' },
         { status: 413 },
       );
+    }
+
+    // Same-photo dedupe: re-scanning the identical photo returns
+    // the stored scan with no AI call and no attempt spent. Needs
+    // the one-time SQL: ALTER TABLE public.scans ADD COLUMN IF NOT
+    // EXISTS image_hash TEXT; until it exists the lookup errors
+    // and the scan runs normally.
+    const imageHash = createHash('sha256').update(base64Image).digest('hex');
+    try {
+      const { data: existing, error: dedupeError } = await serverDb
+        .from('scans')
+        .select('id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error')
+        .eq('user_id', userId)
+        .eq('image_hash', imageHash)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!dedupeError && existing && !(existing as { scan_error?: string | null }).scan_error) {
+        const row = existing as Record<string, unknown>;
+        const { data: action } = await serverDb
+          .from('user_actions')
+          .select('packaging_type')
+          .eq('scan_id', row.id as string)
+          .eq('action_type', 'scanned')
+          .maybeSingle();
+        const packagingType = (action as { packaging_type?: string } | null)?.packaging_type || 'unknown';
+        const materials = Array.isArray(row.materials) ? (row.materials as string[]) : [];
+        const research = await runResearchAgent(materials, packagingType, {
+          materialUnknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
+        });
+        return NextResponse.json({
+          success: true,
+          scanId: row.id,
+          deduped: true,
+          data: {
+            product_name: row.product_name,
+            packaging_type: packagingType,
+            detected_materials: materials,
+            label_text: '',
+            carbon_footprint_kg: row.carbon_footprint,
+            recyclability_score: row.recyclability_score,
+            estimated_weight_kg: research.result?.estimated_weight_kg ?? null,
+            material_breakdown: research.result?.material_breakdown ?? [],
+            diy_ideas: Array.isArray(row.diy_ideas) ? row.diy_ideas : [],
+            scan_source: row.scan_source ?? undefined,
+            material_unknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
+          },
+          version: SCAN_API_VERSION,
+          scanSaved: true,
+          imageUrl: await imageUrlForDisplay(typeof row.image_url === 'string' ? row.image_url : null),
+        });
+      }
+    } catch {
+      // Dedupe is an optimization: any failure runs the scan.
     }
 
     // Daily cap on scans: 30/day signed in, 2/day anonymous. Each
@@ -422,6 +478,7 @@ export async function POST(request: NextRequest) {
       recyclability_score: researchValue(coordinatorResult.data!.recyclability_score),
       image_url: imageUrl,
       diy_ideas: coordinatorResult.data!.diy_ideas || [],
+      image_hash: imageHash,
       ...(coordinatorResult.data!.scan_source
         ? { scan_source: coordinatorResult.data!.scan_source }
         : {}),
@@ -436,10 +493,10 @@ export async function POST(request: NextRequest) {
         .select()
         .single();
 
-      if (dbError && /diy_ideas|scan_source|42703/.test(
+      if (dbError && /diy_ideas|scan_source|image_hash|42703/.test(
         `${(dbError as { code?: string }).code || ''} ${(dbError as { message?: string }).message || ''}`,
       )) {
-        const { diy_ideas: _dropped, scan_source: _droppedSource, ...fallbackData } = scanData;
+        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, ...fallbackData } = scanData;
         ({ data: scanRecord, error: dbError } = await serverDb
           .from('scans')
           .insert([fallbackData])

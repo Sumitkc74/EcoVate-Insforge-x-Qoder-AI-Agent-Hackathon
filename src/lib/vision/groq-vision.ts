@@ -10,10 +10,12 @@
 
 import { matchAsk } from '../verify/verify-prompts';
 import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
+import { clearGroqBackoff, isGroqBackedOff, noteGroqRateLimit } from './groq-backoff';
 
 const GROQ_MODEL = process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 
 async function callGroqVision(prompt: string, imageDataUrl: string, timeoutMs = 25000, temperature = 0.2, secondImageDataUrl?: string): Promise<Record<string, unknown> | null> {
+  if (isGroqBackedOff()) return null;
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     // A missing key fails exactly like a rejected call from the
@@ -56,9 +58,12 @@ async function callGroqVision(prompt: string, imageDataUrl: string, timeoutMs = 
       } catch {
         // The status alone is the useful part.
       }
+      if (response.status === 429) noteGroqRateLimit();
       console.error(`Groq vision error: HTTP ${response.status} ${detail}`);
       return null;
     }
+    clearGroqBackoff();
+    clearGroqBackoff();
     const json = await response.json();
     const content = json?.choices?.[0]?.message?.content || '';
     const match = typeof content === 'string' ? content.match(/\{[\s\S]*\}/) : null;
@@ -90,6 +95,7 @@ async function callGroqText(
   timeoutMs = 15000,
   temperature = 0.7,
 ): Promise<unknown> {
+  if (isGroqBackedOff()) return null;
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     console.error('Groq text error: GROQ_API_KEY is not set');
@@ -121,9 +127,12 @@ async function callGroqText(
       } catch {
         // The status alone is the useful part.
       }
+      if (response.status === 429) noteGroqRateLimit();
       console.error(`Groq text error: HTTP ${response.status} ${detail}`);
       return null;
     }
+    clearGroqBackoff();
+    clearGroqBackoff();
     const json = await response.json();
     const content = json?.choices?.[0]?.message?.content || '';
     if (typeof content !== 'string') return null;

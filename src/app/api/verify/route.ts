@@ -531,7 +531,7 @@ async function runChallengeCheck(
             // Temperature 0: the same evidence should give the same
             // verdict — the points and feedback-only paths must not
             // disagree by sampling luck.
-            generationConfig: { temperature: 0 },
+            generationConfig: { temperature: 0, maxOutputTokens: 512 },
             contents: [{
               parts: verifyParts,
             }],
@@ -592,7 +592,7 @@ async function runMatchCheck(
           signal: AbortSignal.timeout(25000),
           body: JSON.stringify({
             // Temperature 0, as in the points path above.
-            generationConfig: { temperature: 0 },
+            generationConfig: { temperature: 0, maxOutputTokens: 512 },
             contents: [{
               parts: matchParts,
             }],
