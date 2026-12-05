@@ -93,7 +93,7 @@ export interface IdeaRequirementSource {
   steps?: string[] | null;
 }
 
-type RequirementKind = 'material' | 'tool';
+type RequirementKind = 'material' | 'tool' | 'protective' | 'held';
 
 interface RequirementPattern {
   kind: RequirementKind;
@@ -118,7 +118,11 @@ const REQUIREMENT_PATTERNS: RequirementPattern[] = [
   { kind: 'tool', source: '\\b(glue\\s+gun)\\b' },
   { kind: 'tool', source: '\\b(scissors|knife|cutter|saw|blade)\\b' },
   { kind: 'tool', source: '\\b(drill|hammer|screwdriver|pliers|wrench|paintbrush|stapler|hole\\s+punch|sandpaper)\\b' },
-  { kind: 'tool', source: '\\b(?:with|using|a|an)\\s+(?:a\\s+|an\\s+)?(ruler|marker|pen|pencil)\\b' },
+  { kind: 'tool', source: '\\b(?:with|using|a|an)\\s+(?:a\\s+|an\\s+)?(ruler|marker)\\b' },
+  { kind: 'tool', source: '\\b(tin\\s+snips|metal\\s+file|craft\\s+knife|utility\\s+knife)\\b' },
+  { kind: 'protective', source: '\\b(work\\s+gloves|gloves|safety\\s+goggles|goggles|safety\\s+glasses|dust\\s+mask|face\\s+mask|apron)\\b' },
+  { kind: 'held', source: '\\b(flameless\\s+led\\s+tea\\s?light|led\\s+tea\\s?light|tea\\s?light|candle)\\b' },
+  { kind: 'held', source: '\\b(?:place|insert|put|store|hold|holds|holding)\\b[^.]{0,40}\\b(pens|pencils|cards|utensils|toothbrush|makeup\\s+brushes|phone|tablet|book|remote|keys|coins)\\b' },
 ];
 
 interface RequirementCandidate {
@@ -217,10 +221,12 @@ function requirementCovered(label: string, listed: string[]): boolean {
 
 export function stepRequiredItems(
   idea: IdeaRequirementSource,
-): { materials: string[]; tools: string[] } {
+): { materials: string[]; tools: string[]; protective: string[]; held: string[] } {
   const listed = [...(idea.materials_needed || []), ...(idea.tools_needed || [])];
   const materials: string[] = [];
   const tools: string[] = [];
+  const protective: string[] = [];
+  const held: string[] = [];
   const seen = new Set<string>();
   for (const step of idea.steps || []) {
     for (const candidate of requirementCandidatesInStep(step)) {
@@ -229,44 +235,101 @@ export function stepRequiredItems(
       if (seen.has(key)) continue;
       seen.add(key);
       if (candidate.kind === 'material') materials.push(candidate.label);
-      else tools.push(candidate.label);
+      else if (candidate.kind === 'tool') tools.push(candidate.label);
+      else if (candidate.kind === 'protective') protective.push(candidate.label);
+      else held.push(candidate.label);
     }
   }
-  return { materials, tools };
+  return { materials, tools, protective, held };
 }
 
-function dedupeRequirements(items: string[]): string[] {
+// Generated supply lists are messy: the same item appears twice
+// or as variants ("tape" and "electrical tape"), tools land in
+// materials, protective gear counts as a supply, and items the
+// finished project merely holds (pens, a tea light) inflate the
+// construction count. Clean once, here, before filtering or
+// display: construction materials are what gets consumed or
+// incorporated; tools, protective gear, and held items are
+// shown separately and never count as construction supplies.
+export interface SupplyGroups {
+  constructionMaterials: string[];
+  tools: string[];
+  protectiveGear: string[];
+  heldItems: string[];
+}
+
+const PROTECTIVE_PATTERN =
+  /\b(?:work\s+)?gloves?\b|\bgoggles\b|\bsafety\s+glasses\b|\b(?:dust|face)\s+mask\b|\bapron\b|\bear\s+protection\b/;
+const TOOL_PATTERN =
+  /\b(?:scissors|knife|cutter|saw|blade|tin\s+snips|snips|drill|hammer|screwdriver|pliers|wrench|paintbrush|stapler|hole\s+punch|sandpaper|glue\s+gun|ruler|marker|metal\s+file|file|sewing\s+needle|needle|crochet\s+hook)\b/;
+const HELD_PATTERN =
+  /\b(?:flameless\s+)?(?:led\s+)?tea\s?light\b|\bcandle\b|\bpens?\b|\bpencils?\b|\bcards?\b|\butensils?\b|\btoothbrush\b|\bmakeup\s+brushes\b|\bphone\b|\btablet\b|\bbook\b|\bremote\b|\bkeys\b|\bcoins\b/;
+
+// Variants of one requirement count once. Targeted canonical
+// forms for the duplicates generation actually produces; other
+// items canonicalize to their normalized text.
+function canonicalSupply(value: string): string {
+  const normalized = normalizeSupply(value).replace(/\s+/g, ' ');
+  if (/\btea\s?light\b/.test(normalized)) return 'tea light';
+  if (/\bgloves?\b/.test(normalized)) return 'gloves';
+  if (/\btape\b/.test(normalized)) return 'tape';
+  if (/\bglue\b/.test(normalized) && !/\bglue\s+gun\b/.test(normalized)) return 'glue';
+  if (/\bsnips\b/.test(normalized)) return 'tin snips';
+  if (/\bpaint\b/.test(normalized) && !/\bpaintbrush\b/.test(normalized)) return 'paint';
+  return normalized;
+}
+
+function classifySupply(item: string): keyof SupplyGroups {
+  const normalized = normalizeSupply(item);
+  if (PROTECTIVE_PATTERN.test(normalized)) return 'protectiveGear';
+  if (HELD_PATTERN.test(normalized)) return 'heldItems';
+  if (TOOL_PATTERN.test(normalized)) return 'tools';
+  return 'constructionMaterials';
+}
+
+export function supplyGroups(idea: IdeaRequirementSource): SupplyGroups {
+  const stepItems = stepRequiredItems(idea);
+  const groups: SupplyGroups = {
+    constructionMaterials: [],
+    tools: [],
+    protectiveGear: [],
+    heldItems: [],
+  };
   const seen = new Set<string>();
-  const deduped: string[] = [];
-  for (const item of items) {
+  const add = (item: string, forced?: keyof SupplyGroups) => {
     const trimmed = item.trim();
-    const key = normalizeSupply(trimmed);
-    if (!key || seen.has(key)) continue;
+    const key = canonicalSupply(trimmed);
+    if (!key || seen.has(key)) return;
     seen.add(key);
-    deduped.push(trimmed);
-  }
-  return deduped;
+    groups[forced ?? classifySupply(trimmed)].push(trimmed);
+  };
+  for (const item of idea.materials_needed || []) add(item);
+  for (const item of idea.tools_needed || []) add(item);
+  for (const item of stepItems.materials) add(item, 'constructionMaterials');
+  for (const item of stepItems.tools) add(item, 'tools');
+  for (const item of stepItems.protective) add(item, 'protectiveGear');
+  for (const item of stepItems.held) add(item, 'heldItems');
+  return groups;
 }
 
 export function effectiveMaterialsNeeded(idea: IdeaRequirementSource): string[] {
-  return dedupeRequirements([
-    ...(idea.materials_needed || []),
-    ...stepRequiredItems(idea).materials,
-  ]);
+  return supplyGroups(idea).constructionMaterials;
 }
 
 export function effectiveToolsNeeded(idea: IdeaRequirementSource): string[] {
-  return dedupeRequirements([
-    ...(idea.tools_needed || []),
-    ...stepRequiredItems(idea).tools,
-  ]);
+  return supplyGroups(idea).tools;
 }
 
 export function withEffectiveRequirements<T extends IdeaRequirementSource>(idea: T): T {
+  const groups = supplyGroups(idea);
   return {
     ...idea,
-    materials_needed: effectiveMaterialsNeeded(idea),
-    tools_needed: effectiveToolsNeeded(idea),
+    // Stored lists stay two fields: construction materials in
+    // materials_needed; tools, protective gear, and held items
+    // ride in tools_needed so nothing is lost, and supplyGroups
+    // separates them again on read.
+    materials_needed: groups.constructionMaterials,
+    tools_needed: [...groups.tools, ...groups.protectiveGear, ...groups.heldItems],
   } as T;
 }
 

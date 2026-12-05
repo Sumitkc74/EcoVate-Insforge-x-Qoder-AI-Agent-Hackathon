@@ -9,7 +9,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
-import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
+import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, supplyGroups, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import { scanSourceLabel } from '@/lib/scan-source';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
@@ -903,8 +903,8 @@ function ResultsContent() {
                     </span>
 
                     <span className="block text-sm text-gray-600 mb-1">
-                      <span className="font-medium">Materials needed:</span>{' '}
-                      {(idea.materials_needed || []).length > 0 ? idea.materials_needed.join(', ') : 'None — just the packaging'}
+                      <span className="font-medium">Construction materials:</span>{' '}
+                      {supplyGroups(idea).constructionMaterials.length > 0 ? supplyGroups(idea).constructionMaterials.join(', ') : 'None — just the packaging'}
                     </span>
 
                     <span className="block text-sm text-gray-600 mb-1">
@@ -917,10 +917,22 @@ function ResultsContent() {
                     {/* Tools on their own line, apart from the supplies
                         gap below: the user can tell at a glance whether
                         they can start, without mixing the two lists. */}
-                    {(idea.tools_needed || []).length > 0 && (
+                    {supplyGroups(idea).tools.length > 0 && (
+                      <span className="block text-sm text-gray-600 mb-1">
+                        <span className="font-medium">Tools:</span>{' '}
+                        {supplyGroups(idea).tools.join(', ')}
+                      </span>
+                    )}
+                    {supplyGroups(idea).protectiveGear.length > 0 && (
+                      <span className="block text-sm text-gray-600 mb-1">
+                        <span className="font-medium">Protective gear:</span>{' '}
+                        {supplyGroups(idea).protectiveGear.join(', ')}
+                      </span>
+                    )}
+                    {supplyGroups(idea).heldItems.length > 0 && (
                       <span className="block text-sm text-gray-600 mb-3">
-                        <span className="font-medium">Tools needed:</span>{' '}
-                        {idea.tools_needed.join(', ')}
+                        <span className="font-medium">Holds:</span>{' '}
+                        {supplyGroups(idea).heldItems.join(', ')}
                       </span>
                     )}
 

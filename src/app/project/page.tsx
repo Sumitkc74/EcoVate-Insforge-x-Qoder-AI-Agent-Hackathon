@@ -21,7 +21,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { type DIYIdea } from '@/lib/data/supabase';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
-import { filtersFromSearchParams, withEffectiveRequirements } from '@/lib/diy-filters';
+import { filtersFromSearchParams, supplyGroups, withEffectiveRequirements } from '@/lib/diy-filters';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 
@@ -319,18 +319,31 @@ function ProjectContent() {
             {/* Materials */}
             <div className="bg-white rounded-2xl shadow-lg p-6">
               <h2 className="font-semibold text-gray-900 mb-3">What you need</h2>
-              {(idea.materials_needed || []).length > 0 ? (
-                <ul className="text-sm text-gray-600 space-y-1">
-                  {idea.materials_needed.map((material, idx) => (
-                    <li key={idx}>• {material}</li>
-                  ))}
-                </ul>
+              {supplyGroups(idea).constructionMaterials.length > 0 ? (
+                <>
+                  <p className="text-sm font-medium text-gray-700">Construction materials</p>
+                  <ul className="text-sm text-gray-600 space-y-1">
+                    {supplyGroups(idea).constructionMaterials.map((material, idx) => (
+                      <li key={idx}>• {material}</li>
+                    ))}
+                  </ul>
+                </>
               ) : (
-                <p className="text-sm text-gray-600">Nothing — just the packaging.</p>
+                <p className="text-sm text-gray-600">No construction materials — just the packaging.</p>
               )}
-              {(idea.tools_needed || []).length > 0 && (
+              {supplyGroups(idea).tools.length > 0 && (
                 <p className="text-sm text-gray-600 mt-2">
-                  <span className="font-medium">Tools:</span> {idea.tools_needed.join(', ')}
+                  <span className="font-medium">Tools:</span> {supplyGroups(idea).tools.join(', ')}
+                </p>
+              )}
+              {supplyGroups(idea).protectiveGear.length > 0 && (
+                <p className="text-sm text-gray-600 mt-2">
+                  <span className="font-medium">Protective gear:</span> {supplyGroups(idea).protectiveGear.join(', ')}
+                </p>
+              )}
+              {supplyGroups(idea).heldItems.length > 0 && (
+                <p className="text-sm text-gray-600 mt-2">
+                  <span className="font-medium">Holds:</span> {supplyGroups(idea).heldItems.join(', ')}
                 </p>
               )}
             </div>

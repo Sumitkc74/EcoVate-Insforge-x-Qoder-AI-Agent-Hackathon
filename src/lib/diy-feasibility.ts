@@ -20,8 +20,7 @@
  */
 
 import {
-  effectiveMaterialsNeeded,
-  effectiveToolsNeeded,
+  supplyGroups,
   type IdeaRequirementSource,
 } from './diy-filters';
 
@@ -61,9 +60,12 @@ export function ideaFeasibilityReasons(
     (step): step is string => typeof step === 'string' && step.trim() !== '',
   );
   const stepText = steps.join(' ').toLowerCase();
+  const groups = supplyGroups(idea);
   const listedText = [
-    ...effectiveMaterialsNeeded(idea),
-    ...effectiveToolsNeeded(idea),
+    ...groups.constructionMaterials,
+    ...groups.tools,
+    ...groups.protectiveGear,
+    ...groups.heldItems,
   ].join(' ').toLowerCase();
   const claimText = `${title} ${stepText}`;
 
