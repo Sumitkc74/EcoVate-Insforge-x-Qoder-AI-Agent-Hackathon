@@ -267,6 +267,37 @@ export async function guestPoolUsed(): Promise<number> {
   }
 }
 
+
+// Global daily AI budget across ALL accounts: per-account caps do
+// not bound total spend when someone makes many accounts. Counted
+// from usage_attempts (every AI route claims there); env
+// GLOBAL_AI_DAILY_CAP overrides the default. Enforced inside
+// claimAttemptWithId after the claim row lands, so concurrent
+// requests cannot all slip past a pre-check.
+export const GLOBAL_AI_DAILY_CAP = (() => {
+  const raw = Number(process.env.GLOBAL_AI_DAILY_CAP);
+  return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 600;
+})();
+export const GLOBAL_AI_MESSAGE =
+  'EcoVate has reached its daily AI limit. Please try again tomorrow.';
+
+async function globalAiUsed(): Promise<number | 'missing' | 'error'> {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const { data, error } = await serverDb
+      .from('usage_attempts')
+      .select('id, created_at')
+      .order('created_at', { ascending: false })
+      .limit(GLOBAL_AI_DAILY_CAP + 1);
+    if (error) return isMissingTableError(error) ? 'missing' : 'error';
+    return ((data || []) as { created_at: string }[]).filter(
+      (r) => r.created_at >= since,
+    ).length;
+  } catch (err) {
+    return isMissingTableError(err) ? 'missing' : 'error';
+  }
+}
+
 // How much of a guest's own daily allowance they have used —
 // scans and verifications are separate caps (2 each), so both are
 // counted. The shared pool count is deliberately NOT returned: the
@@ -504,7 +535,8 @@ export async function claimAttemptWithId(
   legacyTable: 'scans' | 'user_actions' | null,
   legacyTypes: string[] | null,
   cap: number,
-): Promise<{ overCap: boolean; attemptId: string | null }> {
+  isGuest = false,
+): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' }> {
   let attemptId: string | null = null;
   try {
     const { data, error } = await serverDb
@@ -529,10 +561,27 @@ export async function claimAttemptWithId(
     return { overCap: true, attemptId: null };
   }
   const attempts = await countAttempts(userId, kind, cap);
-  if (typeof attempts === 'number') return { overCap: attempts > cap, attemptId };
-  // A count failure after a successful insert fails closed.
-  console.error('Attempt claim count failed (fail-closed):', kind, userId);
-  return { overCap: true, attemptId };
+  if (typeof attempts !== 'number') {
+    // A count failure after a successful insert fails closed.
+    console.error('Attempt claim count failed (fail-closed):', kind, userId);
+    return { overCap: true, attemptId, reason: 'cap' };
+  }
+  if (attempts > cap) return { overCap: true, attemptId, reason: 'cap' };
+  // Post-claim aggregate enforcement: the guest pool and the
+  // global budget were check-then-act before, so concurrent
+  // requests could all pass and overshoot. Now the claim row is
+  // counted first; an over-limit claim refunds itself and is
+  // rejected before any AI runs.
+  if (isGuest && (await guestPoolUsed()) > GUEST_DAILY_POOL) {
+    await refundAttempt(attemptId, userId);
+    return { overCap: true, attemptId: null, reason: 'pool' };
+  }
+  const globalUsed = await globalAiUsed();
+  if (globalUsed === 'error' || (typeof globalUsed === 'number' && globalUsed > GLOBAL_AI_DAILY_CAP)) {
+    await refundAttempt(attemptId, userId);
+    return { overCap: true, attemptId: null, reason: 'global' };
+  }
+  return { overCap: false, attemptId };
 }
 
 export async function claimAttempt(
@@ -575,6 +624,53 @@ export async function refundAttempt(
   } catch (err) {
     console.error('Attempt refund failed:', err);
   }
+}
+
+// Per-account AI velocity limit: at most 6 claimed AI attempts in
+// any rolling minute, across all kinds. Daily caps alone let one
+// account burst its whole allowance at once and exhaust the
+// provider's per-minute limit for everyone. Counts claimed rows,
+// so refunded failures still count toward velocity. A missing
+// table means no velocity data yet (daily legacy caps still run);
+// a counting error fails closed.
+export const AI_VELOCITY_LIMIT = 6;
+export async function aiVelocityExceeded(userId: string): Promise<boolean> {
+  const since = new Date(Date.now() - 60 * 1000).toISOString();
+  try {
+    const { data, error } = await serverDb
+      .from('usage_attempts')
+      .select('id, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(AI_VELOCITY_LIMIT + 1);
+    if (error) return !isMissingTableError(error);
+    return ((data || []) as { created_at: string }[]).filter(
+      (r) => r.created_at >= since,
+    ).length >= AI_VELOCITY_LIMIT;
+  } catch (err) {
+    return !isMissingTableError(err);
+  }
+}
+
+export const AI_VELOCITY_MESSAGE =
+  'Too many AI requests in a row. Wait a minute and try again.';
+
+// Refund with a daily ceiling: failures refund the attempt so an
+// AI outage does not eat the allowance, but unlimited refunds let
+// a user retry forever during that outage, each retry burning
+// provider quota. Once today's attempts exceed the cap by more
+// than 3 (i.e. several refunds already happened), failures start
+// counting again.
+export async function refundAttemptCapped(
+  attemptId: string | null | undefined,
+  userId: string,
+  kind: AttemptKind,
+  cap: number,
+): Promise<void> {
+  if (!attemptId) return;
+  const attempts = await countAttempts(userId, kind, cap + 10);
+  if (typeof attempts === 'number' && attempts > cap + 3) return;
+  await refundAttempt(attemptId, userId);
 }
 
 export function unauthorizedResponse(): NextResponse {

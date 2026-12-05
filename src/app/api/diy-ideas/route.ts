@@ -32,9 +32,11 @@ import {
   assertServiceKey,
   requireUser,
   overAttemptCap,
-  claimAttempt,
   claimAttemptWithId,
-  refundAttempt,
+  refundAttemptCapped,
+  aiVelocityExceeded,
+  AI_VELOCITY_MESSAGE,
+  GLOBAL_AI_MESSAGE,
   guestPoolUsed,
   GUEST_DAILY_POOL,
   GUEST_POOL_MESSAGE,
@@ -60,6 +62,11 @@ async function fillMissingPhotoTips(
   try {
     if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) return null;
     if (isGuest && (await guestPoolUsed()) >= GUEST_DAILY_POOL) return null;
+    if (await aiVelocityExceeded(userId)) return null;
+    // Claim before the AI call, refund (capped) if it fails:
+    // claiming after let parallel opens all burn calls first.
+    const tipsClaim = await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, isGuest);
+    if (tipsClaim.overCap) return null;
     const tips = await generatePhotoTips(
       storedIdeas.map((idea) => ({
         title: (idea as { title?: string }).title || 'Untitled Project',
@@ -71,11 +78,10 @@ async function fillMissingPhotoTips(
           : [],
       })),
     );
-    if (!tips) return null;
-    // Claim only after the tips came back: a failed generation spends
-    // nothing, so opening an old scan on a day the AI is down no
-    // longer burns a refresh attempt.
-    if (await claimAttempt(userId, 'diy_refresh', null, null, refreshCap)) return null;
+    if (!tips) {
+      await refundAttemptCapped(tipsClaim.attemptId, userId, 'diy_refresh', refreshCap);
+      return null;
+    }
     const merged = storedIdeas.map((idea, idx) => {
       const existing = (idea as { photo_tips?: unknown }).photo_tips;
       if (Array.isArray(existing) && existing.length > 0) return idea;
@@ -375,14 +381,21 @@ export async function GET(request: NextRequest) {
     // Claim the attempt (insert-then-count) instead of the old
     // check-then-log: two requests racing the cap check above could
     // both pass and both burn an AI call.
-    const claim = await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap);
+    if (await aiVelocityExceeded(userId)) {
+      return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
+    }
+    const claim = await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, user.isAnonymous);
     if (claim.overCap) {
       return NextResponse.json(
         {
           success: false,
-          error: user.isAnonymous
-            ? 'Daily idea refresh limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
-            : 'Daily idea refresh limit reached (30). Try again tomorrow.',
+          error: claim.reason === 'global'
+            ? GLOBAL_AI_MESSAGE
+            : claim.reason === 'pool'
+              ? GUEST_POOL_MESSAGE
+              : user.isAnonymous
+                ? 'Daily idea refresh limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
+                : 'Daily idea refresh limit reached (30). Try again tomorrow.',
         },
         { status: 429 },
       );
@@ -407,7 +420,7 @@ export async function GET(request: NextRequest) {
     // refunded: a failed generation produced nothing, so it must
     // not spend the user's allowance or a shared guest-pool slot.
     if (error) {
-      await refundAttempt(claim.attemptId, userId);
+      await refundAttemptCapped(claim.attemptId, userId, 'diy_refresh', refreshCap);
       const noFeasible = error.message.includes('no feasible ideas');
       return NextResponse.json(
         {

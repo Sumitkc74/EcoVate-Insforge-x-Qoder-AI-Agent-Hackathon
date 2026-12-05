@@ -6,10 +6,13 @@ import { serverDb } from '@/lib/data/supabase';
 import {
   requireUser,
   overAttemptCap,
-  claimAttempt,
+  claimAttemptWithId,
   guestPoolUsed,
-  GUEST_DAILY_POOL,
+  aiVelocityExceeded,
+  AI_VELOCITY_MESSAGE,
+  GLOBAL_AI_MESSAGE,
   GUEST_POOL_MESSAGE,
+  GUEST_DAILY_POOL,
   unauthorizedResponse,
 } from '@/lib/auth/server-auth';
 
@@ -138,13 +141,21 @@ export async function POST(request: NextRequest) {
   // both pass and both burn AI quota. The user_actions row stays as
   // well: it is the fallback the cap counts until the one-time SQL
   // creates usage_attempts.
-  if (await claimAttempt(userId, 'material_guess', 'user_actions', ['material_guess'], guessCap)) {
+  if (await aiVelocityExceeded(userId)) {
+    return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
+  }
+  const claim = await claimAttemptWithId(userId, 'material_guess', 'user_actions', ['material_guess'], guessCap, user.isAnonymous);
+  if (claim.overCap) {
     return NextResponse.json(
       {
         success: false,
-        error: user.isAnonymous
-          ? 'Daily material-guess limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
-          : 'Daily material-guess limit reached (30). Try again tomorrow.',
+        error: claim.reason === 'global'
+          ? GLOBAL_AI_MESSAGE
+          : claim.reason === 'pool'
+            ? GUEST_POOL_MESSAGE
+            : user.isAnonymous
+              ? 'Daily material-guess limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
+              : 'Daily material-guess limit reached (30). Try again tomorrow.',
       },
       { status: 429 },
     );

@@ -28,10 +28,13 @@ import {
   assertServiceKey,
   requireUser,
   overAttemptCap,
-  claimAttempt,
+  claimAttemptWithId,
   guestPoolUsed,
-  GUEST_DAILY_POOL,
+  aiVelocityExceeded,
+  AI_VELOCITY_MESSAGE,
+  GLOBAL_AI_MESSAGE,
   GUEST_POOL_MESSAGE,
+  GUEST_DAILY_POOL,
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
@@ -302,13 +305,21 @@ export async function POST(request: NextRequest) {
     // rows. The claim inserts first and counts second, so two
     // requests racing the cap check above can no longer both pass
     // and both burn quota.
-    if (await claimAttempt(userId, 'verify', 'user_actions', ['diy_completed', 'diy_pending', 'diy_failed'], verifyCap)) {
+  if (await aiVelocityExceeded(userId)) {
+    return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
+  }
+    const claim = await claimAttemptWithId(userId, 'verify', 'user_actions', ['diy_completed', 'diy_pending', 'diy_failed'], verifyCap, user.isAnonymous);
+    if (claim.overCap) {
       return NextResponse.json(
         {
           success: false,
-          error: user.isAnonymous
-            ? 'Daily verification limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
-            : 'Daily verification limit reached (30). Try again tomorrow.',
+          error: claim.reason === 'global'
+            ? GLOBAL_AI_MESSAGE
+            : claim.reason === 'pool'
+              ? GUEST_POOL_MESSAGE
+              : user.isAnonymous
+                ? 'Daily verification limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
+                : 'Daily verification limit reached (30). Try again tomorrow.',
         },
         { status: 429 },
       );

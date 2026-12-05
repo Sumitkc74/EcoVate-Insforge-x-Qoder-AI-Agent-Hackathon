@@ -31,7 +31,10 @@ import {
   requireUser,
   overAttemptCap,
   claimAttemptWithId,
-  refundAttempt,
+  refundAttemptCapped,
+  aiVelocityExceeded,
+  AI_VELOCITY_MESSAGE,
+  GLOBAL_AI_MESSAGE,
   guestPoolUsed,
   GUEST_DAILY_POOL,
   GUEST_POOL_MESSAGE,
@@ -121,14 +124,21 @@ export async function POST(request: NextRequest) {
         { status: 429 },
       );
     }
-    const claim = await claimAttemptWithId(userId, 'scan', 'scans', null, scanCap);
+    if (await aiVelocityExceeded(userId)) {
+      return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
+    }
+    const claim = await claimAttemptWithId(userId, 'scan', 'scans', null, scanCap, user.isAnonymous);
     if (claim.overCap) {
       return NextResponse.json(
         {
           success: false,
-          error: user.isAnonymous
-            ? 'Daily scan limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
-            : 'Daily scan limit reached (30). Try again tomorrow.',
+          error: claim.reason === 'global'
+            ? GLOBAL_AI_MESSAGE
+            : claim.reason === 'pool'
+              ? GUEST_POOL_MESSAGE
+              : user.isAnonymous
+                ? 'Daily scan limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
+                : 'Daily scan limit reached (30). Try again tomorrow.',
         },
         { status: 429 },
       );
@@ -152,7 +162,7 @@ export async function POST(request: NextRequest) {
       console.error('Scan retry: could not read stored photo:', e);
     }
     if (!base64Image) {
-      await refundAttempt(claim.attemptId, userId);
+      await refundAttemptCapped(claim.attemptId, userId, 'scan', scanCap);
       return NextResponse.json(
         {
           success: false,
@@ -194,7 +204,7 @@ export async function POST(request: NextRequest) {
       // Still failing: refund the retry's claim and keep the row
       // failed, with the new error replacing the old one so History
       // always shows what the latest attempt did.
-      await refundAttempt(claim.attemptId, userId);
+      await refundAttemptCapped(claim.attemptId, userId, 'scan', scanCap);
       const retryError = coordinatorResult.errors.join('; ') || 'Scan failed';
       const { error: updateError } = await serverDb
         .from('scans')

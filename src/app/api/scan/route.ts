@@ -20,7 +20,10 @@ import {
   requireUser,
   overAttemptCap,
   claimAttemptWithId,
-  refundAttempt,
+  refundAttemptCapped,
+  aiVelocityExceeded,
+  AI_VELOCITY_MESSAGE,
+  GLOBAL_AI_MESSAGE,
   guestPoolUsed,
   GUEST_DAILY_POOL,
   GUEST_POOL_MESSAGE,
@@ -304,6 +307,26 @@ export async function POST(request: NextRequest) {
     const runScan = async (
       sendStep: (step: 'identifying' | 'saving') => void,
     ): Promise<{ status: number; body: unknown }> => {
+    // Velocity limit, then claim BEFORE any AI runs: parallel
+    // requests used to all pass the early cap check, burn vision
+    // calls, and only then get rejected by the claim. A mismatch
+    // (422) or AI failure refunds the claim (capped per day).
+    if (await aiVelocityExceeded(userId)) {
+      return { status: 429, body: { success: false, error: AI_VELOCITY_MESSAGE } };
+    }
+    const claim = await claimAttemptWithId(userId, 'scan', 'scans', null, scanCap, user.isAnonymous);
+    if (claim.overCap) {
+      return { status: 429, body: {
+          success: false,
+          error: claim.reason === 'global'
+            ? GLOBAL_AI_MESSAGE
+            : claim.reason === 'pool'
+              ? GUEST_POOL_MESSAGE
+              : user.isAnonymous
+                ? 'Daily scan limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
+                : 'Daily scan limit reached (30). Try again tomorrow.',
+        } };
+    }
     console.log('Starting Coordinator Agent...');
     const coordinatorPromise = runCoordinatorAgent(base64Image, manual, deadlineMs, (step) => sendStep(step));
     const uploadPromise = uploadScanImage(base64Image, userId);
@@ -338,6 +361,7 @@ export async function POST(request: NextRequest) {
     let detailWarning: string | null = null;
     if (check) {
       if (!check.matches && check.confidence >= DETAIL_MISMATCH_CONFIDENCE) {
+        await refundAttemptCapped(claim.attemptId, userId, 'scan', scanCap);
         return { status: 422, body: {
           success: false,
           mismatch: true,
@@ -350,28 +374,6 @@ export async function POST(request: NextRequest) {
       if (!check.matches) {
         detailWarning = `The AI wasn't sure your details match the photo (it sees: ${check.observed || 'something else'}). Double-check the product name and packaging type.`;
       }
-    }
-
-    // Claim the attempt now that the mismatch check passed: the scan
-    // burns AI quota whether it later succeeds or its rows are
-    // deleted, so the cap counts attempts. But a rejected scan
-    // (422 above) never produced a scan and ran no vision beyond
-    // the recheck, so it used to burn one of a guest's 2 daily
-    // scans for nothing — it no longer does. The claim inserts
-    // first and counts second, so two requests racing the cap check
-    // above can no longer both pass and both burn quota. The one
-    // exception is a scan that fails after the claim with no data
-    // (the AI-down case below): that attempt is refunded, so a
-    // failed scan does not cost the user one of their daily scans.
-    // A rejected claim (429) keeps its row — the attempt was made.
-    const claim = await claimAttemptWithId(userId, 'scan', 'scans', null, scanCap);
-    if (claim.overCap) {
-      return { status: 429, body: {
-          success: false,
-          error: user.isAnonymous
-            ? 'Daily scan limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
-            : 'Daily scan limit reached (30). Try again tomorrow.',
-        } };
     }
 
     // Honest degradation note: when vision was down and the scan was
@@ -391,7 +393,7 @@ export async function POST(request: NextRequest) {
       // never another attempt, and fails silently if already gone.
       // A scan that returned results (including partial data with
       // warnings) keeps its row and still counts.
-      await refundAttempt(claim.attemptId, userId);
+      await refundAttemptCapped(claim.attemptId, userId, 'scan', scanCap);
       // The failed attempt is recorded, not dropped: a scan that
       // fails here used to leave nothing behind — no History row,
       // no photo, no error — so the user could not tell what

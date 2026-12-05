@@ -32,9 +32,36 @@ import {
   handleRouteError,
 } from '@/lib/auth/server-auth';
 
+// Per-IP guest creation limit: minting fresh guests resets
+// per-guest caps, so creation itself is throttled (10/hour/IP).
+// In-memory per server instance — a soft brake, not a hard wall;
+// the shared guest pool remains the aggregate bound.
+const guestCreations = new Map<string, number[]>();
+function guestCreationAllowed(request: NextRequest): boolean {
+  const ip =
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') ||
+    'unknown';
+  const now = Date.now();
+  const recent = (guestCreations.get(ip) || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (recent.length >= 10) {
+    guestCreations.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  guestCreations.set(ip, recent);
+  return true;
+}
+
 export async function POST(request: NextRequest) {
   try {
     assertServiceKey();
+    if (!guestCreationAllowed(request)) {
+      return NextResponse.json(
+        { success: false, error: 'Too many guest accounts from this connection. Sign in with Google to continue.' },
+        { status: 429 },
+      );
+    }
     // Sweep guests dead for 7+ days before anything else: their
     // cap attempts no longer count toward the shared pool, and the
     // board stays clean without a scheduler. Never blocks the new
