@@ -28,6 +28,7 @@ import {
 export interface FeasibilityIdea extends IdeaRequirementSource {
   title?: string | null;
   steps?: string[] | null;
+  difficulty?: string | null;
 }
 
 const SMALL_PACKAGING = new Set([
@@ -218,6 +219,61 @@ export function ideaFeasibilityReasons(
     has(stepText, /\b(?:run|slide|drag)\b[^.]{0,40}\bfinger\b[^.]{0,60}\b(?:sharp|edge|rim)\b/)
   ) {
     reasons.push('A step tells the user to test a possibly sharp edge with a finger.');
+  }
+  // Cutting a metal can leaves sharp edges. Gloves alone are not
+  // an edge treatment: the steps must say how every cut edge is
+  // smoothed, folded, or covered before the project is used, and
+  // cutting metal is never an "easy" project. A real flame in a
+  // cut can is not shown either — flameless LED only.
+  const metalPackaging =
+    packaging === 'can' ||
+    has(detected, /\b(?:aluminum|aluminium|steel|tin|metal)\b/);
+  const cutsMetal =
+    metalPackaging &&
+    has(
+      stepText,
+      /\b(?:cut|cutting|slit|slitting|snip|punch|drill|pierce)\b[^.]{0,60}\b(?:can|lid|top|side|sides|metal|aluminum|aluminium|steel|tin|rim|edge|edges)\b|\b(?:cut|slit)\b[^.]{0,30}\b(?:off|open|into)\b/,
+    );
+  if (cutsMetal) {
+    const edgeHandled = has(
+      stepText,
+      /\b(?:smooth|file|sand|deburr|fold|crimp|cover|tape|wrap)\b[^.]{0,60}\b(?:sharp\s+)?(?:edges?|rim|cut)\b|\b(?:edges?|rim)\b[^.]{0,60}\b(?:smooth|filed|sanded|deburred|folded|crimped|covered|taped|wrapped)\b/,
+    );
+    if (!edgeHandled) {
+      reasons.push('Cutting a metal can needs a step that smooths, folds, or covers every sharp cut edge.');
+    }
+    if (lower(idea.difficulty).trim() === 'easy') {
+      reasons.push('Cutting a metal can is not an easy project.');
+    }
+  }
+  if (
+    has(claimText, /\b(?:tea\s?light|candle)\b/) &&
+    !has(claimText, /\b(?:flameless|led|battery(?:-powered)?|electric)\b/)
+  ) {
+    reasons.push('A candle holder must use a flameless LED tea light, not a real flame.');
+  }
+  // Unknown packaging establishes neither material nor rigidity.
+  // A design that needs the package to hold a crease, stand
+  // upright, or support contents must first ask the user to
+  // confirm it is stiff enough, with a stop/fallback if it is
+  // flexible; otherwise the specific design is not shown.
+  if (packaging === '' || packaging === 'unknown') {
+    const assumesRigidity =
+      has(
+        claimText,
+        /\b(?:organizer|holder|stand|tray|rack|container|storage)\b/,
+      ) &&
+      has(
+        stepText,
+        /\b(?:crease|fold|stand|stands|standing|upright|hold|holds|support|stiff|rigid)\b/,
+      );
+    const confirmsStiffness = has(
+      stepText,
+      /\b(?:confirm|check|make sure|only if|if)\b[^.]{0,80}\b(?:stiff|rigid|holds?\s+(?:a\s+)?(?:crease|its shape)|stands?\s+(?:upright|steadily|on its own))\b|\bstiff enough\b/,
+    );
+    if (assumesRigidity && !confirmsStiffness) {
+      reasons.push('Unknown packaging cannot be assumed stiff enough for this design without a confirmation step.');
+    }
   }
   // Carton shapes vary (gable-top, brick, juice box): a usable
   // center crease, side flaps, gable top, or spout cannot be
