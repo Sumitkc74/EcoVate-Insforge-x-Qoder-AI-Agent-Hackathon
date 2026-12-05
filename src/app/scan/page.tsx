@@ -472,7 +472,14 @@ export default function ScanPage() {
     ]);
     const label = labelSettled.status === 'fulfilled' ? labelSettled.value : { labelText: '', packaging: '', materials: '' };
     const shape = shapeSettled.status === 'fulfilled' ? shapeSettled.value : { packaging: '', label: '', confidence: 0 };
-    const guess = await guessMaterial(shape.label ? { label: shape.label, confidence: shape.confidence } : null);
+    // Skip the AI guess when the printed label (or the user's own
+    // typing) already fills packaging and materials: the guess
+    // would only confirm what the form already has, and every
+    // skipped call saves free-tier quota for the scan itself.
+    const guessNeeded = !(packagingType || label.packaging) || !(materialsText || label.materials);
+    const guess = guessNeeded
+      ? await guessMaterial(shape.label ? { label: shape.label, confidence: shape.confidence } : null)
+      : null;
 
     // Merge: a value already typed wins, then the printed label,
     // then the shape, then the guess.

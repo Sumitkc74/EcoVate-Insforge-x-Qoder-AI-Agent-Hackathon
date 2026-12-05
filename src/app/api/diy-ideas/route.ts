@@ -33,6 +33,8 @@ import {
   requireUser,
   overAttemptCap,
   claimAttempt,
+  claimAttemptWithId,
+  refundAttempt,
   guestPoolUsed,
   GUEST_DAILY_POOL,
   GUEST_POOL_MESSAGE,
@@ -324,7 +326,8 @@ export async function GET(request: NextRequest) {
     // Claim the attempt (insert-then-count) instead of the old
     // check-then-log: two requests racing the cap check above could
     // both pass and both burn an AI call.
-    if (await claimAttempt(userId, 'diy_refresh', null, null, refreshCap)) {
+    const claim = await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap);
+    if (claim.overCap) {
       return NextResponse.json(
         {
           success: false,
@@ -336,7 +339,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints);
+    // A refresh must actually be different: previous and reported
+    // titles ride along as an avoid-list.
+    const avoidTitles = [
+      ...storedIdeas.map((idea) => idea.title),
+      ...reportedExamples.map((idea) => idea.title),
+    ];
+    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
 
     // A failed generation never returns template ideas: there is
     // no fallback set anymore. On a refresh, return an error
@@ -344,10 +353,12 @@ export async function GET(request: NextRequest) {
     // screen and shows a retry message (its refresh handler only
     // swaps ideas on a successful response). On a first generation
     // for an old scan with no stored ideas, the same 503 says
-    // there are no ideas to show yet. The attempt still counts —
-    // the AI calls were made — but the user keeps their current
-    // ideas (if any) and can retry.
+    // there are no ideas to show yet. The user keeps their current
+    // ideas (if any) and can retry. The claimed refresh is
+    // refunded: a failed generation produced nothing, so it must
+    // not spend the user's allowance or a shared guest-pool slot.
     if (error) {
+      await refundAttempt(claim.attemptId, userId);
       const noFeasible = error.message.includes('no feasible ideas');
       return NextResponse.json(
         {

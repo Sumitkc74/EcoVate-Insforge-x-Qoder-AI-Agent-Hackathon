@@ -29,14 +29,14 @@ import { RETRY_DELAY_MS, shouldRetryAfterFailure } from '../vision/retry-policy'
 import type { DIYIdea } from '../data/supabase';
 
 
-function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS): string {
+function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS, avoidTitles: readonly string[] = []): string {
   return `
 You are a creative DIY upcycling expert. Given the following packaging information:
 
 Packaging Type: ${packagingType}
 Materials: ${detectedMaterials.join(', ')}
 
-Generate up to 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}
+Generate up to 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}${avoidTitles.length ? ` Do not repeat these previous ideas or close variants of them: ${avoidTitles.join('; ')}.` : ''} Each idea must be a different project from the others.
 
 For each idea, provide:
 1. A catchy title
@@ -84,6 +84,7 @@ async function generateIdeasWithGemini(
   detectedMaterials: string[],
   deadlineMs?: number,
   constraints: DiyFilters = NO_FILTERS,
+  avoidTitles: readonly string[] = [],
 ): Promise<unknown[] | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
@@ -113,7 +114,7 @@ async function generateIdeasWithGemini(
             Math.min(25000, Math.max(5000, remainingMs() - 5000)),
           ),
           body: JSON.stringify({
-            contents: [{ parts: [{ text: buildPrompt(packagingType, detectedMaterials, constraints) }] }],
+            contents: [{ parts: [{ text: buildPrompt(packagingType, detectedMaterials, constraints, avoidTitles) }] }],
             generationConfig: {
               temperature: 0.7,
               responseMimeType: 'application/json',
@@ -255,7 +256,16 @@ export function validateIdeas(
   // fewer ideas is better than a project the user cannot finish.
   // An empty array (not null) means the model answered but every
   // idea failed feasibility, so the caller can try the other model.
-  return filterFeasibleIdeas(validated, packagingType, detectedMaterials);
+  // The same project twice in one batch is one idea, not two:
+  // dedupe by normalized title before feasibility filtering.
+  const seenTitles = new Set<string>();
+  const deduped = validated.filter((idea) => {
+    const key = idea.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!key || seenTitles.has(key)) return false;
+    seenTitles.add(key);
+    return true;
+  });
+  return filterFeasibleIdeas(deduped, packagingType, detectedMaterials);
 }
 
 export async function runDIYAgent(
@@ -263,12 +273,13 @@ export async function runDIYAgent(
   detectedMaterials: string[],
   deadlineMs?: number,
   constraints: DiyFilters = NO_FILTERS,
+  avoidTitles: readonly string[] = [],
 ): Promise<{ ideas: DIYIdea[]; error: Error | null }> {
   try {
     const remainingMs = () =>
       deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
     const geminiIdeas = validateIdeas(
-      await generateIdeasWithGemini(packagingType, detectedMaterials, deadlineMs, constraints),
+      await generateIdeasWithGemini(packagingType, detectedMaterials, deadlineMs, constraints, avoidTitles),
       packagingType,
       detectedMaterials,
     );
@@ -296,6 +307,7 @@ export async function runDIYAgent(
           detectedMaterials,
           Math.min(25000, Math.max(5000, remainingMs() - 5000)),
           constraints,
+          avoidTitles,
         ),
         packagingType,
         detectedMaterials,
