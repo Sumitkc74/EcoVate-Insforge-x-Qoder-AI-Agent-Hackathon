@@ -300,6 +300,55 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    // Shared DIY cache: ideas depend only on packaging + materials,
+    // so a set generated for an earlier scan with the same key
+    // serves this scan's first open with no AI call and no refresh
+    // spent. Refresh always generates fresh. Needs the one-time
+    // SQL: CREATE TABLE IF NOT EXISTS public.diy_idea_cache
+    // (cache_key TEXT PRIMARY KEY, ideas JSONB NOT NULL,
+    // updated_at TIMESTAMPTZ DEFAULT now()); until it exists the
+    // lookup fails soft and generation runs as before.
+    const cacheKey = [
+      packagingType.trim().toLowerCase(),
+      ...(scan.materials || []).map((m: string) => m.trim().toLowerCase()).sort(),
+    ].join('|');
+    if (!refresh) {
+      try {
+        const { data: cached, error: cacheError } = await serverDb
+          .from('diy_idea_cache')
+          .select('ideas')
+          .eq('cache_key', cacheKey)
+          .maybeSingle();
+        const cachedIdeas = !cacheError && Array.isArray((cached as { ideas?: unknown } | null)?.ideas)
+          ? filterFeasibleIdeas(
+              ((cached as { ideas: DIYIdea[] }).ideas).map((idea) => withEffectiveRequirements(idea)),
+              packagingType,
+              scan.materials || [],
+            )
+          : [];
+        if (cachedIdeas.length > 0) {
+          try {
+            await serverDb
+              .from('scans')
+              .update({ diy_ideas: [...cachedIdeas, ...reportedExamples] })
+              .eq('id', scanId);
+          } catch {
+            // Store is best-effort; ideas still return.
+          }
+          return NextResponse.json({
+            success: true,
+            scan,
+            packagingType,
+            diyIdeas: cachedIdeas,
+            fromStored: true,
+            research: researchJson,
+          });
+        }
+      } catch {
+        // Cache is an optimization: any failure generates.
+      }
+    }
+
     // Generating ideas burns an AI call, so it is capped per day
     // like guesses: 10 for guests, 30 signed in.
     if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) {
@@ -385,6 +434,19 @@ export async function GET(request: NextRequest) {
         .eq('id', scanId);
     } catch {
       // Column missing — ideas still return fine below.
+    }
+    // Cache unfiltered sets for the next scan with the same key.
+    // Filtered refreshes are personal to those filters, not cached.
+    if (!constraints.maxMinutes && !constraints.noExtraSupplies && !constraints.noCutting) {
+      try {
+        await serverDb.from('diy_idea_cache').upsert({
+          cache_key: cacheKey,
+          ideas,
+          updated_at: new Date().toISOString(),
+        });
+      } catch {
+        // Table missing — generation already succeeded.
+      }
     }
 
     return NextResponse.json({
