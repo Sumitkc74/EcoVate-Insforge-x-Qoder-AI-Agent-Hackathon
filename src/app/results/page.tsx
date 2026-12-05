@@ -13,6 +13,7 @@ import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersAct
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import { scanSourceLabel } from '@/lib/scan-source';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
+import { signInWithGoogle } from '@/lib/auth/auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
 import UserMenu from '@/components/UserMenu';
@@ -731,6 +732,19 @@ function ResultsContent() {
                       <>
                         <p className="text-sm font-semibold text-gray-900 mb-1">Couldn&apos;t generate DIY ideas.</p>
                         <p className="text-sm text-gray-600 mb-3">{loadIdeasError}</p>
+                        {/sign in with google/i.test(loadIdeasError) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const params = new URLSearchParams(window.location.search);
+                              params.set('tab', 'diy');
+                              void signInWithGoogle(`/results?${params.toString()}`);
+                            }}
+                            className="w-full inline-flex items-center justify-center rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-800 transition-colors mb-2"
+                          >
+                            Sign in with Google
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void loadIdeas()}

@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { auth } from '@/lib/data/supabase';
-import { ensureUserProfile, signInWithGoogle } from '@/lib/auth/auth';
+import { consumePostSignInReturn, ensureUserProfile, signInWithGoogle } from '@/lib/auth/auth';
 import { authedFetch, readAnonSession, clearAnonSession } from '@/lib/auth/client-auth';
 
 export default function AuthCallbackPage() {
@@ -147,7 +147,9 @@ export default function AuthCallbackPage() {
         }
 
         setStatus('Authentication successful! Redirecting...');
-        router.push('/dashboard');
+        // Back to where sign-in started (e.g. the same scan's
+        // DIY tab after the guest limit), else the dashboard.
+        router.push(consumePostSignInReturn() ?? '/dashboard');
       } catch (err) {
         console.error('Callback error:', err);
         setError('An unexpected error occurred');
