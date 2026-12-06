@@ -106,7 +106,7 @@ async function fillMissingPhotoTips(
 // In-flight DIY generations by scan: two simultaneous first opens
 // share one provider call; the follower waits, then serves the
 // stored set. Per server instance (best effort across instances).
-const diyInFlight = new Map<string, Promise<void>>();
+const diyInFlight = new Map<string, Promise<boolean>>();
 // Latest generation start per scan: a slower older refresh must
 // not overwrite a newer selection's stored ideas.
 const diyLatestStart = new Map<string, number>();
@@ -120,12 +120,55 @@ export async function GET(request: NextRequest) {
     assertServiceKey();
     const user = await requireUser(request);
     if (!user) return unauthorizedResponse();
-    const userId = user.id;
 
     const scanId = request.nextUrl.searchParams.get('scanId');
     if (!scanId) {
       return NextResponse.json({ error: 'Missing scanId' }, { status: 400 });
     }
+    // Reserve the in-flight key synchronously, before any further
+    // await: checking the map and only registering after quota
+    // checks let two identical requests both see an empty map and
+    // both generate, even on one instance. A follower waits for
+    // the leader; on leader success it serves the stored set, on
+    // failure it loops and becomes the leader itself.
+    const refreshParam = request.nextUrl.searchParams.get('refresh') === '1';
+    const inFlightKey = [
+      scanId,
+      refreshParam ? 'refresh' : 'first',
+      refreshParam ? (parseMaxMinutes(request.nextUrl.searchParams.get('maxMinutes')) ?? '') : '',
+      refreshParam && request.nextUrl.searchParams.get('noSupplies') === '1' ? 1 : 0,
+      refreshParam && request.nextUrl.searchParams.get('noCutting') === '1' ? 1 : 0,
+    ].join('|');
+    let waitedForLeader = false;
+    for (;;) {
+      const existing = diyInFlight.get(inFlightKey);
+      if (!existing) break;
+      if (await existing) { waitedForLeader = true; break; }
+    }
+    let releaseInFlight: (success: boolean) => void = () => {};
+    if (!waitedForLeader) {
+      diyInFlight.set(inFlightKey, new Promise<boolean>((resolve) => { releaseInFlight = resolve; }));
+    }
+    try {
+      const response = await getDiyIdeas(request, user, scanId, waitedForLeader);
+      releaseInFlight(response.status < 400);
+      return response;
+    } finally {
+      if (!waitedForLeader) diyInFlight.delete(inFlightKey);
+    }
+  } catch (error) {
+    return handleRouteError(error, 'DIY ideas API error:');
+  }
+}
+
+async function getDiyIdeas(
+  request: NextRequest,
+  user: NonNullable<Awaited<ReturnType<typeof requireUser>>>,
+  scanId: string,
+  waitedForLeader: boolean,
+) {
+  try {
+    const userId = user.id;
     // refresh=1 means the user explicitly asked for different ideas
     // ("Get different ideas" / "Choose again"). Anything else shows
     // the scan's stored set.
@@ -273,6 +316,16 @@ export async function GET(request: NextRequest) {
     // the one-time SQL widening the usage_attempts CHECK to include
     // 'diy_refresh'; until then the log fails silently and the cap
     // cannot be enforced.
+    if (waitedForLeader && storedIdeas.length > 0) {
+      return NextResponse.json({
+        success: true,
+        scan,
+        packagingType,
+        diyIdeas: storedIdeas,
+        fromStored: true,
+        research: researchJson,
+      });
+    }
     const refreshCap = user.isAnonymous ? 10 : 30;
     // The project page asks for stored ideas only: opening an old
     // project whose idea is no longer feasible must not burn a
@@ -388,25 +441,6 @@ export async function GET(request: NextRequest) {
     // Claim the attempt (insert-then-count) instead of the old
     // check-then-log: two requests racing the cap check above could
     // both pass and both burn an AI call.
-    const inFlightKey = [scanId, refresh ? 'refresh' : 'first', constraints.maxMinutes ?? '', constraints.noExtraSupplies ? 1 : 0, constraints.noCutting ? 1 : 0].join('|');
-    if (diyInFlight.has(inFlightKey)) {
-      await diyInFlight.get(inFlightKey);
-      const { data: refreshed } = await serverDb
-        .from('scans')
-        .select('diy_ideas')
-        .eq('id', scanId)
-        .single();
-      const waited = Array.isArray((refreshed as { diy_ideas?: unknown } | null)?.diy_ideas)
-        ? filterFeasibleIdeas(
-            ((refreshed as { diy_ideas: DIYIdea[] }).diy_ideas).map((idea) => withEffectiveRequirements(idea)),
-            packagingType,
-            scan.materials || [],
-          )
-        : [];
-      if (waited.length > 0) {
-        return NextResponse.json({ success: true, scan, packagingType, diyIdeas: waited, fromStored: true, research: researchJson });
-      }
-    }
     if (await aiVelocityExceeded(userId)) {
       return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
     }
@@ -434,8 +468,6 @@ export async function GET(request: NextRequest) {
       ...reportedExamples.map((idea) => idea.title),
     ];
     const diyStartedAt = Date.now();
-    let releaseInFlight: () => void = () => {};
-    diyInFlight.set(inFlightKey, new Promise<void>((resolve) => { releaseInFlight = resolve; }));
     diyLatestStart.set(scanId, diyStartedAt);
     const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
     console.log('ai_metric', JSON.stringify({ route: 'diy', latencyMs: Date.now() - diyStartedAt, outcome: error ? 'error' : 'ok', ideas: ideas?.length ?? 0 }));
@@ -451,8 +483,6 @@ export async function GET(request: NextRequest) {
     // refunded: a failed generation produced nothing, so it must
     // not spend the user's allowance or a shared guest-pool slot.
     if (error) {
-      releaseInFlight();
-      diyInFlight.delete(inFlightKey);
       await refundAttemptCapped(claim.attemptId, userId, 'diy_refresh', refreshCap);
       const noFeasible = error.message.includes('no feasible ideas');
       return NextResponse.json(
@@ -497,8 +527,6 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    releaseInFlight();
-    diyInFlight.delete(inFlightKey);
     return NextResponse.json({
       success: true,
       scan,
