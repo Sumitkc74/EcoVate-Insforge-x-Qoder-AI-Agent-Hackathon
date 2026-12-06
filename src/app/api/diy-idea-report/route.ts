@@ -23,8 +23,10 @@ import {
   cleanReportDetails,
   isReportReason,
   reportReasonLabel,
+  type ReportReason,
 } from '@/lib/diy-idea-reports';
 import { withEffectiveRequirements } from '@/lib/diy-filters';
+import { acquireLock } from '@/lib/inflight-lock';
 
 export async function POST(request: NextRequest) {
   try {
@@ -47,12 +49,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Choose a report reason' }, { status: 400 });
     }
     const details = cleanReportDetails(body.details);
+    // Serialize with DIY refresh store: both read-modify-write
+    // diy_ideas and could overwrite each other.
+    const release = await acquireLock(`scan-ideas:${scanId}`);
+    try {
+      return await handleReport(user.id, scanId, ideaTitle, { reason: body.reason }, details);
+    } finally {
+      release();
+    }
+  } catch (error) {
+    return handleRouteError(error, 'DIY idea report API error:');
+  }
+}
+
+async function handleReport(userId: string, scanId: string, ideaTitle: string, body: { reason: ReportReason }, details: string) {
+  try {
 
     const { data: scan, error: scanError } = await serverDb
       .from('scans')
       .select('id, user_id, diy_ideas, scan_error')
       .eq('id', scanId)
-      .eq('user_id', user.id)
+      .eq('user_id', userId)
       .single();
     if (scanError || !scan) {
       return NextResponse.json({ error: 'Not your scan' }, { status: 403 });
@@ -92,7 +109,7 @@ export async function POST(request: NextRequest) {
       .from('scans')
       .update({ diy_ideas: ideas })
       .eq('id', scanId)
-      .eq('user_id', user.id);
+      .eq('user_id', userId);
     if (updateError) {
       console.error('DIY idea report update error:', updateError);
       return NextResponse.json(

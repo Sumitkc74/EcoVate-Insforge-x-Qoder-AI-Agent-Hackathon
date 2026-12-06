@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
     }
     const { data, error } = await serverDb
       .from('project_checklists')
-      .select('checked_steps')
+      .select('checked_steps, updated_at')
       .eq('user_id', user.id)
       .eq('scan_id', scanId)
       .eq('project_title', projectTitle)
@@ -72,6 +72,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       checkedSteps: cleanSteps((data as { checked_steps?: unknown }).checked_steps),
+      updatedAt: (data as { updated_at?: string }).updated_at ?? null,
       serverAvailable: true,
     });
   } catch (error) {
@@ -88,6 +89,7 @@ export async function POST(request: NextRequest) {
       scanId?: unknown;
       projectTitle?: unknown;
       checkedSteps?: unknown;
+      baseUpdatedAt?: unknown;
     };
     const scanId = typeof body.scanId === 'string' ? body.scanId : '';
     const projectTitle = typeof body.projectTitle === 'string' ? body.projectTitle : '';
@@ -98,12 +100,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Not your scan' }, { status: 403 });
     }
     const checkedSteps = cleanSteps(body.checkedSteps);
+    if (typeof body.baseUpdatedAt === 'string') {
+      const { data: current } = await serverDb.from('project_checklists').select('checked_steps, updated_at').eq('user_id', user.id).eq('scan_id', scanId).eq('project_title', projectTitle).single();
+      const currentAt = (current as { updated_at?: string } | null)?.updated_at;
+      if (currentAt && currentAt !== body.baseUpdatedAt) {
+        return NextResponse.json({ success: false, conflict: true, checkedSteps: cleanSteps((current as { checked_steps?: unknown }).checked_steps), updatedAt: currentAt, serverAvailable: true }, { status: 409 });
+      }
+    }
+    const updatedAt = new Date().toISOString();
     const { error } = await serverDb.from('project_checklists').upsert({
       user_id: user.id,
       scan_id: scanId,
       project_title: projectTitle,
       checked_steps: checkedSteps,
-      updated_at: new Date().toISOString(),
+      updated_at: updatedAt,
     });
     if (error) {
       // Missing table (SQL not run yet): the browser copy is the
@@ -111,7 +121,7 @@ export async function POST(request: NextRequest) {
       // locally and just won't sync this time.
       return NextResponse.json({ success: false, serverAvailable: !isMissingTableError(error) });
     }
-    return NextResponse.json({ success: true, serverAvailable: true });
+    return NextResponse.json({ success: true, updatedAt, serverAvailable: true });
   } catch (error) {
     return handleRouteError(error, 'Project checklist API error:');
   }

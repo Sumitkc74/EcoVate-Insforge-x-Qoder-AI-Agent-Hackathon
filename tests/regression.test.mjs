@@ -62,3 +62,16 @@ check('15 stays 15', parseMaxMinutes('15') === 15);
 }
 
 console.log(`\n${passed} passed`);
+
+// FIFO lock serializes duplicate-submit paths.
+{
+  const { acquireLock } = await import('../src/lib/inflight-lock.ts');
+  let active = 0; let maxActive = 0; let done = 0;
+  await Promise.all([1, 2, 3].map(async () => {
+    const release = await acquireLock('k');
+    try { active += 1; maxActive = Math.max(maxActive, active); await new Promise((r) => setTimeout(r, 10)); active -= 1; done += 1; }
+    finally { release(); }
+  }));
+  check('lock serializes three contenders', maxActive === 1 && done === 3);
+  console.log(`\n${passed} passed total`);
+}

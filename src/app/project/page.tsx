@@ -45,14 +45,16 @@ function checklistKey(scanId: string, projectTitle: string): string {
 // loses nothing — the next open retries. Returns whether the
 // server is up (true/false), or null when the attempt itself
 // failed, so the page can say where the checks live.
+let checklistBaseUpdatedAt: string | null = null;
 async function pushChecklist(scanId: string, projectTitle: string, steps: number[]): Promise<boolean | null> {
   try {
     const response = await authedFetch('/api/project-checklist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scanId, projectTitle, checkedSteps: steps }),
+      body: JSON.stringify({ scanId, projectTitle, checkedSteps: steps, baseUpdatedAt: checklistBaseUpdatedAt ?? undefined }),
     });
     const result = await readApiJson(response);
+    if (typeof result.updatedAt === 'string') checklistBaseUpdatedAt = result.updatedAt;
     if (result.serverAvailable === true) return true;
     if (result.serverAvailable === false) return false;
     return null;
@@ -163,6 +165,7 @@ function ProjectContent() {
               setChecklistSynced(false);
               return;
             }
+            if (typeof result.updatedAt === 'string') checklistBaseUpdatedAt = result.updatedAt;
             const serverSteps = Array.isArray(result.checkedSteps)
               ? result.checkedSteps.filter((n: unknown): n is number => typeof n === 'number' && n >= 0 && n < found.steps.length)
               : [];

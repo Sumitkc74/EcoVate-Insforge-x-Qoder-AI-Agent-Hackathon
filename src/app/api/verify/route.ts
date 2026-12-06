@@ -41,6 +41,7 @@ import {
 import { validateChallengeToken, normalizeCode } from '@/lib/verify/verify-challenge';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
+import { acquireLock } from '@/lib/inflight-lock';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -79,14 +80,28 @@ function parseMatchVerdict(parsed: Record<string, unknown>): MatchVerdict {
 
 export async function POST(request: NextRequest) {
   try {
-    // Auth first: the user id comes from the validated session token,
-    // never the body — anyone could pass any id from the leaderboard.
     assertServiceKey();
     const user = await requireUser(request);
     if (!user) return unauthorizedResponse();
-    const userId = user.id;
-
     const formData = await request.formData();
+    // Serialize verify per scan: recheck-then-insert was not
+    // atomic, so concurrent submissions could double-award.
+    const scanIdForLock = formData.get('scanId');
+    const release = typeof scanIdForLock === 'string' && scanIdForLock
+      ? await acquireLock(`verify:${user.id}:${scanIdForLock}`)
+      : null;
+    try {
+      return await handleVerify(user.id, user.isAnonymous, formData);
+    } finally {
+      release?.();
+    }
+  } catch (error) {
+    return handleRouteError(error, 'Verification API error:');
+  }
+}
+
+async function handleVerify(userId: string, isAnonymous: boolean, formData: FormData) {
+  try {
     const imageFile = formData.get('image') as File;
     const scanId = formData.get('scanId') as string;
     const projectTitle = formData.get('projectTitle') as string;
@@ -275,12 +290,12 @@ export async function POST(request: NextRequest) {
     // Each attempt burns AI quota, so an account cannot script
     // unlimited verifications. The cap counts attempts, not
     // surviving result rows — deleting a project used to refund it.
-    const verifyCap = user.isAnonymous ? 2 : 30;
+    const verifyCap = isAnonymous ? 2 : 30;
     if (await overAttemptCap(userId, 'verify', 'user_actions', ['diy_completed', 'diy_pending', 'diy_failed'], verifyCap)) {
       return NextResponse.json(
         {
           success: false,
-          error: user.isAnonymous
+          error: isAnonymous
             ? 'Daily verification limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
             : 'Daily verification limit reached (30). Try again tomorrow.',
         },
@@ -291,7 +306,7 @@ export async function POST(request: NextRequest) {
     // Shared guest pool: all guests together get 40 scans +
     // verifications a day. Once it is used up, guest verifications
     // stop for the day; signed-in users are unaffected.
-    if (user.isAnonymous && (await guestPoolUsed()) >= GUEST_DAILY_POOL) {
+    if (isAnonymous && (await guestPoolUsed()) >= GUEST_DAILY_POOL) {
       return NextResponse.json(
         { success: false, error: await guestPoolMessage() },
         { status: 429 },
@@ -308,7 +323,7 @@ export async function POST(request: NextRequest) {
   if (await aiVelocityExceeded(userId)) {
     return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
   }
-    const claim = await claimAttemptWithId(userId, 'verify', 'user_actions', ['diy_completed', 'diy_pending', 'diy_failed'], verifyCap, user.isAnonymous);
+    const claim = await claimAttemptWithId(userId, 'verify', 'user_actions', ['diy_completed', 'diy_pending', 'diy_failed'], verifyCap, isAnonymous);
     if (claim.overCap) {
       return NextResponse.json(
         {
@@ -317,7 +332,7 @@ export async function POST(request: NextRequest) {
             ? GLOBAL_AI_MESSAGE
             : claim.reason === 'pool'
               ? await guestPoolMessage()
-              : user.isAnonymous
+              : isAnonymous
                 ? 'Daily verification limit reached (2 for guest accounts). Sign in with Google for 30 a day.'
                 : 'Daily verification limit reached (30). Try again tomorrow.',
         },

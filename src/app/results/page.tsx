@@ -34,14 +34,16 @@ function ResultsLoading() {
 // sync loses nothing — the next open retries. Returns whether the
 // server is up (true/false), or null when the attempt itself
 // failed, so the page can say where the picks live.
+let suppliesBaseUpdatedAt: string | null = null;
 async function pushSupplies(supplies: string[]): Promise<boolean | null> {
   try {
     const response = await authedFetch('/api/supplies', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ supplies }),
+      body: JSON.stringify({ supplies, baseUpdatedAt: suppliesBaseUpdatedAt ?? undefined }),
     });
     const result = await readApiJson(response);
+    if (typeof result.updatedAt === 'string') suppliesBaseUpdatedAt = result.updatedAt;
     if (result.serverAvailable === true) return true;
     if (result.serverAvailable === false) return false;
     return null;
@@ -144,6 +146,7 @@ function ResultsContent() {
           setSuppliesSynced(false);
           return;
         }
+        if (typeof result.updatedAt === 'string') suppliesBaseUpdatedAt = result.updatedAt;
         const serverSupplies = Array.isArray(result.supplies)
           ? result.supplies.filter((s: unknown): s is string => typeof s === 'string' && s.trim() !== '')
           : [];

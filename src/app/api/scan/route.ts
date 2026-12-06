@@ -15,6 +15,7 @@ import { runResearchAgent } from '@/lib/agents/research-agent';
 import { serverDb } from '@/lib/data/supabase';
 import { uploadImage, imageUrlForDisplay } from '@/lib/data/storage';
 import { checkDetailsAgainstPhoto, DETAIL_MISMATCH_CONFIDENCE } from '@/lib/vision/detail-check';
+import { acquireLock } from '@/lib/inflight-lock';
 import {
   assertServiceKey,
   requireUser,
@@ -133,14 +134,31 @@ function researchValue(value: number | null | undefined): number | null {
 
 export async function POST(request: NextRequest) {
   try {
-    // Auth first: the user id comes from the validated session token,
-    // never the body — anyone could pass any id from the leaderboard.
     assertServiceKey();
     const user = await requireUser(request);
     if (!user) return unauthorizedResponse();
-    const userId = user.id;
-
     const body = await request.json();
+    // Serialize identical simultaneous scans: both used to miss
+    // dedupe and each spend AI + a charge. The follower waits,
+    // then dedupe returns the leader's saved scan.
+    const image = typeof body.image === 'string' ? body.image : '';
+    const lockKey = image
+      ? `scan:${user.id}:${createHash('sha256').update(image).digest('hex')}:${body.product_name ?? ''}|${body.packaging_type ?? ''}|${JSON.stringify(body.materials ?? '')}`
+      : null;
+    const release = lockKey ? await acquireLock(lockKey) : null;
+    try {
+      return await handleScan(user, body);
+    } finally {
+      release?.();
+    }
+  } catch (error) {
+    return handleRouteError(error, 'Scan API error:');
+  }
+}
+
+async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
+  try {
+    const userId = user.id;
     const base64Image = body.image as string;
 
     if (typeof base64Image !== 'string' || !base64Image) {

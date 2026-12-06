@@ -28,6 +28,7 @@ import { runResearchAgent } from '@/lib/agents/research-agent';
 import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import { acquireDiyGeneration, isStoredOnlyLookup, type DiyInFlightMap } from '@/lib/diy-inflight';
+import { acquireLock } from '@/lib/inflight-lock';
 import { preserveReportedExamples, visibleStoredIdeas } from '@/lib/diy-idea-reports';
 import {
   assertServiceKey,
@@ -360,8 +361,26 @@ async function getDiyIdeas(
           ((idea as { photo_tips?: string[] }).photo_tips ?? []).length === 0,
       );
       if (needsTips) {
-        const filled = await fillMissingPhotoTips(userId, user.isAnonymous, refreshCap, scanId, storedIdeas, reportedExamples);
-        if (filled) ideas = filled;
+        const releaseTips = await acquireLock(`scan-tips:${scanId}`);
+        try {
+          const { data: fresh } = await serverDb.from('scans').select('diy_ideas').eq('id', scanId).single();
+          const freshIdeas = Array.isArray((fresh as { diy_ideas?: unknown } | null)?.diy_ideas)
+            ? ((fresh as { diy_ideas: DIYIdea[] }).diy_ideas)
+            : [];
+          const freshVisible = filterFeasibleIdeas(
+            visibleStoredIdeas(freshIdeas).map((idea) => withEffectiveRequirements(idea)),
+            packagingType,
+            scan.materials || [],
+          );
+          if (freshVisible.length > 0 && freshVisible.every((idea) => Array.isArray(idea.photo_tips) && idea.photo_tips.length > 0)) {
+            ideas = freshVisible;
+          } else {
+            const filled = await fillMissingPhotoTips(userId, user.isAnonymous, refreshCap, scanId, storedIdeas, reportedExamples);
+            if (filled) ideas = filled;
+          }
+        } finally {
+          releaseTips();
+        }
       }
       return NextResponse.json({
         success: true,
@@ -400,6 +419,7 @@ async function getDiyIdeas(
             )
           : [];
         if (cachedIdeas.length > 0) {
+          const releaseStore = await acquireLock(`scan-ideas:${scanId}`);
           try {
             await serverDb
               .from('scans')
@@ -407,6 +427,8 @@ async function getDiyIdeas(
               .eq('id', scanId);
           } catch {
             // Store is best-effort; ideas still return.
+          } finally {
+            releaseStore();
           }
           return NextResponse.json({
             success: true,
@@ -510,15 +532,23 @@ async function getDiyIdeas(
     // Best-effort store: the column may not exist yet (one-time SQL
     // pending), in which case this is a no-op and the next open
     // regenerates again. A failed store never fails the request.
+    const releaseStore = await acquireLock(`scan-ideas:${scanId}`);
     try {
       if ((diyLatestStart.get(scanId) ?? 0) <= diyStartedAt) {
+        // Preserve reports filed while generation ran.
+        const { data: fresh } = await serverDb.from('scans').select('diy_ideas').eq('id', scanId).single();
+        const freshRaw = Array.isArray((fresh as { diy_ideas?: unknown } | null)?.diy_ideas)
+          ? ((fresh as { diy_ideas: DIYIdea[] }).diy_ideas)
+          : rawStoredIdeas;
         await serverDb
           .from('scans')
-          .update({ diy_ideas: [...ideas, ...preserveReportedExamples(rawStoredIdeas)] })
+          .update({ diy_ideas: [...ideas, ...preserveReportedExamples(freshRaw)] })
           .eq('id', scanId);
       }
     } catch {
       // Column missing — ideas still return fine below.
+    } finally {
+      releaseStore();
     }
     // Cache unfiltered sets for the next scan with the same key.
     // Filtered refreshes are personal to those filters, not cached.
