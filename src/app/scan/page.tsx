@@ -551,7 +551,7 @@ export default function ScanPage() {
 
     if (localPackaging && localMaterials) {
       setAutoStatus(
-        `Filled in automatically from ${sources.join(' and ')}. Check them below and correct anything wrong.` +
+        (sources.length ? `Filled in automatically from ${sources.join(' and ')}. ` : 'Filled in automatically. ') + 'Check them below and correct anything wrong.' +
         failedNote +
         (!localProduct ? ' The product name will be read by AI vision when you tap Analyze.' : ''),
       );
