@@ -107,6 +107,9 @@ async function fillMissingPhotoTips(
 // share one provider call; the follower waits, then serves the
 // stored set. Per server instance (best effort across instances).
 const diyInFlight = new Map<string, Promise<void>>();
+// Latest generation start per scan: a slower older refresh must
+// not overwrite a newer selection's stored ideas.
+const diyLatestStart = new Map<string, number>();
 
 export async function GET(request: NextRequest) {
   try {
@@ -386,8 +389,9 @@ export async function GET(request: NextRequest) {
     // Claim the attempt (insert-then-count) instead of the old
     // check-then-log: two requests racing the cap check above could
     // both pass and both burn an AI call.
-    if (!refresh && diyInFlight.has(scanId)) {
-      await diyInFlight.get(scanId);
+    const inFlightKey = [scanId, refresh ? 'refresh' : 'first', constraints.maxMinutes ?? '', constraints.noExtraSupplies ? 1 : 0, constraints.noCutting ? 1 : 0].join('|');
+    if (diyInFlight.has(inFlightKey)) {
+      await diyInFlight.get(inFlightKey);
       const { data: refreshed } = await serverDb
         .from('scans')
         .select('diy_ideas')
@@ -432,7 +436,8 @@ export async function GET(request: NextRequest) {
     ];
     const diyStartedAt = Date.now();
     let releaseInFlight: () => void = () => {};
-    if (!refresh) diyInFlight.set(scanId, new Promise<void>((resolve) => { releaseInFlight = resolve; }));
+    diyInFlight.set(inFlightKey, new Promise<void>((resolve) => { releaseInFlight = resolve; }));
+    diyLatestStart.set(scanId, diyStartedAt);
     const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
     console.log('ai_metric', JSON.stringify({ route: 'diy', latencyMs: Date.now() - diyStartedAt, outcome: error ? 'error' : 'ok', ideas: ideas?.length ?? 0 }));
 
@@ -448,7 +453,7 @@ export async function GET(request: NextRequest) {
     // not spend the user's allowance or a shared guest-pool slot.
     if (error) {
       releaseInFlight();
-      diyInFlight.delete(scanId);
+      diyInFlight.delete(inFlightKey);
       await refundAttemptCapped(claim.attemptId, userId, 'diy_refresh', refreshCap);
       const noFeasible = error.message.includes('no feasible ideas');
       return NextResponse.json(
@@ -470,10 +475,12 @@ export async function GET(request: NextRequest) {
     // pending), in which case this is a no-op and the next open
     // regenerates again. A failed store never fails the request.
     try {
-      await serverDb
-        .from('scans')
-        .update({ diy_ideas: [...ideas, ...preserveReportedExamples(rawStoredIdeas)] })
-        .eq('id', scanId);
+      if ((diyLatestStart.get(scanId) ?? 0) <= diyStartedAt) {
+        await serverDb
+          .from('scans')
+          .update({ diy_ideas: [...ideas, ...preserveReportedExamples(rawStoredIdeas)] })
+          .eq('id', scanId);
+      }
     } catch {
       // Column missing — ideas still return fine below.
     }
@@ -492,7 +499,7 @@ export async function GET(request: NextRequest) {
     }
 
     releaseInFlight();
-    diyInFlight.delete(scanId);
+    diyInFlight.delete(inFlightKey);
     return NextResponse.json({
       success: true,
       scan,
