@@ -54,7 +54,12 @@ export default function LoginPage() {
       });
       const result = await readApiJson(response);
       if (!response.ok || !result.token) {
-        if (result.resetAt) setGuestResetAt(result.resetAt);
+        if (result.resetAt) {
+          // One message beside the guest button, in local time;
+          // the server error repeats the reset in GMT.
+          setGuestResetAt(result.resetAt);
+          return;
+        }
         throw new Error(result.error || 'Could not start a guest session');
       }
       saveAnonSession({ userId: result.userId, token: result.token, name: result.name });
@@ -204,7 +209,9 @@ export default function LoginPage() {
         </button>
         {guestResetAt && (
           <p className="mt-3 text-center text-xs text-red-600">
-            Guest access resets at {new Date(guestResetAt).toLocaleString()}. Sign in with Google to continue now.
+            Guest access resets {new Date(guestResetAt).toDateString() === new Date().toDateString() ? 'today' : 'tomorrow'} at{' '}
+            {new Date(guestResetAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}.
+            Sign in with Google to continue now.
           </p>
         )}
         <p className="mt-3 text-center text-xs text-gray-500">
