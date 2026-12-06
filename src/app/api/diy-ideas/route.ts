@@ -407,7 +407,9 @@ export async function GET(request: NextRequest) {
       ...storedIdeas.map((idea) => idea.title),
       ...reportedExamples.map((idea) => idea.title),
     ];
+    const diyStartedAt = Date.now();
     const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
+    console.log('ai_metric', JSON.stringify({ route: 'diy', latencyMs: Date.now() - diyStartedAt, outcome: error ? 'error' : 'ok', ideas: ideas?.length ?? 0 }));
 
     // A failed generation never returns template ideas: there is
     // no fallback set anymore. On a refresh, return an error

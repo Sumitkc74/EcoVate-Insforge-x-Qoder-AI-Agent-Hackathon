@@ -417,6 +417,27 @@ export async function POST(request: NextRequest) {
     // and 'diy_failed' inserts are rejected until the constraint is
     // widened to include both — see the SQL note in the verify page.
     // The page now shows this error instead of claiming success.)
+    // Lost-response / double-submit guard: recheck completion
+    // right before awarding. A retry after the server finished
+    // (browser never saw the response) hits the early 409; two
+    // concurrent submissions are narrowed to this final check.
+    if (isApproved) {
+      const { data: alreadyCompleted } = await serverDb
+        .from('user_actions')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .eq('action_type', 'diy_completed')
+        .limit(1)
+        .single();
+      if (alreadyCompleted) {
+        return NextResponse.json(
+          { error: 'This project is already verified and its points have been awarded. It cannot be verified again.' },
+          { status: 409 },
+        );
+      }
+    }
+    console.log('ai_metric', JSON.stringify({ route: 'verify', outcome: actionType, unavailable: verificationUnavailable }));
     let saved = true;
     let saveError: string | null = null;
     try {
