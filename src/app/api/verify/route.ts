@@ -22,7 +22,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { verifyChallengeWithGroq, verifyMatchWithGroq, ChallengeVerdict } from '@/lib/vision/groq-vision';
-import { matchAsk } from '@/lib/verify/verify-prompts';
+import { matchAsk, physicalSceneAsk } from '@/lib/verify/verify-prompts';
 import { uploadImage, storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
@@ -66,6 +66,8 @@ function parseChallengeVerdict(parsed: Record<string, unknown>): ChallengeVerdic
     projectMatchConfidence: Math.min(1, Math.max(0, Number(parsed.projectMatchConfidence) || 0)),
     codeSeen,
     codeVisible: Boolean(parsed.codeVisible) && codeSeen !== null,
+    physicalScene: parsed.physicalScene !== false,
+    physicalSceneConfidence: Math.min(1, Math.max(0, Number(parsed.physicalSceneConfidence) || 0)),
     feedback: String(parsed.feedback || 'No feedback provided'),
   };
 }
@@ -371,6 +373,8 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         projectMatchConfidence: 0,
         codeSeen: null,
         codeVisible: false,
+        physicalScene: true,
+        physicalSceneConfidence: 0,
         feedback: 'Automatic verification is unavailable right now, so your project is saved as pending. You can check it in History.',
       };
     }
@@ -390,14 +394,17 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const codeOk = verdict.codeVisible
       && verdict.codeSeen !== null
       && normalizeCode(verdict.codeSeen) === normalizeCode(issuedCode);
-    const isApproved = verdict.projectMatch && verdict.projectMatchConfidence >= 0.85 && codeOk;
+    const nonPhysical = !verdict.physicalScene && verdict.physicalSceneConfidence >= 0.85;
+    const isApproved = verdict.projectMatch && verdict.projectMatchConfidence >= 0.85 && codeOk && !nonPhysical;
 
     // If the evidence is unclear, say so plainly and ask for a
     // clearer capture — that is a failed attempt, not a verdict on
     // the project, and the user retries with a fresh code.
     const feedback = verificationUnavailable
       ? verdict.feedback
-      : !verdict.codeVisible
+      : nonPhysical
+        ? 'This doesn\u2019t look like a photo of a real project. Take a camera photo of your finished project with the code on paper beside it.'
+        : !verdict.codeVisible
         ? 'We couldn\u2019t read the code in the photo. Make sure the code is written clearly on paper next to your project, then take a clearer photo with the camera.'
         : !codeOk
           ? 'The code in the photo doesn\u2019t match the one shown for this attempt. Please get a fresh code and try again.'
@@ -561,7 +568,7 @@ async function runChallengeCheck(
       // image almost never reproduces the exact item from the scan.
       // The match question is the shared one (see verify-prompts.ts)
       // so the points and feedback-only verdicts cannot drift apart.
-      const verifyPrompt = `You are evaluating a DIY upcycling project verification photo. ${matchAsk(packagingType, projectTitle, scanPhoto)} Second, there should be a short code handwritten on a piece of paper in the photo, next to the project. Read exactly what the code says and report it character for character. Do not guess: if the code is missing, blurry or unreadable, say so. Respond ONLY with a JSON object: {"projectMatch": true or false, "projectMatchConfidence": number between 0 and 1, "codeSeen": "the code exactly as you read it, or null if it cannot be read", "codeVisible": true or false, "feedback": "brief explanation"}.`;
+      const verifyPrompt = `You are evaluating a DIY upcycling project verification photo. ${matchAsk(packagingType, projectTitle, scanPhoto)} Second, there should be a short code handwritten on a piece of paper in the photo, next to the project. Read exactly what the code says and report it character for character. Do not guess: if the code is missing, blurry or unreadable, say so.${physicalSceneAsk} Respond ONLY with a JSON object: {"projectMatch": true or false, "projectMatchConfidence": number between 0 and 1, "codeSeen": "the code exactly as you read it, or null if it cannot be read", "codeVisible": true or false, "physicalScene": true or false, "physicalSceneConfidence": number between 0 and 1, "feedback": "brief explanation"}.`;
       const scanMimeMatch = scanPhoto?.match(/^data:([^;]+);base64,/);
       const verifyParts = [
         { text: verifyPrompt },

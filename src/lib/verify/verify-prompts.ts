@@ -28,3 +28,8 @@ export function matchAsk(
     : '';
   return `Expected project: a DIY project made from a "${packagingType}", titled "${projectTitle}". Does this image show that completed DIY project made from that packaging? Be fair but accurate.${scanMatch}`;
 }
+
+/** Physical-scene check for the points path: a generated image or a
+ * photo of a screen/printout must not earn points even with the
+ * code visible. Only a confident non-physical verdict blocks. */
+export const physicalSceneAsk = ` Third, judge whether this is a photograph of a real physical scene, or instead an AI-generated image, a photo of a screen, or a photo of a printed picture. Look for generated-image signs (impossible or melted details, garbled text, inconsistent shadows or reflections, overly smooth surfaces) and screen/print signs (pixel grid, moire, glare, bezel or paper edges around the whole scene). Report physicalScene true only for a real physical scene, with physicalSceneConfidence between 0 and 1.`;

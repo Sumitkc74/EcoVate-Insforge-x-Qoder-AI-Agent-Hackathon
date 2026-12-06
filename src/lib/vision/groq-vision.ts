@@ -8,7 +8,7 @@
  * Default: the model Groq's own vision docs list as of Nov 2026.
  */
 
-import { matchAsk } from '../verify/verify-prompts';
+import { matchAsk, physicalSceneAsk } from '../verify/verify-prompts';
 import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
 import { clearGroqBackoff, isGroqBackedOff, noteGroqRateLimit } from './groq-backoff';
 
@@ -306,6 +306,8 @@ export type ChallengeVerdict = {
   projectMatchConfidence: number;
   codeSeen: string | null;
   codeVisible: boolean;
+  physicalScene: boolean;
+  physicalSceneConfidence: number;
   feedback: string;
 };
 
@@ -325,7 +327,7 @@ export async function verifyChallengeWithGroq(
   // The match question is the shared one (see verify-prompts.ts);
   // temperature 0 so the same evidence gives the same verdict.
   const parsed = await callGroqVision(
-    `You are evaluating a DIY upcycling project verification photo. ${matchAsk(packagingType, projectTitle, scanImageDataUrl ?? null)} Second, there should be a short code handwritten on a piece of paper in the photo, next to the project. Read exactly what the code says and report it character for character. Do not guess: if the code is missing, blurry or unreadable, say so. Reply with a JSON object only: {"projectMatch": true or false, "projectMatchConfidence": number between 0 and 1, "codeSeen": the code exactly as you read it, or null if it cannot be read, "codeVisible": true or false, "feedback": "brief explanation"}.`,
+    `You are evaluating a DIY upcycling project verification photo. ${matchAsk(packagingType, projectTitle, scanImageDataUrl ?? null)} Second, there should be a short code handwritten on a piece of paper in the photo, next to the project. Read exactly what the code says and report it character for character. Do not guess: if the code is missing, blurry or unreadable, say so.${physicalSceneAsk} Reply with a JSON object only: {"projectMatch": true or false, "projectMatchConfidence": number between 0 and 1, "codeSeen": the code exactly as you read it, or null if it cannot be read, "codeVisible": true or false, "physicalScene": true or false, "physicalSceneConfidence": number between 0 and 1, "feedback": "brief explanation"}.`,
     imageDataUrl,
     25000,
     0,
@@ -338,6 +340,8 @@ export async function verifyChallengeWithGroq(
     projectMatchConfidence: Math.min(1, Math.max(0, Number(parsed.projectMatchConfidence) || 0)),
     codeSeen,
     codeVisible: Boolean(parsed.codeVisible) && codeSeen !== null,
+    physicalScene: parsed.physicalScene !== false,
+    physicalSceneConfidence: Math.min(1, Math.max(0, Number(parsed.physicalSceneConfidence) || 0)),
     feedback: String(parsed.feedback || 'No feedback provided'),
   };
 }
