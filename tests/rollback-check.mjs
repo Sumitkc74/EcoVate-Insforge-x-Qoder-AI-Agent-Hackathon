@@ -6,6 +6,7 @@
 // ECOVATE_CHECKED_STEP (step index checked before rollback).
 // Verifies the previous build reads the new records, resumes the
 // checklist, and displays the photo. Refuses production.
+import { assertStagingTarget } from './staging-guard.mjs';
 const required = process.env.CI === 'true' || process.env.ECOVATE_STAGING_REQUIRED === '1';
 const fixtures = {
   ECOVATE_ROLLBACK_URL: process.env.ECOVATE_ROLLBACK_URL,
@@ -23,12 +24,8 @@ if (missing.length > 0) {
   process.exit(0);
 }
 const base = fixtures.ECOVATE_ROLLBACK_URL;
-let host = '';
-try { host = new URL(base).hostname; } catch { /* below */ }
-if (!host || host === 'ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app' || process.env.ECOVATE_STAGING_CONFIRM !== 'staging') {
-  console.error('FAIL - refusing to run against production');
-  process.exit(1);
-}
+assertStagingTarget(base, 'rollback target');
+assertStagingTarget(fixtures.ECOVATE_PHOTO_URL, 'photo URL');
 const headers = { Authorization: `Bearer ${fixtures.ECOVATE_TOKEN_A}`, 'Content-Type': 'application/json' };
 let ran = 0;
 function expect(name, cond) {

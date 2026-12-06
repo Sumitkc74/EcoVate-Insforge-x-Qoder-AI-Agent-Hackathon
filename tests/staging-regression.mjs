@@ -8,6 +8,7 @@
 // Token A must be a guest so dashboard scan usage is readable.
 // Locally, missing fixtures skip with exit 0. In CI
 // (CI=true or ECOVATE_STAGING_REQUIRED=1) missing fixtures FAIL.
+import { assertStagingTarget } from './staging-guard.mjs';
 const required = process.env.CI === 'true' || process.env.ECOVATE_STAGING_REQUIRED === '1';
 const fixtures = {
   ECOVATE_STAGING_URL: process.env.ECOVATE_STAGING_URL,
@@ -29,15 +30,8 @@ if (missing.length > 0) {
   process.exit(0);
 }
 const base = fixtures.ECOVATE_STAGING_URL;
-// Refuse production: known live host, or any host not explicitly
-// confirmed as staging.
-const PROD_HOSTS = ['ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app'];
-let host = '';
-try { host = new URL(base).hostname; } catch { /* handled below */ }
-if (!host || PROD_HOSTS.includes(host) || process.env.ECOVATE_STAGING_CONFIRM !== 'staging') {
-  console.error('FAIL - refusing to run: set ECOVATE_STAGING_CONFIRM=staging and point ECOVATE_STAGING_URL at staging, never production');
-  process.exit(1);
-}
+assertStagingTarget(base, 'staging target');
+assertStagingTarget(fixtures.ECOVATE_PHOTO_URL, 'photo URL');
 const tokenA = fixtures.ECOVATE_TOKEN_A;
 const tokenB = fixtures.ECOVATE_TOKEN_B;
 const scanId = fixtures.ECOVATE_SCAN_ID;
