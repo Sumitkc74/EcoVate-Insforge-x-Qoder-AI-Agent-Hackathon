@@ -103,6 +103,11 @@ async function fillMissingPhotoTips(
   }
 }
 
+// In-flight DIY generations by scan: two simultaneous first opens
+// share one provider call; the follower waits, then serves the
+// stored set. Per server instance (best effort across instances).
+const diyInFlight = new Map<string, Promise<void>>();
+
 export async function GET(request: NextRequest) {
   try {
     // The user id comes from the validated session token, never the
@@ -381,6 +386,24 @@ export async function GET(request: NextRequest) {
     // Claim the attempt (insert-then-count) instead of the old
     // check-then-log: two requests racing the cap check above could
     // both pass and both burn an AI call.
+    if (!refresh && diyInFlight.has(scanId)) {
+      await diyInFlight.get(scanId);
+      const { data: refreshed } = await serverDb
+        .from('scans')
+        .select('diy_ideas')
+        .eq('id', scanId)
+        .single();
+      const waited = Array.isArray((refreshed as { diy_ideas?: unknown } | null)?.diy_ideas)
+        ? filterFeasibleIdeas(
+            ((refreshed as { diy_ideas: DIYIdea[] }).diy_ideas).map((idea) => withEffectiveRequirements(idea)),
+            packagingType,
+            scan.materials || [],
+          )
+        : [];
+      if (waited.length > 0) {
+        return NextResponse.json({ success: true, scan, packagingType, diyIdeas: waited, fromStored: true, research: researchJson });
+      }
+    }
     if (await aiVelocityExceeded(userId)) {
       return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
     }
@@ -408,6 +431,8 @@ export async function GET(request: NextRequest) {
       ...reportedExamples.map((idea) => idea.title),
     ];
     const diyStartedAt = Date.now();
+    let releaseInFlight: () => void = () => {};
+    if (!refresh) diyInFlight.set(scanId, new Promise<void>((resolve) => { releaseInFlight = resolve; }));
     const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
     console.log('ai_metric', JSON.stringify({ route: 'diy', latencyMs: Date.now() - diyStartedAt, outcome: error ? 'error' : 'ok', ideas: ideas?.length ?? 0 }));
 
@@ -422,6 +447,8 @@ export async function GET(request: NextRequest) {
     // refunded: a failed generation produced nothing, so it must
     // not spend the user's allowance or a shared guest-pool slot.
     if (error) {
+      releaseInFlight();
+      diyInFlight.delete(scanId);
       await refundAttemptCapped(claim.attemptId, userId, 'diy_refresh', refreshCap);
       const noFeasible = error.message.includes('no feasible ideas');
       return NextResponse.json(
@@ -464,6 +491,8 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    releaseInFlight();
+    diyInFlight.delete(scanId);
     return NextResponse.json({
       success: true,
       scan,

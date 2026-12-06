@@ -160,6 +160,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const submittedMaterials = Array.isArray(body.materials)
+      ? body.materials.filter((m: unknown): m is string => typeof m === 'string')
+      : typeof body.materials === 'string'
+        ? body.materials.split(',').map((m: string) => m.trim()).filter(Boolean)
+        : [];
+    const submittedProduct = typeof body.product_name === 'string' ? body.product_name.trim() : '';
+    const submittedPackaging = typeof body.packaging_type === 'string' ? body.packaging_type.trim() : '';
+
     // Same-photo dedupe: re-scanning the identical photo returns
     // the stored scan with no AI call and no attempt spent. Needs
     // the one-time SQL: ALTER TABLE public.scans ADD COLUMN IF NOT
@@ -185,6 +193,17 @@ export async function POST(request: NextRequest) {
           .maybeSingle();
         const packagingType = (action as { packaging_type?: string } | null)?.packaging_type || 'unknown';
         const materials = Array.isArray(row.materials) ? (row.materials as string[]) : [];
+        // Corrections win over dedupe: if the user changed the
+        // product, packaging, or materials for the same photo,
+        // fall through to a fresh analysis instead of returning
+        // the old result. Identical retries still dedupe.
+        const norm = (v: string) => v.trim().toLowerCase();
+        const detailsChanged =
+          (submittedProduct && norm(submittedProduct) !== norm(String(row.product_name || ''))) ||
+          (submittedPackaging && norm(submittedPackaging) !== norm(packagingType)) ||
+          (submittedMaterials.length > 0 &&
+            submittedMaterials.map(norm).sort().join('|') !== materials.map(norm).sort().join('|'));
+        if (detailsChanged) throw new Error('details changed');
         const research = await runResearchAgent(materials, packagingType, {
           materialUnknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
         });
