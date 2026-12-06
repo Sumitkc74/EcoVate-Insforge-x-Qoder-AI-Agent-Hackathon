@@ -296,6 +296,8 @@ export async function guestPoolResetAt(): Promise<string | null> {
 }
 
 export async function guestPoolMessage(): Promise<string> {
+  // Metric only: no user data, photos, or codes in logs.
+  console.log('ai_metric', JSON.stringify({ route: 'guest_limit', outcome: 'hit' }));
   const resetAt = await guestPoolResetAt();
   if (!resetAt) return GUEST_POOL_MESSAGE;
   return `Guest logins are exhausted for the day. Guest access resets at ${new Date(resetAt).toUTCString()}. Sign in with Google to continue now.`;

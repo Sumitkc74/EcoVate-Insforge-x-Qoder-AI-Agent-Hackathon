@@ -29,6 +29,15 @@ if (missing.length > 0) {
   process.exit(0);
 }
 const base = fixtures.ECOVATE_STAGING_URL;
+// Refuse production: known live host, or any host not explicitly
+// confirmed as staging.
+const PROD_HOSTS = ['ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app'];
+let host = '';
+try { host = new URL(base).hostname; } catch { /* handled below */ }
+if (!host || PROD_HOSTS.includes(host) || process.env.ECOVATE_STAGING_CONFIRM !== 'staging') {
+  console.error('FAIL - refusing to run: set ECOVATE_STAGING_CONFIRM=staging and point ECOVATE_STAGING_URL at staging, never production');
+  process.exit(1);
+}
 const tokenA = fixtures.ECOVATE_TOKEN_A;
 const tokenB = fixtures.ECOVATE_TOKEN_B;
 const scanId = fixtures.ECOVATE_SCAN_ID;
@@ -43,7 +52,15 @@ function expect(name, cond) {
 
 // 1. Scan-retry dedupe: identical resubmission returns the same
 // scan, not a second history entry/charge.
-const payload = fixtures.ECOVATE_SCAN_PAYLOAD_JSON;
+const runId = `staging-${Date.now()}`;
+let payload = fixtures.ECOVATE_SCAN_PAYLOAD_JSON;
+try {
+  const parsed = JSON.parse(payload);
+  if (parsed && typeof parsed === 'object') {
+    parsed.productName = `${parsed.productName || 'Test'} ${runId}`;
+    payload = JSON.stringify(parsed);
+  }
+} catch { /* payload used as-is */ }
 async function scanUsage() {
   const d = await fetch(`${base}/api/dashboard`, { headers: headers(tokenA) }).then((r) => r.json()).catch(() => ({}));
   return typeof d.guestUsage?.scans === 'number' ? d.guestUsage.scans : null;
@@ -65,7 +82,7 @@ expect('scan quota charged once', usageBefore !== null && usageAfter !== null &&
 
 // 2. Concurrent identical DIY refreshes share one generation and
 // return identical idea titles.
-const diyUrl = `${base}/api/diy-ideas?scanId=${encodeURIComponent(scanId)}&refresh=1`;
+const diyUrl = `${base}/api/diy-ideas?scanId=${encodeURIComponent(firstId || scanId)}&refresh=1`;
 const callsBefore = await aiCalls();
 const [d1, d2] = await Promise.all([
   fetch(diyUrl, { headers: headers(tokenA) }).then((r) => r.json()).catch(() => ({})),
@@ -82,11 +99,21 @@ const owner = await fetch(photoUrl, { headers: headers(tokenA) });
 expect('completion photo opens for owner', owner.status === 200);
 const other = await fetch(photoUrl, { headers: headers(tokenB) });
 expect('completion photo blocked for second account', other.status === 404);
-await fetch(`${base}/api/history`, {
+const del = await fetch(`${base}/api/history`, {
   method: 'DELETE',
   headers: headers(tokenA),
   body: JSON.stringify({ type: 'scan', id: scanId }),
 });
+expect('seeded scan deletion succeeded', del.status === 200);
+// Clean up this run's disposable scan too.
+if (firstId) {
+  const cleanup = await fetch(`${base}/api/history`, {
+    method: 'DELETE',
+    headers: headers(tokenA),
+    body: JSON.stringify({ type: 'scan', id: firstId }),
+  });
+  expect('disposable scan cleanup succeeded', cleanup.status === 200);
+}
 const after = await fetch(photoUrl, { headers: headers(tokenA) });
 expect('completion photo unavailable after deletion', after.status === 404);
 
