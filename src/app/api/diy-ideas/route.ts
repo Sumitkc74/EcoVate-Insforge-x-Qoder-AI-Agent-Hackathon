@@ -95,10 +95,18 @@ async function fillMissingPhotoTips(
     });
     const releaseMerge = await acquireLock(`scan-ideas:${scanId}`);
     try {
-      const { data: fresh } = await serverDb.from('scans').select('diy_ideas').eq('id', scanId).single();
-      const current = Array.isArray((fresh as { diy_ideas?: unknown } | null)?.diy_ideas)
-        ? ((fresh as { diy_ideas: DIYIdea[] }).diy_ideas)
-        : [...storedIdeas, ...reportedExamples];
+      const { data: fresh, error: freshError } = await serverDb.from('scans').select('diy_ideas').eq('id', scanId).single();
+      if (freshError || !Array.isArray((fresh as { diy_ideas?: unknown } | null)?.diy_ideas)) {
+        // Reread failed: never write the old snapshot back over
+        // possibly newer ideas/reports. Serve tips in memory only.
+        return visibleStoredIdeas(storedIdeas.map((idea) => {
+          const existing = (idea as { photo_tips?: unknown }).photo_tips;
+          if (Array.isArray(existing) && existing.length > 0) return idea;
+          const group = tipsByTitle.get((idea as { title?: string }).title || '');
+          return group ? { ...idea, photo_tips: group } : idea;
+        }));
+      }
+      const current = (fresh as { diy_ideas: DIYIdea[] }).diy_ideas;
       const mergedAll = current.map((idea) => {
         const existing = (idea as { photo_tips?: unknown }).photo_tips;
         if (Array.isArray(existing) && existing.length > 0) return idea;

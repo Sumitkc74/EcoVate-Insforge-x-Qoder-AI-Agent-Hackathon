@@ -3,7 +3,9 @@
 // Fixtures: ECOVATE_STAGING_URL, ECOVATE_TOKEN_A, ECOVATE_TOKEN_B,
 // ECOVATE_SCAN_ID (seeded scan owned by A), ECOVATE_PHOTO_URL
 // (completion photo on that scan), ECOVATE_SCAN_PAYLOAD_JSON
-// (a valid POST /api/scan body for the retry-dedupe check).
+// (a valid POST /api/scan body for the retry-dedupe check),
+// ECOVATE_AI_CALLS_URL (staging AI stub counter, returns {calls}).
+// Token A must be a guest so dashboard scan usage is readable.
 // Locally, missing fixtures skip with exit 0. In CI
 // (CI=true or ECOVATE_STAGING_REQUIRED=1) missing fixtures FAIL.
 const required = process.env.CI === 'true' || process.env.ECOVATE_STAGING_REQUIRED === '1';
@@ -14,6 +16,7 @@ const fixtures = {
   ECOVATE_SCAN_ID: process.env.ECOVATE_SCAN_ID,
   ECOVATE_PHOTO_URL: process.env.ECOVATE_PHOTO_URL,
   ECOVATE_SCAN_PAYLOAD_JSON: process.env.ECOVATE_SCAN_PAYLOAD_JSON,
+  ECOVATE_AI_CALLS_URL: process.env.ECOVATE_AI_CALLS_URL,
 };
 const missing = Object.entries(fixtures).filter(([, v]) => !v).map(([k]) => k);
 if (missing.length > 0) {
@@ -41,6 +44,15 @@ function expect(name, cond) {
 // 1. Scan-retry dedupe: identical resubmission returns the same
 // scan, not a second history entry/charge.
 const payload = fixtures.ECOVATE_SCAN_PAYLOAD_JSON;
+async function scanUsage() {
+  const d = await fetch(`${base}/api/dashboard`, { headers: headers(tokenA) }).then((r) => r.json()).catch(() => ({}));
+  return typeof d.guestUsage?.scans === 'number' ? d.guestUsage.scans : null;
+}
+async function aiCalls() {
+  const d = await fetch(fixtures.ECOVATE_AI_CALLS_URL).then((r) => r.json()).catch(() => ({}));
+  return typeof d.calls === 'number' ? d.calls : null;
+}
+const usageBefore = await scanUsage();
 const first = await fetch(`${base}/api/scan`, { method: 'POST', headers: headers(tokenA), body: payload });
 const firstJson = await first.json().catch(() => ({}));
 const retry = await fetch(`${base}/api/scan`, { method: 'POST', headers: headers(tokenA), body: payload });
@@ -48,16 +60,21 @@ const retryJson = await retry.json().catch(() => ({}));
 const firstId = firstJson.scanId || firstJson.scan?.id;
 const retryId = retryJson.scanId || retryJson.scan?.id;
 expect('scan retry dedupes to same scan', Boolean(firstId) && firstId === retryId);
+const usageAfter = await scanUsage();
+expect('scan quota charged once', usageBefore !== null && usageAfter !== null && usageAfter - usageBefore === 1);
 
 // 2. Concurrent identical DIY refreshes share one generation and
 // return identical idea titles.
 const diyUrl = `${base}/api/diy-ideas?scanId=${encodeURIComponent(scanId)}&refresh=1`;
+const callsBefore = await aiCalls();
 const [d1, d2] = await Promise.all([
   fetch(diyUrl, { headers: headers(tokenA) }).then((r) => r.json()).catch(() => ({})),
   fetch(diyUrl, { headers: headers(tokenA) }).then((r) => r.json()).catch(() => ({})),
 ]);
 const titles = (d) => (d.diyIdeas || []).map((i) => i.title).join('|');
 expect('concurrent DIY refreshes return identical ideas', titles(d1) !== '' && titles(d1) === titles(d2));
+const callsAfter = await aiCalls();
+expect('concurrent DIY made one provider call', callsBefore !== null && callsAfter !== null && callsAfter - callsBefore === 1);
 
 // 3. Photo lifecycle: owner opens, second account blocked,
 // unavailable after the scan is deleted.
