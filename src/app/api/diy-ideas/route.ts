@@ -27,6 +27,7 @@ import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
 import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
+import { acquireDiyGeneration, isStoredOnlyLookup, type DiyInFlightMap } from '@/lib/diy-inflight';
 import { preserveReportedExamples, visibleStoredIdeas } from '@/lib/diy-idea-reports';
 import {
   assertServiceKey,
@@ -106,7 +107,7 @@ async function fillMissingPhotoTips(
 // In-flight DIY generations by scan: two simultaneous first opens
 // share one provider call; the follower waits, then serves the
 // stored set. Per server instance (best effort across instances).
-const diyInFlight = new Map<string, Promise<boolean>>();
+const diyInFlight: DiyInFlightMap = new Map();
 // Latest generation start per scan: a slower older refresh must
 // not overwrite a newer selection's stored ideas.
 const diyLatestStart = new Map<string, number>();
@@ -139,22 +140,27 @@ export async function GET(request: NextRequest) {
       refreshParam && request.nextUrl.searchParams.get('noSupplies') === '1' ? 1 : 0,
       refreshParam && request.nextUrl.searchParams.get('noCutting') === '1' ? 1 : 0,
     ].join('|');
-    let waitedForLeader = false;
-    for (;;) {
-      const existing = diyInFlight.get(inFlightKey);
-      if (!existing) break;
-      if (await existing) { waitedForLeader = true; break; }
+    // Read-only storedOnly lookups stay outside the generation
+    // lock: they never generate, and holding the key let woken
+    // first opens race when the lookup stored nothing.
+    if (isStoredOnlyLookup(request.nextUrl.searchParams)) {
+      return await getDiyIdeas(request, user, scanId, false, null);
     }
-    let releaseInFlight: (success: boolean) => void = () => {};
-    if (!waitedForLeader) {
-      diyInFlight.set(inFlightKey, new Promise<boolean>((resolve) => { releaseInFlight = resolve; }));
-    }
+    const { waitedForLeader, leaderIdeas, release } = await acquireDiyGeneration(diyInFlight, inFlightKey);
     try {
-      const response = await getDiyIdeas(request, user, scanId, waitedForLeader);
-      releaseInFlight(response.status < 400);
+      const response = await getDiyIdeas(request, user, scanId, waitedForLeader, leaderIdeas);
+      // Share the leader's actual ideas with identical waiting
+      // requests; the shared diy_ideas field may already hold a
+      // different-filter refresh's set by the time they reread it.
+      let ideas: unknown[] | undefined;
+      try {
+        const body = await response.clone().json() as { diyIdeas?: unknown };
+        if (Array.isArray(body.diyIdeas)) ideas = body.diyIdeas;
+      } catch { /* non-JSON response: followers fall back */ }
+      release({ success: response.status < 400, ideas });
       return response;
     } finally {
-      if (!waitedForLeader) diyInFlight.delete(inFlightKey);
+      release({ success: false });
     }
   } catch (error) {
     return handleRouteError(error, 'DIY ideas API error:');
@@ -166,6 +172,7 @@ async function getDiyIdeas(
   user: NonNullable<Awaited<ReturnType<typeof requireUser>>>,
   scanId: string,
   waitedForLeader: boolean,
+  leaderIdeas: unknown[] | null,
 ) {
   try {
     const userId = user.id;
@@ -316,12 +323,12 @@ async function getDiyIdeas(
     // the one-time SQL widening the usage_attempts CHECK to include
     // 'diy_refresh'; until then the log fails silently and the cap
     // cannot be enforced.
-    if (waitedForLeader && storedIdeas.length > 0) {
+    if (waitedForLeader && leaderIdeas && leaderIdeas.length > 0) {
       return NextResponse.json({
         success: true,
         scan,
         packagingType,
-        diyIdeas: storedIdeas,
+        diyIdeas: leaderIdeas,
         fromStored: true,
         research: researchJson,
       });
