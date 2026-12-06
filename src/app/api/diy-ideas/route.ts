@@ -25,7 +25,7 @@ import { storageKeyFromUrl } from '@/lib/data/storage';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
-import { NO_FILTERS, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
+import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import { preserveReportedExamples, visibleStoredIdeas } from '@/lib/diy-idea-reports';
 import {
@@ -137,8 +137,7 @@ export async function GET(request: NextRequest) {
     // generation for an old scan is always unconstrained.
     const constraints: DiyFilters = refresh
       ? (() => {
-          const rawMinutes = Number(request.nextUrl.searchParams.get('maxMinutes'));
-          const maxMinutes = Number.isFinite(rawMinutes) ? Math.min(240, Math.max(5, Math.round(rawMinutes))) : null;
+          const maxMinutes = parseMaxMinutes(request.nextUrl.searchParams.get('maxMinutes'));
           return {
             maxMinutes,
             noExtraSupplies: request.nextUrl.searchParams.get('noSupplies') === '1',

@@ -521,3 +521,12 @@ export function relaxationHint(ideas: DIYIdea[], filters: DiyFilters): string | 
       : `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}`;
   return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
 }
+
+// Parse the maxMinutes query param: missing or blank means
+// "Any time" (null, no constraint) — Number(null) is 0, which
+// used to clamp to a 5-minute limit on every unfiltered refresh.
+export function parseMaxMinutes(raw: string | null): number | null {
+  if (raw === null || raw.trim() === '') return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.min(240, Math.max(5, Math.round(value))) : null;
+}
