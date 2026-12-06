@@ -1,34 +1,76 @@
 // Staging regression checks. Requires a staging deployment with
-// simulated AI responses and two test accounts. Skips (exit 0)
-// unless ECOVATE_STAGING_URL, ECOVATE_TOKEN_A, ECOVATE_TOKEN_B set.
-// Covers: scan retry dedupe/charge, concurrent DIY, photo lifecycle.
-const base = process.env.ECOVATE_STAGING_URL;
-const tokenA = process.env.ECOVATE_TOKEN_A;
-const tokenB = process.env.ECOVATE_TOKEN_B;
-if (!base || !tokenA || !tokenB) {
-  console.log('staging regression skipped: set ECOVATE_STAGING_URL, ECOVATE_TOKEN_A, ECOVATE_TOKEN_B');
+// simulated AI responses and two test accounts.
+// Fixtures: ECOVATE_STAGING_URL, ECOVATE_TOKEN_A, ECOVATE_TOKEN_B,
+// ECOVATE_SCAN_ID (seeded scan owned by A), ECOVATE_PHOTO_URL
+// (completion photo on that scan), ECOVATE_SCAN_PAYLOAD_JSON
+// (a valid POST /api/scan body for the retry-dedupe check).
+// Locally, missing fixtures skip with exit 0. In CI
+// (CI=true or ECOVATE_STAGING_REQUIRED=1) missing fixtures FAIL.
+const required = process.env.CI === 'true' || process.env.ECOVATE_STAGING_REQUIRED === '1';
+const fixtures = {
+  ECOVATE_STAGING_URL: process.env.ECOVATE_STAGING_URL,
+  ECOVATE_TOKEN_A: process.env.ECOVATE_TOKEN_A,
+  ECOVATE_TOKEN_B: process.env.ECOVATE_TOKEN_B,
+  ECOVATE_SCAN_ID: process.env.ECOVATE_SCAN_ID,
+  ECOVATE_PHOTO_URL: process.env.ECOVATE_PHOTO_URL,
+  ECOVATE_SCAN_PAYLOAD_JSON: process.env.ECOVATE_SCAN_PAYLOAD_JSON,
+};
+const missing = Object.entries(fixtures).filter(([, v]) => !v).map(([k]) => k);
+if (missing.length > 0) {
+  const msg = `staging fixtures missing: ${missing.join(', ')}`;
+  if (required) {
+    console.error(`FAIL - ${msg}`);
+    process.exit(1);
+  }
+  console.log(`staging regression skipped: ${msg}`);
   process.exit(0);
 }
+const base = fixtures.ECOVATE_STAGING_URL;
+const tokenA = fixtures.ECOVATE_TOKEN_A;
+const tokenB = fixtures.ECOVATE_TOKEN_B;
+const scanId = fixtures.ECOVATE_SCAN_ID;
+const photoUrl = fixtures.ECOVATE_PHOTO_URL;
 const headers = (t) => ({ Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' });
-async function expect(name, cond) {
+let ran = 0;
+function expect(name, cond) {
+  ran += 1;
   if (!cond) { console.error(`FAIL - ${name}`); process.exitCode = 1; }
   else console.log(`ok - ${name}`);
 }
-// Photo lifecycle needs a completion-photo URL from a seeded
-// staging scan: ECOVATE_PHOTO_URL (owner A) + delete via scan id.
-const photoUrl = process.env.ECOVATE_PHOTO_URL;
-if (photoUrl) {
-  const owner = await fetch(photoUrl, { headers: headers(tokenA) });
-  await expect('completion photo opens for owner', owner.status === 200);
-  const other = await fetch(photoUrl, { headers: headers(tokenB) });
-  await expect('completion photo blocked for second account', other.status === 404);
-  const scanId = process.env.ECOVATE_SCAN_ID;
-  if (scanId) {
-    await fetch(`${base}/api/scans/${scanId}`, { method: 'DELETE', headers: headers(tokenA) });
-    const after = await fetch(photoUrl, { headers: headers(tokenA) });
-    await expect('completion photo unavailable after deletion', after.status === 404);
-  }
-} else {
-  console.log('photo lifecycle skipped: set ECOVATE_PHOTO_URL (+ ECOVATE_SCAN_ID)');
-}
-console.log('staging checks done (scan-retry + concurrent DIY run against seeded staging scan; see README)');
+
+// 1. Scan-retry dedupe: identical resubmission returns the same
+// scan, not a second history entry/charge.
+const payload = fixtures.ECOVATE_SCAN_PAYLOAD_JSON;
+const first = await fetch(`${base}/api/scan`, { method: 'POST', headers: headers(tokenA), body: payload });
+const firstJson = await first.json().catch(() => ({}));
+const retry = await fetch(`${base}/api/scan`, { method: 'POST', headers: headers(tokenA), body: payload });
+const retryJson = await retry.json().catch(() => ({}));
+const firstId = firstJson.scanId || firstJson.scan?.id;
+const retryId = retryJson.scanId || retryJson.scan?.id;
+expect('scan retry dedupes to same scan', Boolean(firstId) && firstId === retryId);
+
+// 2. Concurrent identical DIY refreshes share one generation and
+// return identical idea titles.
+const diyUrl = `${base}/api/diy-ideas?scanId=${encodeURIComponent(scanId)}&refresh=1`;
+const [d1, d2] = await Promise.all([
+  fetch(diyUrl, { headers: headers(tokenA) }).then((r) => r.json()).catch(() => ({})),
+  fetch(diyUrl, { headers: headers(tokenA) }).then((r) => r.json()).catch(() => ({})),
+]);
+const titles = (d) => (d.diyIdeas || []).map((i) => i.title).join('|');
+expect('concurrent DIY refreshes return identical ideas', titles(d1) !== '' && titles(d1) === titles(d2));
+
+// 3. Photo lifecycle: owner opens, second account blocked,
+// unavailable after the scan is deleted.
+const owner = await fetch(photoUrl, { headers: headers(tokenA) });
+expect('completion photo opens for owner', owner.status === 200);
+const other = await fetch(photoUrl, { headers: headers(tokenB) });
+expect('completion photo blocked for second account', other.status === 404);
+await fetch(`${base}/api/history`, {
+  method: 'DELETE',
+  headers: headers(tokenA),
+  body: JSON.stringify({ type: 'scan', id: scanId }),
+});
+const after = await fetch(photoUrl, { headers: headers(tokenA) });
+expect('completion photo unavailable after deletion', after.status === 404);
+
+console.log(`staging checks done: ${ran} assertions ran`);

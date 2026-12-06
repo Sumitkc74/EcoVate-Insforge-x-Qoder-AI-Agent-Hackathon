@@ -84,21 +84,36 @@ async function fillMissingPhotoTips(
       await refundAttemptCapped(tipsClaim.attemptId, userId, 'diy_refresh', refreshCap);
       return null;
     }
-    const merged = storedIdeas.map((idea, idx) => {
-      const existing = (idea as { photo_tips?: unknown }).photo_tips;
-      if (Array.isArray(existing) && existing.length > 0) return idea;
-      const group = tips[idx];
-      if (!group || group.length === 0) return idea;
-      return { ...idea, photo_tips: group };
+    // Merge under the shared scan-ideas lock against a fresh
+    // reread: a refresh or report saved while tips generated must
+    // not be overwritten by this older snapshot. Tips merge only
+    // into ideas that still match by title.
+    const tipsByTitle = new Map<string, string[]>();
+    storedIdeas.forEach((idea, idx) => {
+      const title = (idea as { title?: string }).title;
+      if (title && tips[idx]?.length) tipsByTitle.set(title, tips[idx]);
     });
-    // Best-effort store, like the refresh branch below: a failed
-    // store never fails the request, the next open just refills.
+    const releaseMerge = await acquireLock(`scan-ideas:${scanId}`);
     try {
-      await serverDb.from('scans').update({ diy_ideas: [...merged, ...reportedExamples] }).eq('id', scanId);
-    } catch {
-      // Ideas still return fine below.
+      const { data: fresh } = await serverDb.from('scans').select('diy_ideas').eq('id', scanId).single();
+      const current = Array.isArray((fresh as { diy_ideas?: unknown } | null)?.diy_ideas)
+        ? ((fresh as { diy_ideas: DIYIdea[] }).diy_ideas)
+        : [...storedIdeas, ...reportedExamples];
+      const mergedAll = current.map((idea) => {
+        const existing = (idea as { photo_tips?: unknown }).photo_tips;
+        if (Array.isArray(existing) && existing.length > 0) return idea;
+        const group = tipsByTitle.get((idea as { title?: string }).title || '');
+        return group ? { ...idea, photo_tips: group } : idea;
+      });
+      try {
+        await serverDb.from('scans').update({ diy_ideas: mergedAll }).eq('id', scanId);
+      } catch {
+        // Ideas still return fine below.
+      }
+      return visibleStoredIdeas(mergedAll);
+    } finally {
+      releaseMerge();
     }
-    return merged;
   } catch (error) {
     console.error('Photo tips backfill error:', error);
     return null;
