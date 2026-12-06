@@ -18,6 +18,7 @@ import {
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
+import { acquireLock } from '@/lib/inflight-lock';
 
 export async function DELETE(request: NextRequest) {
   try {
@@ -30,7 +31,12 @@ export async function DELETE(request: NextRequest) {
         { status: 403 },
       );
     }
-    await deleteGuestAccount(user.id);
+    const release = await acquireLock(`user-work:${user.id}`);
+    try {
+      await deleteGuestAccount(user.id);
+    } finally {
+      release();
+    }
     return NextResponse.json({ success: true });
   } catch (error) {
     return handleRouteError(error, 'Account delete API error:');

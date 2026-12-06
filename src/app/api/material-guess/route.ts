@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
 import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/vision/groq-vision';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
@@ -76,11 +77,41 @@ function parseShapeGuess(value: unknown): { label: string; confidence: number } 
   return { label: trimmed, confidence };
 }
 
+// Identical simultaneous guesses share one provider call.
+const guessInFlight = new Map<string, Promise<{ status: number; body: unknown }>>();
+
 export async function POST(request: NextRequest) {
-  // Every guess burns AI quota, so anonymous calls are not allowed:
-  // the caller must have a valid session.
   const user = await requireUser(request);
   if (!user) return unauthorizedResponse();
+  let body: { image?: string; shape_guess?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+  }
+  const key = `${user.id}:${createHash('sha256').update(body.image || '').digest('hex')}:${JSON.stringify(body.shape_guess ?? '')}`;
+  const existing = guessInFlight.get(key);
+  if (existing) {
+    const shared = await existing;
+    return NextResponse.json(shared.body, { status: shared.status });
+  }
+  const promise = (async () => {
+    const response = await handleGuess(user, body);
+    return { status: response.status, body: await response.clone().json().catch(() => ({})) };
+  })();
+  guessInFlight.set(key, promise);
+  try {
+    const result = await promise;
+    return NextResponse.json(result.body, { status: result.status });
+  } finally {
+    guessInFlight.delete(key);
+  }
+}
+
+async function handleGuess(
+  user: NonNullable<Awaited<ReturnType<typeof requireUser>>>,
+  body: { image?: string; shape_guess?: unknown },
+) {
   const userId = user.id;
 
   // Daily cap on guesses: 30/day signed in, 10/day for guests.
@@ -116,12 +147,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: { image?: string; shape_guess?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
-  }
   const dataUrl = body.image || '';
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!match) {

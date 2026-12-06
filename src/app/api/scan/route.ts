@@ -145,11 +145,13 @@ export async function POST(request: NextRequest) {
     const lockKey = image
       ? `scan:${user.id}:${createHash('sha256').update(image).digest('hex')}:${body.product_name ?? ''}|${body.packaging_type ?? ''}|${JSON.stringify(body.materials ?? '')}`
       : null;
+    const releaseUser = await acquireLock(`user-work:${user.id}`);
     const release = lockKey ? await acquireLock(lockKey) : null;
     try {
       return await handleScan(user, body);
     } finally {
       release?.();
+      releaseUser();
     }
   } catch (error) {
     return handleRouteError(error, 'Scan API error:');

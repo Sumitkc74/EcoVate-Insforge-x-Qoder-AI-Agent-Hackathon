@@ -87,6 +87,7 @@ export async function POST(request: NextRequest) {
     // Serialize verify per scan: recheck-then-insert was not
     // atomic, so concurrent submissions could double-award.
     const scanIdForLock = formData.get('scanId');
+    const releaseUser = await acquireLock(`user-work:${user.id}`);
     const release = typeof scanIdForLock === 'string' && scanIdForLock
       ? await acquireLock(`verify:${user.id}:${scanIdForLock}`)
       : null;
@@ -94,6 +95,7 @@ export async function POST(request: NextRequest) {
       return await handleVerify(user.id, user.isAnonymous, formData);
     } finally {
       release?.();
+      releaseUser();
     }
   } catch (error) {
     return handleRouteError(error, 'Verification API error:');

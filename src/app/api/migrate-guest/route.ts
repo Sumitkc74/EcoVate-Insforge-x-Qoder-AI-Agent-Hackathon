@@ -33,6 +33,7 @@ import {
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
+import { acquireLock } from '@/lib/inflight-lock';
 
 export async function POST(request: NextRequest) {
   try {
@@ -60,6 +61,19 @@ export async function POST(request: NextRequest) {
     if (guestId === googleId) {
       return NextResponse.json({ success: true, movedScans: 0, movedActions: 0 });
     }
+    const release = await acquireLock(`migrate:${guestId}:${googleId}`);
+    try {
+      return await handleMigrate(guestId, googleId, guest, user.name);
+    } finally {
+      release();
+    }
+  } catch (error) {
+    return handleRouteError(error, 'Migrate guest API error:');
+  }
+}
+
+async function handleMigrate(guestId: string, googleId: string, guest: { id: string; name?: string | null }, googleName: string | null) {
+  try {
 
     // Count first, then move the rows, then delete the guest account
     // — the scans/actions reference users.id, so the delete must come
@@ -160,7 +174,7 @@ export async function POST(request: NextRequest) {
           .eq('id', googleId)
           .single();
         const googleRowName = (googleRow as { name?: string | null } | null)?.name ?? null;
-        if (!googleRowName || googleRowName === user.name) {
+        if (!googleRowName || googleRowName === googleName) {
           await serverDb.from('users').update({ name: guest.name }).eq('id', googleId);
         }
       } catch {
