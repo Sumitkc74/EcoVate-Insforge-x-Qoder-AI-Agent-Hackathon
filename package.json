@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node tests/regression.test.mjs",
+    "test:staging": "node tests/staging-regression.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
