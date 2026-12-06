@@ -28,7 +28,8 @@ import {
   sweepExpiredGuests,
   sweepOrphanedStorage,
   GUEST_DAILY_POOL,
-  GUEST_POOL_MESSAGE,
+  guestPoolMessage,
+  guestPoolResetAt,
   handleRouteError,
 } from '@/lib/auth/server-auth';
 
@@ -76,7 +77,7 @@ export async function POST(request: NextRequest) {
     // letting the guest in and failing their first scan.
     if ((await guestPoolUsed()) >= GUEST_DAILY_POOL) {
       return NextResponse.json(
-        { success: false, error: GUEST_POOL_MESSAGE },
+        { success: false, error: await guestPoolMessage(), resetAt: await guestPoolResetAt() },
         { status: 429 },
       );
     }

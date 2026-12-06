@@ -268,6 +268,39 @@ export async function guestPoolUsed(): Promise<number> {
 }
 
 
+// When guest access frees up: the pool is a rolling 24h window, so
+// the oldest in-window guest attempt expiring is the reset moment.
+// Null when it cannot be determined.
+export async function guestPoolResetAt(): Promise<string | null> {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const { data: users } = await serverDb.from('users').select('id, email');
+    const guestIds = ((users || []) as { id: string; email: string | null }[])
+      .filter((u) => typeof u.email === 'string' && u.email.endsWith('@anon.ecovate.local'))
+      .map((u) => u.id);
+    if (guestIds.length === 0) return null;
+    const { data, error } = await serverDb
+      .from('usage_attempts')
+      .select('created_at')
+      .in('user_id', guestIds)
+      .in('kind', ['scan', 'verify', 'material_guess', 'diy_refresh'])
+      .gte('created_at', since)
+      .order('created_at', { ascending: true })
+      .limit(GUEST_DAILY_POOL);
+    if (error || !data || data.length < GUEST_DAILY_POOL) return null;
+    const oldest = (data as { created_at: string }[])[0].created_at;
+    return new Date(new Date(oldest).getTime() + 24 * 60 * 60 * 1000).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+export async function guestPoolMessage(): Promise<string> {
+  const resetAt = await guestPoolResetAt();
+  if (!resetAt) return GUEST_POOL_MESSAGE;
+  return `Guest logins are exhausted for the day. Guest access resets at ${new Date(resetAt).toUTCString()}. Sign in with Google to continue now.`;
+}
+
 // Global daily AI budget across ALL accounts: per-account caps do
 // not bound total spend when someone makes many accounts. Counted
 // from usage_attempts (every AI route claims there); env

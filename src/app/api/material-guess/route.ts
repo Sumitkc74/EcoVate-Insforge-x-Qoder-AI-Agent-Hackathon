@@ -11,7 +11,7 @@ import {
   aiVelocityExceeded,
   AI_VELOCITY_MESSAGE,
   GLOBAL_AI_MESSAGE,
-  GUEST_POOL_MESSAGE,
+  guestPoolMessage,
   GUEST_DAILY_POOL,
   unauthorizedResponse,
 } from '@/lib/auth/server-auth';
@@ -111,7 +111,7 @@ export async function POST(request: NextRequest) {
   // share the 40/day pool with scans and verifications.
   if (user.isAnonymous && (await guestPoolUsed()) >= GUEST_DAILY_POOL) {
     return NextResponse.json(
-      { success: false, error: GUEST_POOL_MESSAGE },
+      { success: false, error: await guestPoolMessage() },
       { status: 429 },
     );
   }
@@ -152,7 +152,7 @@ export async function POST(request: NextRequest) {
         error: claim.reason === 'global'
           ? GLOBAL_AI_MESSAGE
           : claim.reason === 'pool'
-            ? GUEST_POOL_MESSAGE
+            ? await guestPoolMessage()
             : user.isAnonymous
               ? 'Daily material-guess limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
               : 'Daily material-guess limit reached (30). Try again tomorrow.',

@@ -21,6 +21,7 @@ export default function LoginPage() {
   // likely accessed by under-18s): every sign-in path — Google and
   // guest — requires confirming 18 or older first.
   const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [guestResetAt, setGuestResetAt] = useState<string | null>(null);
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
@@ -53,6 +54,7 @@ export default function LoginPage() {
       });
       const result = await readApiJson(response);
       if (!response.ok || !result.token) {
+        if (result.resetAt) setGuestResetAt(result.resetAt);
         throw new Error(result.error || 'Could not start a guest session');
       }
       saveAnonSession({ userId: result.userId, token: result.token, name: result.name });
@@ -191,7 +193,7 @@ export default function LoginPage() {
         <p className="text-xs text-gray-500 mb-3">This name is shown publicly on the leaderboard.</p>
         <button
           onClick={handleGuestSignIn}
-          disabled={isGuestLoading || !ageConfirmed}
+          disabled={isGuestLoading || !ageConfirmed || guestResetAt !== null}
           className="w-full flex items-center justify-center space-x-3 bg-green-700 hover:bg-green-800 text-white font-medium py-3 px-4 rounded-xl transition-all duration-200 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isGuestLoading ? (
@@ -200,6 +202,11 @@ export default function LoginPage() {
             <span>Continue without signing in</span>
           )}
         </button>
+        {guestResetAt && (
+          <p className="mt-3 text-center text-xs text-red-600">
+            Guest access resets at {new Date(guestResetAt).toLocaleString()}. Sign in with Google to continue now.
+          </p>
+        )}
         <p className="mt-3 text-center text-xs text-gray-500">
           Guests get 2 scans and 2 verifications a day, in this browser only. Sign in with Google for 30 a day and to keep your history.
         </p>

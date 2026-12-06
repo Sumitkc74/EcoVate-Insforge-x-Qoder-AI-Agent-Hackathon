@@ -39,7 +39,7 @@ import {
   GLOBAL_AI_MESSAGE,
   guestPoolUsed,
   GUEST_DAILY_POOL,
-  GUEST_POOL_MESSAGE,
+  guestPoolMessage,
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
@@ -374,7 +374,7 @@ export async function GET(request: NextRequest) {
     // pool with scans, verifications and guesses.
     if (user.isAnonymous && (await guestPoolUsed()) >= GUEST_DAILY_POOL) {
       return NextResponse.json(
-        { success: false, error: GUEST_POOL_MESSAGE },
+        { success: false, error: await guestPoolMessage() },
         { status: 429 },
       );
     }
@@ -392,7 +392,7 @@ export async function GET(request: NextRequest) {
           error: claim.reason === 'global'
             ? GLOBAL_AI_MESSAGE
             : claim.reason === 'pool'
-              ? GUEST_POOL_MESSAGE
+              ? await guestPoolMessage()
               : user.isAnonymous
                 ? 'Daily idea refresh limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
                 : 'Daily idea refresh limit reached (30). Try again tomorrow.',
