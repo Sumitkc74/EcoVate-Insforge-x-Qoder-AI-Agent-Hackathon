@@ -575,7 +575,7 @@ export async function claimAttemptWithId(
   isGuest = false,
   scanId: string | null = null,
   perScanCap: number | null = null,
-): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' | 'project' }> {
+): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' | 'project' | 'retry' }> {
   let attemptId: string | null = null;
   try {
     let { data, error } = await serverDb
@@ -622,7 +622,13 @@ export async function claimAttemptWithId(
       .gte('created_at', since)
       .order('created_at', { ascending: true })
       .order('id', { ascending: true });
-    if (!rankError && rows) {
+    if (rankError || !rows) {
+      // Fail closed: unverified rank must not skip the cap.
+      if (rankError && !/scan_id/.test(rankError.message || '')) {
+        await refundAttempt(attemptId, userId);
+        return { overCap: true, attemptId: null, reason: 'retry' };
+      }
+    } else {
       const rank = (rows as { id: string }[]).findIndex((r) => r.id === attemptId) + 1;
       if (rank === 0 || rank > perScanCap) {
         await refundAttempt(attemptId, userId);

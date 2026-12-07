@@ -510,7 +510,9 @@ async function getDiyIdeas(
       return NextResponse.json(
         {
           success: false,
-          error: claim.reason === 'project'
+          error: claim.reason === 'retry'
+            ? 'Could not verify the refresh limit. Try again.'
+            : claim.reason === 'project'
             ? 'Idea refresh limit reached for this project (5 a day). Try another project or tomorrow.'
             : claim.reason === 'global'
             ? GLOBAL_AI_MESSAGE
@@ -520,7 +522,7 @@ async function getDiyIdeas(
                 ? 'Daily idea refresh limit reached (3 refreshes after the first set for guest accounts). Sign in with Google for 10 a day.'
                 : 'Daily idea refresh limit reached (10). Try again tomorrow.',
         },
-        { status: 429 },
+        { status: claim.reason === 'retry' ? 503 : 429 },
       );
     }
 

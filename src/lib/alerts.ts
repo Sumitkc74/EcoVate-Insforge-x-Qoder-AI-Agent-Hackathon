@@ -52,6 +52,9 @@ async function aggregatedCount(route: string): Promise<number | null> {
       .from('alert_events')
       .insert([{ route, kind: 'failure' }]);
     if (insertError) return null;
+    // Retention: drop events older than 30 days.
+    await serverDb.from('alert_events').delete()
+      .lt('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
     const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const { count, error } = await serverDb
       .from('alert_events')
@@ -94,10 +97,30 @@ export function recordAiMetric(
     failures.set(route, recent);
     const count = (await aggregatedCount(route)) ?? recent.length;
     const threshold = route === 'guest_limit' ? 10 : 5;
-    if (count < threshold || (await recentlySent(route))) return;
+    if (count < threshold) return;
+    // Claim before delivery: insert the sent row first; only the
+    // earliest claim in the cooldown window delivers.
+    const { data: claim } = await serverDb.from('alert_events')
+      .insert([{ route, kind: 'sent' }]).select('id').single();
+    const claimId = (claim as { id?: string } | null)?.id;
+    if (claimId) {
+      const since = new Date(Date.now() - ALERT_COOLDOWN_MS).toISOString();
+      const { data: sentRows } = await serverDb.from('alert_events')
+        .select('id, created_at').eq('route', route).eq('kind', 'sent')
+        .gte('created_at', since)
+        .order('created_at', { ascending: true }).order('id', { ascending: true });
+      const earliest = (sentRows as { id: string }[] | null)?.[0]?.id;
+      if (earliest !== claimId) {
+        await serverDb.from('alert_events').delete().eq('id', claimId);
+        return;
+      }
+    } else if (await recentlySent(route)) {
+      return;
+    }
     if (await deliver(route, count)) {
       lastAlert.set(route, Date.now());
-      await serverDb.from('alert_events').insert([{ route, kind: 'sent' }]);
+    } else if (claimId) {
+      await serverDb.from('alert_events').delete().eq('id', claimId);
     }
   })();
 }
