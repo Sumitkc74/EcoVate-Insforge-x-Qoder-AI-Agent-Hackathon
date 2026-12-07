@@ -505,12 +505,14 @@ async function getDiyIdeas(
     if (await aiVelocityExceeded(userId)) {
       return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
     }
-    const claim = refresh ? await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, user.isAnonymous, scanId) : { overCap: false, attemptId: null };
+    const claim = refresh ? await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, user.isAnonymous, scanId, user.isAnonymous ? null : 5) : { overCap: false, attemptId: null };
     if (claim.overCap) {
       return NextResponse.json(
         {
           success: false,
-          error: claim.reason === 'global'
+          error: claim.reason === 'project'
+            ? 'Idea refresh limit reached for this project (5 a day). Try another project or tomorrow.'
+            : claim.reason === 'global'
             ? GLOBAL_AI_MESSAGE
             : claim.reason === 'pool'
               ? await guestPoolMessage()

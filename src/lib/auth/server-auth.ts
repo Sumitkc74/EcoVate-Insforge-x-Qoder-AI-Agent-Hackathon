@@ -543,6 +543,7 @@ export async function overAttemptCap(
   legacyTypes: string[] | null,
   cap: number,
 ): Promise<boolean> {
+
   const attempts = await countAttempts(userId, kind, cap);
   if (typeof attempts === 'number') return attempts >= cap;
   if (attempts === 'error') {
@@ -573,7 +574,8 @@ export async function claimAttemptWithId(
   cap: number,
   isGuest = false,
   scanId: string | null = null,
-): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' }> {
+  perScanCap: number | null = null,
+): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' | 'project' }> {
   let attemptId: string | null = null;
   try {
     let { data, error } = await serverDb
@@ -605,6 +607,28 @@ export async function claimAttemptWithId(
   } catch (err) {
     console.error('Attempt claim failed (fail-closed):', err);
     return { overCap: true, attemptId: null };
+  }
+// Per-project cap, enforced post-claim: rank this row among the
+  // scan's refreshes today; competing for the last slot, only the
+  // earlier row proceeds and the later one refunds itself.
+  if (scanId && perScanCap !== null && attemptId) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: rows, error: rankError } = await serverDb
+      .from('usage_attempts')
+      .select('id, created_at')
+      .eq('user_id', userId)
+      .eq('kind', kind)
+      .eq('scan_id', scanId)
+      .gte('created_at', since)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
+    if (!rankError && rows) {
+      const rank = (rows as { id: string }[]).findIndex((r) => r.id === attemptId) + 1;
+      if (rank === 0 || rank > perScanCap) {
+        await refundAttempt(attemptId, userId);
+        return { overCap: true, attemptId: null, reason: 'project' };
+      }
+    }
   }
   const attempts = await countAttempts(userId, kind, cap);
   if (typeof attempts !== 'number') {

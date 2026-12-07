@@ -1,12 +1,83 @@
 /**
- * AI failure metrics + optional webhook alerts.
- * Logs every metric; alerts only on sustained failures.
+ * AI failure metrics + optional alerts.
+ * Counts aggregate in Supabase (alert_events) across instances;
+ * falls back to in-memory counting if the table is missing.
  * No user data, photos, or codes are included.
  */
+import { serverDb } from './data/supabase';
+
 const WINDOW_MS = 10 * 60 * 1000;
 const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
 const failures = new Map<string, number[]>();
 const lastAlert = new Map<string, number>();
+
+async function deliver(route: string, count: number): Promise<boolean> {
+  const text = `EcoVate alert: ${count} ${route} failures in 10 minutes.`;
+  const email = process.env.ALERT_EMAIL;
+  const resendKey = process.env.RESEND_API_KEY;
+  const url = process.env.ALERT_WEBHOOK_URL;
+  try {
+    const response = email && resendKey
+      ? await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resendKey}` },
+          body: JSON.stringify({
+            from: 'EcoVate <onboarding@resend.dev>',
+            to: [email],
+            subject: `EcoVate alert: ${route} failures`,
+            text,
+          }),
+          signal: AbortSignal.timeout(5000),
+        })
+      : url
+        ? await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, content: text, route, count }),
+            signal: AbortSignal.timeout(5000),
+          })
+        : null;
+    if (!response) return false;
+    if (!response.ok) console.error('Alert delivery failed:', route, response.status);
+    return response.ok;
+  } catch (err) {
+    console.error('Alert delivery failed:', route, err);
+    return false;
+  }
+}
+
+async function aggregatedCount(route: string): Promise<number | null> {
+  try {
+    const { error: insertError } = await serverDb
+      .from('alert_events')
+      .insert([{ route, kind: 'failure' }]);
+    if (insertError) return null;
+    const since = new Date(Date.now() - WINDOW_MS).toISOString();
+    const { count, error } = await serverDb
+      .from('alert_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('route', route)
+      .eq('kind', 'failure')
+      .gte('created_at', since);
+    return error ? null : (count ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+async function recentlySent(route: string): Promise<boolean> {
+  try {
+    const since = new Date(Date.now() - ALERT_COOLDOWN_MS).toISOString();
+    const { count, error } = await serverDb
+      .from('alert_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('route', route)
+      .eq('kind', 'sent')
+      .gte('created_at', since);
+    if (!error) return (count ?? 0) > 0;
+  } catch { /* fall through to memory */ }
+  return Date.now() - (lastAlert.get(route) || 0) < ALERT_COOLDOWN_MS;
+}
 
 export function recordAiMetric(
   route: string,
@@ -16,42 +87,17 @@ export function recordAiMetric(
   console.log('ai_metric', JSON.stringify({ route, outcome, ...extra }));
   const failed = outcome === 'error' || outcome === 'hit' || extra.unavailable === true;
   if (!failed) return;
-  const now = Date.now();
-  const recent = (failures.get(route) || []).filter((t) => now - t < WINDOW_MS);
-  recent.push(now);
-  failures.set(route, recent);
-  const threshold = route === 'guest_limit' ? 10 : 5;
-  if (recent.length < threshold) return;
-  if (now - (lastAlert.get(route) || 0) < ALERT_COOLDOWN_MS) return;
-  const url = process.env.ALERT_WEBHOOK_URL;
-  const email = process.env.ALERT_EMAIL;
-  const resendKey = process.env.RESEND_API_KEY;
-  if (!url && !(email && resendKey)) return;
-  lastAlert.set(route, now);
-  if (email && resendKey) {
-    void fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resendKey}` },
-      body: JSON.stringify({
-        from: 'EcoVate <onboarding@resend.dev>',
-        to: [email],
-        subject: `EcoVate alert: ${route} failures`,
-        text: `${recent.length} ${route} failures in 10 minutes.`,
-      }),
-      signal: AbortSignal.timeout(5000),
-    }).catch(() => undefined);
-    return;
-  }
-  if (!url) return;
-  void fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      text: `EcoVate alert: ${recent.length} ${route} failures in 10 minutes.`,
-      content: `EcoVate alert: ${recent.length} ${route} failures in 10 minutes.`,
-      route,
-      count: recent.length,
-    }),
-    signal: AbortSignal.timeout(5000),
-  }).catch(() => undefined);
+  void (async () => {
+    const now = Date.now();
+    const recent = (failures.get(route) || []).filter((t) => now - t < WINDOW_MS);
+    recent.push(now);
+    failures.set(route, recent);
+    const count = (await aggregatedCount(route)) ?? recent.length;
+    const threshold = route === 'guest_limit' ? 10 : 5;
+    if (count < threshold || (await recentlySent(route))) return;
+    if (await deliver(route, count)) {
+      lastAlert.set(route, Date.now());
+      await serverDb.from('alert_events').insert([{ route, kind: 'sent' }]);
+    }
+  })();
 }
