@@ -42,6 +42,7 @@ import {
   guestPoolUsed,
   GUEST_DAILY_POOL,
   guestPoolMessage,
+  diyRefreshPerScanUsed,
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
@@ -357,7 +358,7 @@ async function getDiyIdeas(
         research: researchJson,
       });
     }
-    const refreshCap = user.isAnonymous ? 10 : 30;
+    const refreshCap = user.isAnonymous ? 3 : 10;
     // The project page asks for stored ideas only: opening an old
     // project whose idea is no longer feasible must not burn a
     // refresh generating a replacement set.
@@ -467,15 +468,22 @@ async function getDiyIdeas(
       }
     }
 
-    // Generating ideas burns an AI call, so it is capped per day
-    // like guesses: 10 for guests, 30 signed in.
-    if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) {
+    // Generating ideas burns an AI call, so it is capped per day:
+    // Initial idea sets never count. Refreshes: 3/day guests,
+    // 10/day signed in, max 5 per project signed in.
+    if (refresh && !user.isAnonymous && (await diyRefreshPerScanUsed(userId, scanId)) >= 5) {
+      return NextResponse.json(
+        { success: false, error: 'Idea refresh limit reached for this project (5 a day). Try another project or tomorrow.' },
+        { status: 429 },
+      );
+    }
+    if (refresh && (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap))) {
       return NextResponse.json(
         {
           success: false,
           error: user.isAnonymous
-            ? 'Daily idea refresh limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
-            : 'Daily idea refresh limit reached (30). Try again tomorrow.',
+            ? 'Daily idea refresh limit reached (3 refreshes after the first set for guest accounts). Sign in with Google for 10 a day.'
+            : 'Daily idea refresh limit reached (10). Try again tomorrow.',
         },
         { status: 429 },
       );
@@ -496,7 +504,7 @@ async function getDiyIdeas(
     if (await aiVelocityExceeded(userId)) {
       return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
     }
-    const claim = await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, user.isAnonymous);
+    const claim = refresh ? await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, user.isAnonymous, scanId) : { overCap: false, attemptId: null };
     if (claim.overCap) {
       return NextResponse.json(
         {
@@ -506,8 +514,8 @@ async function getDiyIdeas(
             : claim.reason === 'pool'
               ? await guestPoolMessage()
               : user.isAnonymous
-                ? 'Daily idea refresh limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
-                : 'Daily idea refresh limit reached (30). Try again tomorrow.',
+                ? 'Daily idea refresh limit reached (3 refreshes after the first set for guest accounts). Sign in with Google for 10 a day.'
+                : 'Daily idea refresh limit reached (10). Try again tomorrow.',
         },
         { status: 429 },
       );

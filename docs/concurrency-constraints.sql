@@ -7,3 +7,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS user_actions_one_completed
 -- same photo legitimately create a second row):
 CREATE INDEX IF NOT EXISTS scans_user_image_hash
   ON public.scans (user_id, image_hash);
+
+ALTER TABLE public.usage_attempts ADD COLUMN IF NOT EXISTS scan_id UUID;

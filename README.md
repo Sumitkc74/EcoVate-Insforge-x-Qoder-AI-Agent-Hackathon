@@ -175,7 +175,7 @@ Daily caps (counted attempts, fail-closed on database errors):
 | Scans | 2 | 30 |
 | Verifications | 2 | 30 |
 | Material guesses | 10 | 30 |
-| DIY refreshes ("Get different ideas") | 10 | 30 |
+| DIY refreshes ("Get different ideas") | 3 | 10 (max 5 per project) |
 
 All guests together also share a pool of 40 attempts per day across scans, verifications, material guesses, and DIY refreshes. Failed attempts are refunded up to a daily ceiling. Extra protections: at most 6 AI attempts per account per minute, a 600/day global AI budget (`GLOBAL_AI_DAILY_CAP`), and at most 10 guest accounts per hour per IP. Identical simultaneous requests (scan, DIY generation, material guess, verification) share or serialize instead of double-spending; see `docs/concurrency-constraints.sql` for the cross-instance database indexes.
 

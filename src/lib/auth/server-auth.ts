@@ -418,7 +418,7 @@ export async function signedInVerifyUsage(
 }
 
 // DIY idea refreshes used today, for display only: the diy-ideas
-// route enforces the cap (10/day guests, 30/day signed-in), this
+// route enforces the cap (3 refreshes/day guests, 10/day signed-in; initial sets free), this
 // just shows it, so it counts exactly what the route counts
 // (usage_attempts rows of kind 'diy_refresh'). There is no legacy
 // fallback — diy_refresh never wrote a row anywhere else — so a
@@ -429,7 +429,7 @@ export async function diyRefreshUsage(
   userId: string,
   isAnonymous: boolean,
 ): Promise<{ used: number; cap: number }> {
-  const cap = isAnonymous ? 10 : 30;
+  const cap = isAnonymous ? 3 : 10;
   const attempts = await countAttempts(userId, 'diy_refresh', cap);
   if (typeof attempts === 'number') return { used: Math.min(attempts, cap), cap };
   if (attempts === 'error') return { used: cap, cap };
@@ -571,14 +571,24 @@ export async function claimAttemptWithId(
   legacyTypes: string[] | null,
   cap: number,
   isGuest = false,
+  scanId: string | null = null,
 ): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' }> {
   let attemptId: string | null = null;
   try {
-    const { data, error } = await serverDb
+    let { data, error } = await serverDb
       .from('usage_attempts')
-      .insert([{ user_id: userId, kind }])
+      .insert([{ user_id: userId, kind, ...(scanId ? { scan_id: scanId } : {}) }])
       .select('id')
       .single();
+    if (error && scanId && /scan_id/.test(error.message || '')) {
+      // Column not added yet: claim without it (per-project cap
+      // activates once the SQL in docs/concurrency-constraints.sql runs).
+      ({ data, error } = await serverDb
+        .from('usage_attempts')
+        .insert([{ user_id: userId, kind }])
+        .select('id')
+        .single());
+    }
     if (error) {
       if (isMissingTableError(error)) {
         if (legacyTable === null) return { overCap: false, attemptId: null };
@@ -968,4 +978,24 @@ export function handleRouteError(error: unknown, label: string): NextResponse {
     );
   }
   return serverErrorResponse();
+}
+
+// DIY refreshes for one scan/project today (per-project cap).
+// Returns 0 when the scan_id column does not exist yet.
+export async function diyRefreshPerScanUsed(userId: string, scanId: string): Promise<number> {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const { data, error } = await serverDb
+      .from('usage_attempts')
+      .select('id, created_at')
+      .eq('user_id', userId)
+      .eq('kind', 'diy_refresh')
+      .eq('scan_id', scanId)
+      .order('created_at', { ascending: false })
+      .limit(6);
+    if (error) return 0;
+    return ((data || []) as { created_at: string }[]).filter((r) => r.created_at >= since).length;
+  } catch {
+    return 0;
+  }
 }

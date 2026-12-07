@@ -729,7 +729,7 @@ function ResultsContent() {
                     {isLoadingIdeas ? (
                       <>
                         <p className="text-sm font-semibold text-gray-900 mb-1">Generating DIY ideas…</p>
-                        <p className="text-sm text-gray-600">This takes a few seconds. Uses one idea refresh.</p>
+                        <p className="text-sm text-gray-600">This takes a few seconds. Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
                       </>
                     ) : loadIdeasError ? (
                       <>
@@ -756,7 +756,7 @@ function ResultsContent() {
                         >
                           Try again
                         </button>
-                        <p className="text-xs text-gray-500">Uses one idea refresh.</p>
+                        <p className="text-xs text-gray-500">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
                       </>
                     ) : scanId.startsWith('temp_') ? (
                       <p className="text-sm text-gray-600">This scan wasn&apos;t saved, so DIY ideas can&apos;t be generated for it.</p>
@@ -771,7 +771,7 @@ function ResultsContent() {
                         >
                           Generate DIY ideas
                         </button>
-                        <p className="text-xs text-gray-500">Uses one idea refresh.</p>
+                        <p className="text-xs text-gray-500">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
                       </>
                     )}
                   </div>
@@ -990,7 +990,7 @@ function ResultsContent() {
                     >
                       {isGeneratingFitting ? 'Generating ideas that fit…' : 'Generate ideas that fit these filters'}
                     </button>
-                    <p className="text-xs text-gray-500 mb-3">Uses one idea refresh.</p>
+                    <p className="text-xs text-gray-500 mb-3">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
                     <button
                       type="button"
                       onClick={() => updateDiyFilters({ maxMinutes: null, noExtraSupplies: false, noCutting: false })}
@@ -1010,7 +1010,7 @@ function ResultsContent() {
                     >
                       {isRefreshingIdeas ? 'Loading different ideas…' : (<>{retryIcon} Get different ideas</>)}
                     </button>
-                    <p className="text-xs text-gray-500 text-center mt-2">Uses one idea refresh.</p>
+                    <p className="text-xs text-gray-500 text-center mt-2">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
                     {refreshIdeasError && (
                       <p className="text-sm text-red-600 text-center">{refreshIdeasError}</p>
                     )}
