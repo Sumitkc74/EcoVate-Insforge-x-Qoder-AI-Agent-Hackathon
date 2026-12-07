@@ -237,7 +237,7 @@ async function getDiyIdeas(
     // from generating on a failed row.
     if ((scan as { scan_error?: string | null }).scan_error) {
       return NextResponse.json(
-        { error: 'This scan failed, so it has no DIY ideas yet. Retry the scan from your History first.' },
+        { error: 'Scan failed. Retry it from History first.' },
         { status: 400 },
       );
     }
@@ -550,10 +550,10 @@ async function getDiyIdeas(
           success: false,
           error: noFeasible
             ? refresh
-              ? 'No feasible new idea for this packaging came back. Your current ideas are unchanged; try again.'
+              ? 'No new feasible idea. Current ideas unchanged.'
               : 'No feasible DIY idea for this packaging came back. Please try again.'
             : refresh
-              ? 'Could not generate new ideas right now — the AI service failed. Your current ideas are unchanged; try again.'
+              ? 'Idea generation failed. Current ideas unchanged.'
               : 'Could not generate DIY ideas right now — the AI service failed. Please try again later.',
         },
         { status: 503 },

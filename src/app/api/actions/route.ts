@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     // scan_error column exists.)
     if ((scan as { scan_error?: string | null }).scan_error) {
       return NextResponse.json(
-        { error: 'This scan failed, so no DIY idea can be chosen for it. Retry the scan from your History first.' },
+        { error: 'Scan failed. Retry it from History first.' },
         { status: 400 },
       );
     }

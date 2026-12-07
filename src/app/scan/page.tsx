@@ -232,11 +232,11 @@ export default function ScanPage() {
       // Provide specific error messages
       const errorMsg = (err as Error).name;
       if (errorMsg === 'NotAllowedError' || errorMsg === 'PermissionDeniedError') {
-        setError('Camera permission denied. Please allow camera access in your browser settings and try again.');
+        setError('Camera blocked. Allow access and retry.');
       } else if (errorMsg === 'NotFoundError' || errorMsg === 'DevicesNotFoundError') {
         setError('No camera found. Please use file upload instead.');
       } else if (errorMsg === 'NotReadableError' || errorMsg === 'TrackStartError') {
-        setError('Camera is already in use by another application. Please close other apps using the camera.');
+        setError('Camera in use. Close other apps.');
       } else {
         setError('Could not access camera: ' + (err as Error).message);
       }
@@ -1006,11 +1006,8 @@ export default function ScanPage() {
               )}
               {detailMismatch && (
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                  <p className="text-sm font-semibold text-amber-800">These details don&apos;t seem to match the photo.</p>
+                  <p className="text-sm font-semibold text-amber-800">Details don&apos;t match the photo.</p>
                   <p className="text-sm text-amber-700 mt-1">{detailMismatch.message}</p>
-                  {detailMismatch.reason && (
-                    <p className="text-xs text-amber-700 mt-1">{detailMismatch.reason}</p>
-                  )}
                   <div className="flex space-x-2 mt-3">
                     <button
                       onClick={() => setDetailMismatch(null)}
@@ -1036,7 +1033,7 @@ export default function ScanPage() {
                   <p className="text-xs text-gray-700">{autoStatus}</p>
                 )}
                 {previewImage && !isAutoRunning && !autoStatus && !consentReady && (
-                  <p className="text-xs text-gray-700">Check the boxes below to start reading your photo — nothing is uploaded until then.</p>
+                  <p className="text-xs text-gray-700">Check the boxes to start. Nothing uploads yet.</p>
                 )}
                 {ocrText && (
                   <div className="space-y-1">
@@ -1102,7 +1099,7 @@ export default function ScanPage() {
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 placeholder:text-gray-600"
                   />
                 </div>
-                <p className="text-xs text-gray-700">With a product name and packaging type filled in, the scan skips AI vision and still gives impact and DIY ideas.</p>
+                <p className="text-xs text-gray-700">Name + packaging filled: skips AI vision.</p>
               </div>
               <div className="space-y-2 border border-gray-200 rounded-xl p-3">
                 <p className="text-sm font-semibold text-gray-900">Before you upload</p>

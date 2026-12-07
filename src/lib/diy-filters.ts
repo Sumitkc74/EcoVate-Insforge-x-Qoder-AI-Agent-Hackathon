@@ -261,9 +261,9 @@ export interface SupplyGroups {
 const PROTECTIVE_PATTERN =
   /\b(?:work\s+)?gloves?\b|\bgoggles\b|\bsafety\s+glasses\b|\b(?:dust|face)\s+mask\b|\bapron\b|\bear\s+protection\b/;
 const TOOL_PATTERN =
-  /\b(?:scissors|knife|cutter|saw|blade|tin\s+snips|snips|drill|hammer|screwdriver|pliers|wrench|paintbrush|stapler|hole\s+punch|sandpaper|glue\s+gun|ruler|marker|metal\s+file|file|sewing\s+needle|needle|crochet\s+hook)\b/;
+  /\b(?:scissors|knife|cutter|saw|blade|tin\s+snips|snips|drill|hammer|screwdriver|pliers|wrench|paintbrush|stapler|hole\s+punch|sandpaper|glue\s+gun|clothes\s+iron|iron|can\s+opener|ruler|marker|metal\s+file|file|sewing\s+needle|needle|crochet\s+hook)\b/;
 const HELD_PATTERN =
-  /\b(?:flameless\s+)?(?:led\s+)?tea\s?light\b|\bcandle\b|\bpens?\b|\bpencils?\b|\bcards?\b|\butensils?\b|\btoothbrush\b|\bmakeup\s+brushes\b|\bphone\b|\btablet\b|\bbook\b|\bremote\b|\bkeys\b|\bcoins\b/;
+  /\b(?:flameless\s+)?(?:led\s+)?tea\s?light\b|\bcandle\b|\bpens?\b|\bpencils?\b|\bcards?\b|\butensils?\b|\btoothbrush\b|\bmakeup\s+brushes\b|\bphone\b|\btablet\b|\bbook\b|\bremote\b|\bkeys\b|\bcoins\b|\b(?:dry\s+)?beans\b/;
 
 // Variants of one requirement count once. Targeted canonical
 // forms for the duplicates generation actually produces; other
@@ -299,7 +299,7 @@ export function supplyGroups(idea: IdeaRequirementSource): SupplyGroups {
   const add = (item: string, forced?: keyof SupplyGroups) => {
     const trimmed = item.trim();
     const key = canonicalSupply(trimmed);
-    if (!key || seen.has(key)) return;
+    if (!key || key === 'packaging' || seen.has(key)) return;
     seen.add(key);
     groups[forced ?? classifySupply(trimmed)].push(trimmed);
   };

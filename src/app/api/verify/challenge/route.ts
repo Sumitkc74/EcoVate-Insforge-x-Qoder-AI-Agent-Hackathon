@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
     }
     if (scanId.startsWith('temp_')) {
       return NextResponse.json(
-        { error: 'This scan was not saved, so it cannot be verified. Please scan again.' },
+        { error: 'Scan not saved. Scan again.' },
         { status: 400 },
       );
     }
@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
     // '*' is safe before the scan_error column exists.)
     if ((scan as { scan_error?: string | null }).scan_error) {
       return NextResponse.json(
-        { error: 'This scan failed, so it cannot be verified. Retry the scan from your History first.' },
+        { error: 'Scan failed. Retry it from History first.' },
         { status: 400 },
       );
     }
@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
       .single();
     if (completedAction) {
       return NextResponse.json(
-        { error: 'This project is already verified and its points have been awarded. It cannot be verified again.' },
+        { error: 'Already verified. Points awarded.' },
         { status: 409 },
       );
     }

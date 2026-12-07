@@ -175,7 +175,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     const MAX_SCAN_IMAGE_CHARS = 3_000_000;
     if (base64Image.length > MAX_SCAN_IMAGE_CHARS) {
       return NextResponse.json(
-        { error: 'That photo is too large. Please take a smaller photo and try again.' },
+        { error: 'Photo too large. Use a smaller photo.' },
         { status: 413 },
       );
     }
@@ -408,14 +408,14 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         return { status: 422, body: {
           success: false,
           mismatch: true,
-          error: `This photo doesn't look like a ${manual.packaging_type} (${manual.product_name}). The AI sees: ${check.observed || 'something else'}. Correct the details below, or take another photo from a different angle.`,
+          error: `AI identified it as ${check.observed || 'something else'}, not ${manual.product_name} (${manual.packaging_type}) — edit the details or retake the photo.`,
           observed: check.observed,
           reason: check.reason,
           confidence: check.confidence,
         } };
       }
       if (!check.matches) {
-        detailWarning = `The AI wasn't sure your details match the photo (it sees: ${check.observed || 'something else'}). Double-check the product name and packaging type.`;
+        detailWarning = `AI identified it as ${check.observed || 'something else'} — check the name and packaging.`;
       }
     }
 
@@ -425,7 +425,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     const visionFallback = coordinatorResult.errors.some((e) =>
       e.includes('using on-device results'),
     )
-      ? 'AI vision was unavailable for this scan, so it was built from the on-device reading instead. Double-check the details.'
+      ? 'AI vision unavailable — on-device reading used. Check details.'
       : null;
 
     if (!coordinatorResult.success && !coordinatorResult.data) {

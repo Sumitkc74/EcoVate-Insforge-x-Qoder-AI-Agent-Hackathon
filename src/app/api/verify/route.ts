@@ -136,7 +136,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const MAX_VERIFY_IMAGE_BYTES = 4 * 1024 * 1024;
     if (imageFile.size > MAX_VERIFY_IMAGE_BYTES) {
       return NextResponse.json(
-        { error: 'That photo is too large (max 4 MB). Please take a smaller photo and try again.' },
+        { error: 'Photo too large (max 4 MB). Use a smaller photo.' },
         { status: 413 },
       );
     }
@@ -148,7 +148,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // /api/actions already refuses temp ids the same way.
     if (typeof scanId === 'string' && scanId.startsWith('temp_')) {
       return NextResponse.json(
-        { error: 'This scan was not saved, so it cannot be verified. Please scan again.' },
+        { error: 'Scan not saved. Scan again.' },
         { status: 400 },
       );
     }
@@ -178,7 +178,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // field is simply undefined and the check is skipped.)
     if ((scan as { scan_error?: string | null }).scan_error) {
       return NextResponse.json(
-        { error: 'This scan failed, so it cannot be verified. Retry the scan from your History first.' },
+        { error: 'Scan failed. Retry it from History first.' },
         { status: 400 },
       );
     }
@@ -205,7 +205,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
           feedbackOnly: true,
           verified: false,
           confidence: 0,
-          feedback: 'Automatic checking is unavailable right now. Please try again later.',
+          feedback: 'Checking unavailable. Try later.',
           verificationUnavailable: true,
         });
       }
@@ -234,7 +234,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       .single();
     if (completedAction) {
       return NextResponse.json(
-        { error: 'This project is already verified and its points have been awarded. It cannot be verified again.' },
+        { error: 'Already verified. Points awarded.' },
         { status: 409 },
       );
     }
@@ -245,7 +245,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const challenge = await validateChallengeToken(challengeToken as string, scanId);
     if (!challenge.ok) {
       return NextResponse.json(
-        { error: 'That code is not valid for this project. Please get a fresh code and try again.' },
+        { error: 'Invalid code. Get a fresh code and retry.' },
         { status: 400 },
       );
     }
@@ -268,7 +268,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       .single();
     if (!selectedAction || typeof (selectedAction as { estimated_co2_saved?: unknown }).estimated_co2_saved !== 'number') {
       return NextResponse.json(
-        { error: 'Choose a DIY idea for this scan first, then verify it. Go back to the scan results to pick one.' },
+        { error: 'Choose a DIY idea first.' },
         { status: 400 },
       );
     }
@@ -375,7 +375,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         codeVisible: false,
         physicalScene: true,
         physicalSceneConfidence: 0,
-        feedback: 'Automatic verification is unavailable right now, so your project is saved as pending. You can check it in History.',
+        feedback: 'Verification unavailable. Project saved as pending.',
       };
     }
 
@@ -403,11 +403,11 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const feedback = verificationUnavailable
       ? verdict.feedback
       : nonPhysical
-        ? 'This doesn\u2019t look like a photo of a real project. Take a camera photo of your finished project with the code on paper beside it.'
+        ? 'Not a real-project photo. Retake with camera and code beside it.'
         : !verdict.codeVisible
-        ? 'We couldn\u2019t read the code in the photo. Make sure the code is written clearly on paper next to your project, then take a clearer photo with the camera.'
+        ? 'Code unreadable. Write it clearly and retake.'
         : !codeOk
-          ? 'The code in the photo doesn\u2019t match the one shown for this attempt. Please get a fresh code and try again.'
+          ? 'Code does not match. Get a fresh code and retry.'
           : verdict.feedback;
     const actionType = verificationUnavailable
       ? 'diy_pending'
@@ -456,7 +456,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         .single();
       if (alreadyCompleted) {
         return NextResponse.json(
-          { error: 'This project is already verified and its points have been awarded. It cannot be verified again.' },
+          { error: 'Already verified. Points awarded.' },
           { status: 409 },
         );
       }

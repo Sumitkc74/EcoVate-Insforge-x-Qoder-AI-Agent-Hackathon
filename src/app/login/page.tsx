@@ -215,7 +215,7 @@ export default function LoginPage() {
           </p>
         )}
         <p className="mt-3 text-center text-xs text-gray-500">
-          Guests get 2 scans and 2 verifications a day, in this browser only. Sign in with Google for 30 a day and to keep your history.
+          Guests: 2 scans/day here. Google: 30/day + saved history.
         </p>
 
         <p className="mt-6 text-center text-xs text-gray-500">

@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
     if (!user) return unauthorizedResponse();
     if (user.isAnonymous || !user.email) {
       return NextResponse.json(
-        { error: 'Sign in with Google first. Guest accounts have no verified email to match.' },
+        { error: 'Sign in with Google first.' },
         { status: 403 },
       );
     }

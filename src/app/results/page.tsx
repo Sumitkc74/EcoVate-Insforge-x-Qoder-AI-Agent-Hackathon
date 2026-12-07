@@ -612,7 +612,7 @@ function ResultsContent() {
                   </div>
                   {scanData.material_unknown && (
                     <p className="text-xs text-amber-700 mt-2">
-                      The material couldn&apos;t be determined from the photo — treat the material and recyclability score as estimates.
+                      Material uncertain — score is an estimate.
                     </p>
                   )}
                 </div>
@@ -651,7 +651,7 @@ function ResultsContent() {
                     <h3 className="font-semibold text-gray-900">Carbon Footprint</h3>
                     <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : `${Number(scanData.carbon_footprint_kg.toFixed(2))} kg`}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimated CO₂ equivalent from production — based on standard factors for the detected materials, not a measurement.'}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimate from standard factors, not a measurement.'}</p>
                 </div>
 
                 {/* Recyclability Score */}
@@ -679,7 +679,7 @@ function ResultsContent() {
                       ></div>
                     </div>
                     {scanData.recyclability_score == null && (
-                      <p className="text-sm text-gray-600">No score is available for this scan — there wasn&apos;t enough evidence to score it.</p>
+                      <p className="text-sm text-gray-600">No score — not enough evidence.</p>
                     )}
                     {scanData.recyclability_score != null && (
                       <p className="text-sm text-gray-600">Estimated score based on the detected materials.</p>
@@ -694,7 +694,7 @@ function ResultsContent() {
                 {(scanData.material_breakdown?.length || 0) > 0 && (
                 <div>
                   <h3 className="font-semibold text-gray-900 mb-3">Material Breakdown</h3>
-                  <p className="text-sm text-gray-600 mb-3">Estimated split — the weight is shared equally across the detected materials, since the photo can&apos;t show how much of each there is.</p>
+                  <p className="text-sm text-gray-600 mb-3">Estimated split — equal weight per material.</p>
                   <div className="space-y-3">
                     {scanData.material_breakdown?.map((item, idx) => (
                       <div key={idx} className="flex items-center">
@@ -1097,7 +1097,7 @@ function ResultsContent() {
                   <p className="text-sm text-gray-600">Recyclability unknown.</p>
                 )}
                 {recyclingEntries.length === 0 ? (
-                  <p className="text-sm text-gray-600">We don&apos;t have specific guidance for this item. Check your local program&apos;s list before putting it in the bin.</p>
+                  <p className="text-sm text-gray-600">No specific guidance. Check local rules.</p>
                 ) : (
                   recyclingEntries.map((entry) => (
                     <div key={entry.material}>

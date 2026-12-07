@@ -403,7 +403,7 @@ function VerifyContent() {
                 : `The AI is ${Math.floor(result.confidence * 100)}% confident this photo does not show your project yet.`}
             </p>
             <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 mb-6">
-              This was a feedback check only — no points were awarded. To earn points, take a photo with the camera showing your verification code.
+              Feedback only — no points. Use camera + code for points.
             </p>
             {usageLine && (
               <p className="text-sm text-gray-500 mb-6">{usageLine}</p>
@@ -766,7 +766,7 @@ function VerifyContent() {
               </div>
               <h3 className="font-semibold text-gray-900 mb-2">Show Your Finished Project</h3>
               <p className="text-gray-600 text-sm mb-4">
-                Take a clear photo with the camera — with your code on paper beside the project — to earn points. Or upload a gallery photo to check the match for feedback only.
+                Camera + code earns points. Gallery is feedback only.
               </p>
               <button
                 onClick={() => setCameraOpen(true)}

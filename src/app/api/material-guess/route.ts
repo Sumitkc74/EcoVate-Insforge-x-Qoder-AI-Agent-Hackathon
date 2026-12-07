@@ -215,7 +215,7 @@ async function handleGuess(
       });
     }
     return NextResponse.json(
-      { error: 'No material-guess model is set up yet. Add a GEMINI_API_KEY or GROQ_API_KEY in Vercel (Production) to enable this guess.' },
+      { error: 'Material guess unavailable. Enter it yourself.' },
       { status: 503 },
     );
   }
@@ -230,7 +230,7 @@ async function handleGuess(
         packaging: guess.packaging,
         raw: guess.material,
         source: 'groq',
-        note: 'Gemini free-tier quota reached, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+        note: 'Groq guess — confirm before Analyze.',
       });
     }
     return NextResponse.json(
@@ -286,7 +286,7 @@ async function handleGuess(
           packaging: guess.packaging,
           raw: guess.material,
           source: 'groq',
-          note: 'Gemini free-tier quota reached, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+          note: 'Groq guess — confirm before Analyze.',
         });
       }
       return NextResponse.json(
@@ -302,7 +302,7 @@ async function handleGuess(
           packaging: guess.packaging,
           raw: guess.material,
           source: 'groq',
-          note: 'Gemini was unavailable, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+          note: 'Groq guess — confirm before Analyze.',
         });
       }
       // Diagnostic: surface Gemini's own status and error message
@@ -375,7 +375,7 @@ async function handleGuess(
           packaging: guess.packaging,
           raw: guess.material,
           source: 'groq',
-          note: 'Gemini could not tell the material, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+          note: 'Groq guess — confirm before Analyze.',
         });
       }
     }
@@ -395,7 +395,7 @@ async function handleGuess(
         packaging: guess.packaging,
         raw: guess.material,
         source: 'groq',
-        note: 'Gemini was unavailable, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+        note: 'Groq guess — confirm before Analyze.',
       });
     }
     return NextResponse.json(

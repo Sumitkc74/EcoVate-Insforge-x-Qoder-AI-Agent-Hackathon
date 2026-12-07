@@ -293,6 +293,33 @@ export function ideaFeasibilityReasons(
     reasons.push('The steps assume a specific carton shape (center crease or side flaps) without a shape-adaptive fallback.');
   }
 
+
+  // Dec 6 quality check failures: heating/fusing plastic, unsafe
+  // can-opening tools, carton misnamed as cardboard, stitching
+  // unknown packaging, and cut-bottle scoops with no cap/edge step.
+  if (has(stepText, /\b(?:iron|heat gun|oven|stove|hair dryer)\b[^.]{0,60}\b(?:plastic|wrapper|packaging|fuse|melt)\b|\b(?:fuse|fused|fusing)\b[^.]{0,40}\bplastic\b/)) {
+    reasons.push('Heating or fusing plastic packaging is not a safe home step.');
+  }
+  if (packaging === 'can' && has(stepText, /\b(?:utility knife|box cutter|craft knife)\b[^.]{0,60}\b(?:lid|top|can|open|remove)\b|\bhole punch\b[^.]{0,60}\b(?:can|metal|aluminum|aluminium|steel)\b/)) {
+    reasons.push('Use a can opener for the lid; do not cut it off with a knife or punch the can with a paper hole punch.');
+  }
+  if (packaging === 'carton' && !has(detected, /\bcardboard\b/) && has(claimText, /\bcardboard\b/)) {
+    reasons.push('A lined carton is not cardboard.');
+  }
+  if ((packaging === '' || packaging === 'unknown') && has(stepText, /\b(?:sew|sewing|stitch|stitching|needle)\b/)) {
+    reasons.push('Unknown packaging cannot be assumed stitchable.');
+  }
+  if (packaging === 'bottle' && has(stepText, /\bcut\b[^.]{0,60}\b(?:top|cone|bottle)\b/)) {
+    const edgeHandled = has(stepText, /\b(?:smooth|sand|tape|cover|fold)\b[^.]{0,60}\b(?:edge|rim|cut)\b/);
+    const scoopNeedsCap = has(title, /\b(?:scoop|funnel)\b/) && !has(`${listedText} ${stepText}`, /\bcap\b/);
+    if (!edgeHandled || scoopNeedsCap) {
+      reasons.push('A cut-bottle scoop needs the cap kept on and the cut edge smoothed or covered.');
+    }
+  }
+  if (has(listedText, /\bscissors\b/) && !has(stepText, /\b(?:cut|scissors|trim)\b/)) {
+    reasons.push('Scissors are listed but never used.');
+  }
+
   // Functional titles need a mechanism in the steps.
   if (
     has(title, /\b(?:lamp|lantern)\b/) &&
