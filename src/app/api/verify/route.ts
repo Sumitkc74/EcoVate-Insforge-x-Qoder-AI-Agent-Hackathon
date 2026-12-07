@@ -1,3 +1,4 @@
+import { recordAiMetric } from '@/lib/alerts';
 /**
  * POST /api/verify
  *
@@ -461,7 +462,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         );
       }
     }
-    console.log('ai_metric', JSON.stringify({ route: 'verify', outcome: actionType, unavailable: verificationUnavailable }));
+    recordAiMetric('verify', actionType, { unavailable: verificationUnavailable });
     let saved = true;
     let saveError: string | null = null;
     try {

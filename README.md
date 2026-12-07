@@ -136,6 +136,11 @@ GEMINI_MODEL=gemini-3.8-flash
 # Optional: needed only for the backup endpoints (GET /api/backup,
 # GET /api/backup/photos)
 BACKUP_TOKEN=a-long-random-value
+# Optional: webhook for sustained AI failure alerts
+ALERT_WEBHOOK_URL=https://example.com/webhook
+# Or email alerts via Resend instead:
+ALERT_EMAIL=you@example.com
+RESEND_API_KEY=your_resend_key
 ```
 
 Keep `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, and `GROQ_API_KEY` server-side and do not expose or commit them.

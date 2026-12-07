@@ -1,3 +1,4 @@
+import { recordAiMetric } from '@/lib/alerts';
 /**
  * POST /api/scan
  * 
@@ -369,7 +370,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     console.log('Starting Coordinator Agent...');
     const scanStartedAt = Date.now();
     const coordinatorPromise = runCoordinatorAgent(base64Image, manual, deadlineMs, (step) => sendStep(step)).then((r) => {
-      console.log('ai_metric', JSON.stringify({ route: 'scan', latencyMs: Date.now() - scanStartedAt, outcome: r.success ? 'ok' : 'error', source: r.data?.scan_source ?? null }));
+      recordAiMetric('scan', r.success ? 'ok' : 'error', { latencyMs: Date.now() - scanStartedAt, source: r.data?.scan_source ?? null });
       return r;
     });
     const uploadPromise = uploadScanImage(base64Image, userId);

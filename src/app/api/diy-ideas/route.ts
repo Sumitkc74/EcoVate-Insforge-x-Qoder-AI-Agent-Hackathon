@@ -1,3 +1,4 @@
+import { recordAiMetric } from '@/lib/alerts';
 /**
  * GET /api/diy-ideas?scanId=...[&refresh=1]
  *
@@ -530,7 +531,7 @@ async function getDiyIdeas(
     const diyStartedAt = Date.now();
     diyLatestStart.set(scanId, diyStartedAt);
     const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
-    console.log('ai_metric', JSON.stringify({ route: 'diy', latencyMs: Date.now() - diyStartedAt, outcome: error ? 'error' : 'ok', ideas: ideas?.length ?? 0 }));
+    recordAiMetric('diy', error ? 'error' : 'ok', { latencyMs: Date.now() - diyStartedAt, ideas: ideas?.length ?? 0 });
 
     // A failed generation never returns template ideas: there is
     // no fallback set anymore. On a refresh, return an error
