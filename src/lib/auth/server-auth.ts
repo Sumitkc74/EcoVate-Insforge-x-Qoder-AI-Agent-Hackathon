@@ -583,7 +583,7 @@ export async function claimAttemptWithId(
       .insert([{ user_id: userId, kind, ...(scanId ? { scan_id: scanId } : {}) }])
       .select('id')
       .single();
-    if (error && scanId && /scan_id/.test(error.message || '')) {
+    if (error && scanId && perScanCap === null && /scan_id/.test(error.message || '')) {
       // Column not added yet: claim without it (per-project cap
       // activates once the SQL in docs/concurrency-constraints.sql runs).
       ({ data, error } = await serverDb
@@ -611,6 +611,9 @@ export async function claimAttemptWithId(
 // Per-project cap, enforced post-claim: rank this row among the
   // scan's refreshes today; competing for the last slot, only the
   // earlier row proceeds and the later one refunds itself.
+  if (scanId && perScanCap !== null && !attemptId) {
+    return { overCap: true, attemptId: null, reason: 'retry' };
+  }
   if (scanId && perScanCap !== null && attemptId) {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const { data: rows, error: rankError } = await serverDb
@@ -622,18 +625,18 @@ export async function claimAttemptWithId(
       .gte('created_at', since)
       .order('created_at', { ascending: true })
       .order('id', { ascending: true });
-    if (rankError || !rows) {
+    const rank = !rankError && rows
+      ? (rows as { id: string }[]).findIndex((r) => r.id === attemptId) + 1
+      : 0;
+    if (rank === 0) {
       // Fail closed: unverified rank must not skip the cap.
-      if (rankError && !/scan_id/.test(rankError.message || '')) {
-        await refundAttempt(attemptId, userId);
-        return { overCap: true, attemptId: null, reason: 'retry' };
-      }
-    } else {
-      const rank = (rows as { id: string }[]).findIndex((r) => r.id === attemptId) + 1;
-      if (rank === 0 || rank > perScanCap) {
-        await refundAttempt(attemptId, userId);
-        return { overCap: true, attemptId: null, reason: 'project' };
-      }
+      // scan_id migration is a release prerequisite.
+      await refundAttempt(attemptId, userId);
+      return { overCap: true, attemptId: null, reason: 'retry' };
+    }
+    if (rank > perScanCap) {
+      await refundAttempt(attemptId, userId);
+      return { overCap: true, attemptId: null, reason: 'project' };
     }
   }
   const attempts = await countAttempts(userId, kind, cap);

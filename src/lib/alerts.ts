@@ -10,6 +10,7 @@ const WINDOW_MS = 10 * 60 * 1000;
 const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
 const failures = new Map<string, number[]>();
 const lastAlert = new Map<string, number>();
+let lastRetention = 0;
 
 async function deliver(route: string, count: number): Promise<boolean> {
   const text = `EcoVate alert: ${count} ${route} failures in 10 minutes.`;
@@ -52,9 +53,12 @@ async function aggregatedCount(route: string): Promise<number | null> {
       .from('alert_events')
       .insert([{ route, kind: 'failure' }]);
     if (insertError) return null;
-    // Retention: drop events older than 30 days.
-    await serverDb.from('alert_events').delete()
-      .lt('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
+    // Retention: at most once a day per instance.
+    if (Date.now() - lastRetention > 24 * 60 * 60 * 1000) {
+      lastRetention = Date.now();
+      await serverDb.from('alert_events').delete()
+        .lt('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
+    }
     const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const { count, error } = await serverDb
       .from('alert_events')
@@ -101,16 +105,22 @@ export function recordAiMetric(
     // Claim before delivery: insert the sent row first; only the
     // earliest claim in the cooldown window delivers.
     const { data: claim } = await serverDb.from('alert_events')
-      .insert([{ route, kind: 'sent' }]).select('id').single();
+      .insert([{ route, kind: 'pending' }]).select('id').single();
     const claimId = (claim as { id?: string } | null)?.id;
     if (claimId) {
       const since = new Date(Date.now() - ALERT_COOLDOWN_MS).toISOString();
       const { data: sentRows } = await serverDb.from('alert_events')
-        .select('id, created_at').eq('route', route).eq('kind', 'sent')
+        .select('id, created_at, kind').eq('route', route)
+        .in('kind', ['sent', 'pending'])
         .gte('created_at', since)
         .order('created_at', { ascending: true }).order('id', { ascending: true });
-      const earliest = (sentRows as { id: string }[] | null)?.[0]?.id;
-      if (earliest !== claimId) {
+      const rows = (sentRows as { id: string; created_at: string; kind: string }[] | null) || [];
+      const blocked = rows.some((r) => r.id !== claimId && (
+        r.kind === 'sent' ||
+        (r.kind === 'pending' && Date.now() - Date.parse(r.created_at) < 5 * 60 * 1000 &&
+          rows.findIndex((x) => x.id === r.id) < rows.findIndex((x) => x.id === claimId))
+      ));
+      if (blocked) {
         await serverDb.from('alert_events').delete().eq('id', claimId);
         return;
       }
@@ -119,6 +129,7 @@ export function recordAiMetric(
     }
     if (await deliver(route, count)) {
       lastAlert.set(route, Date.now());
+      if (claimId) await serverDb.from('alert_events').update({ kind: 'sent' }).eq('id', claimId);
     } else if (claimId) {
       await serverDb.from('alert_events').delete().eq('id', claimId);
     }
