@@ -12,6 +12,10 @@ const failures = new Map<string, number[]>();
 const lastAlert = new Map<string, number>();
 let lastRetention = 0;
 
+export async function deliverTestAlert(): Promise<boolean> {
+  return deliver('test', 0);
+}
+
 async function deliver(route: string, count: number): Promise<boolean> {
   const text = `EcoVate alert: ${count} ${route} failures in 10 minutes.`;
   const email = process.env.ALERT_EMAIL;
