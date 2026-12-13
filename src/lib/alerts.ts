@@ -12,8 +12,12 @@ const failures = new Map<string, number[]>();
 const lastAlert = new Map<string, number>();
 let lastRetention = 0;
 
-export async function deliverTestAlert(): Promise<boolean> {
-  return deliver('test', 0);
+export async function deliverTestAlert(): Promise<{ sent: boolean; emailConfigured: boolean; webhookConfigured: boolean }> {
+  return {
+    sent: await deliver('test', 0),
+    emailConfigured: Boolean(process.env.ALERT_EMAIL && process.env.RESEND_API_KEY),
+    webhookConfigured: Boolean(process.env.ALERT_WEBHOOK_URL),
+  };
 }
 
 async function deliver(route: string, count: number): Promise<boolean> {

@@ -12,6 +12,6 @@ export async function POST(request: NextRequest) {
   if (!backupTokenMatches(request.headers.get('x-backup-token'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const sent = await deliverTestAlert();
-  return NextResponse.json({ sent }, { status: sent ? 200 : 502 });
+  const result = await deliverTestAlert();
+  return NextResponse.json(result, { status: result.sent ? 200 : 502 });
 }
