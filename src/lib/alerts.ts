@@ -12,14 +12,17 @@ const failures = new Map<string, number[]>();
 const lastAlert = new Map<string, number>();
 let lastRetention = 0;
 
-export async function deliverTestAlert(): Promise<{ sent: boolean; emailConfigured: boolean; webhookConfigured: boolean }> {
+export async function deliverTestAlert(): Promise<{ sent: boolean; emailConfigured: boolean; webhookConfigured: boolean; error?: string }> {
+  const sent = await deliver('test', 0);
   return {
-    sent: await deliver('test', 0),
+    sent,
     emailConfigured: Boolean(process.env.ALERT_EMAIL && process.env.RESEND_API_KEY),
     webhookConfigured: Boolean(process.env.ALERT_WEBHOOK_URL),
+    error: lastDeliveryError || undefined,
   };
 }
 
+let lastDeliveryError = '';
 async function deliver(route: string, count: number): Promise<boolean> {
   const text = `EcoVate alert: ${count} ${route} failures in 10 minutes.`;
   const email = process.env.ALERT_EMAIL;
@@ -47,7 +50,10 @@ async function deliver(route: string, count: number): Promise<boolean> {
           })
         : null;
     if (!response) return false;
-    if (!response.ok) console.error('Alert delivery failed:', route, response.status);
+    if (!response.ok) {
+      lastDeliveryError = `${response.status} ${(await response.text()).slice(0, 200)}`;
+      console.error('Alert delivery failed:', route, lastDeliveryError);
+    }
     return response.ok;
   } catch (err) {
     console.error('Alert delivery failed:', route, err);
