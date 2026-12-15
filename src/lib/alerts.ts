@@ -24,7 +24,12 @@ export async function deliverTestAlert(): Promise<{ sent: boolean; emailConfigur
 
 let lastDeliveryError = '';
 async function deliver(route: string, count: number): Promise<boolean> {
-  const text = `EcoVate alert: ${count} ${route} failures in 10 minutes.`;
+  const label = { scan: 'scan', diy: 'DIY idea', verify: 'verification' }[route] || route;
+  const text = route === 'test'
+    ? 'EcoVate test alert: email delivery works.'
+    : route === 'guest_limit'
+      ? `EcoVate alert: ${count} guest-limit hits in 10 minutes.`
+      : `EcoVate alert: ${count} ${label} failures in 10 minutes.`;
   const email = process.env.ALERT_EMAIL;
   const resendKey = process.env.RESEND_API_KEY;
   const url = process.env.ALERT_WEBHOOK_URL;
@@ -36,7 +41,7 @@ async function deliver(route: string, count: number): Promise<boolean> {
           body: JSON.stringify({
             from: 'EcoVate <onboarding@resend.dev>',
             to: [email],
-            subject: `EcoVate alert: ${route} failures`,
+            subject: route === 'test' ? 'EcoVate test alert' : route === 'guest_limit' ? 'EcoVate alert: guest limit' : `EcoVate alert: ${label} failures`,
             text,
           }),
           signal: AbortSignal.timeout(5000),
