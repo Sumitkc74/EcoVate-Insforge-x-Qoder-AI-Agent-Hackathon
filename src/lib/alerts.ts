@@ -156,7 +156,8 @@ export function recordAiMetric(
   };
   try {
     after(task);
-  } catch {
+  } catch (err) {
+    console.error('Alert after() registration failed:', route, err);
     void task();
   }
 }
