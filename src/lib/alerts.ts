@@ -4,6 +4,7 @@
  * falls back to in-memory counting if the table is missing.
  * No user data, photos, or codes are included.
  */
+import { after } from 'next/server';
 import { serverDb } from './data/supabase';
 
 const WINDOW_MS = 10 * 60 * 1000;
@@ -13,20 +14,19 @@ const lastAlert = new Map<string, number>();
 let lastRetention = 0;
 
 export async function deliverTestAlert(): Promise<{ sent: boolean; emailConfigured: boolean; webhookConfigured: boolean; error?: string }> {
-  const sent = await deliver('test', 0);
+  const result = await deliver('test', 0);
   return {
-    sent,
+    sent: result.sent,
     emailConfigured: Boolean(process.env.ALERT_EMAIL && process.env.RESEND_API_KEY),
     webhookConfigured: Boolean(process.env.ALERT_WEBHOOK_URL),
-    error: lastDeliveryError || undefined,
+    error: result.error,
   };
 }
 
-let lastDeliveryError = '';
-async function deliver(route: string, count: number): Promise<boolean> {
+async function deliver(route: string, count: number): Promise<{ sent: boolean; error?: string }> {
   const label = { scan: 'scan', diy: 'DIY idea', verify: 'verification' }[route] || route;
   const text = route === 'test'
-    ? 'EcoVate test alert: email delivery works.'
+    ? 'EcoVate test alert: delivery works.'
     : route === 'guest_limit'
       ? `EcoVate alert: ${count} guest-limit hits in 10 minutes.`
       : `EcoVate alert: ${count} ${label} failures in 10 minutes.`;
@@ -54,15 +54,16 @@ async function deliver(route: string, count: number): Promise<boolean> {
             signal: AbortSignal.timeout(5000),
           })
         : null;
-    if (!response) return false;
+    if (!response) return { sent: false, error: 'No alert channel configured' };
     if (!response.ok) {
-      lastDeliveryError = `${response.status} ${(await response.text()).slice(0, 200)}`;
-      console.error('Alert delivery failed:', route, lastDeliveryError);
+      const error = `${response.status} ${(await response.text()).slice(0, 200)}`;
+      console.error('Alert delivery failed:', route, error);
+      return { sent: false, error };
     }
-    return response.ok;
+    return { sent: true };
   } catch (err) {
     console.error('Alert delivery failed:', route, err);
-    return false;
+    return { sent: false, error: String(err).slice(0, 200) };
   }
 }
 
@@ -113,7 +114,7 @@ export function recordAiMetric(
   console.log('ai_metric', JSON.stringify({ route, outcome, ...extra }));
   const failed = outcome === 'error' || outcome === 'hit' || extra.unavailable === true;
   if (!failed) return;
-  void (async () => {
+  const task = async () => {
     const now = Date.now();
     const recent = (failures.get(route) || []).filter((t) => now - t < WINDOW_MS);
     recent.push(now);
@@ -146,11 +147,16 @@ export function recordAiMetric(
     } else if (await recentlySent(route)) {
       return;
     }
-    if (await deliver(route, count)) {
+    if ((await deliver(route, count)).sent) {
       lastAlert.set(route, Date.now());
       if (claimId) await serverDb.from('alert_events').update({ kind: 'sent' }).eq('id', claimId);
     } else if (claimId) {
       await serverDb.from('alert_events').delete().eq('id', claimId);
     }
-  })();
+  };
+  try {
+    after(task);
+  } catch {
+    void task();
+  }
 }
