@@ -147,7 +147,12 @@ export function recordAiMetric(
     } else if (await recentlySent(route)) {
       return;
     }
-    if ((await deliver(route, count)).sent) {
+    let delivered = false;
+    for (let attempt = 0; attempt < 3 && !delivered; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, attempt * 10000));
+      delivered = (await deliver(route, count)).sent;
+    }
+    if (delivered) {
       lastAlert.set(route, Date.now());
       if (claimId) await serverDb.from('alert_events').update({ kind: 'sent' }).eq('id', claimId);
     } else if (claimId) {
