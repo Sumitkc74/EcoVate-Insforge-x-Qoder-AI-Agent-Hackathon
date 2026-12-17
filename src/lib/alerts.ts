@@ -149,7 +149,7 @@ export function recordAiMetric(
     }
     let delivered = false;
     for (let attempt = 0; attempt < 3 && !delivered; attempt++) {
-      if (attempt > 0) await new Promise((r) => setTimeout(r, attempt * 10000));
+      if (attempt > 0) await new Promise((r) => setTimeout(r, attempt === 1 ? 2000 : 5000));
       delivered = (await deliver(route, count)).sent;
     }
     if (delivered) {
