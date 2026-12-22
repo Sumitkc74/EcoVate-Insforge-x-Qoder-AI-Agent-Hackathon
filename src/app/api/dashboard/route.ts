@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
 import { imageUrlsForDisplay } from '@/lib/data/storage';
+import { fetchAllRows } from '@/lib/pagination';
 import {
   assertServiceKey,
   requireUser,
@@ -101,27 +102,31 @@ async function getDashboardData(userId: string) {
 
   // The score is derived, never stored: impact_score rows are
   // summed here like History and the leaderboard do (the PostgREST
-  // aggregate select returned no sum, showing 0). Nothing here
+  // aggregate select returned no sum, showing 0), paging through
+  // every row — one unpaged select stops at the server row limit
+  // and undercounts. Nothing here
   // reads users.sustainability_score: that column is a stale cache
   // (a scan once reset it to 0), and a number in it can exist with
   // no history behind it.
   const fetchScore = async (): Promise<{ totalImpact: number; completedProjects: number }> => {
     try {
-      const [{ data: scoreRows, error: sumError }, { count: completedCount, error: countError }] = await Promise.all([
-        serverDb
-          .from('user_actions')
-          .select('impact_score')
-          .eq('user_id', userId),
+      const [scoreRows, { count: completedCount, error: countError }] = await Promise.all([
+        fetchAllRows<{ impact_score: number | null }>((from, to) =>
+          serverDb
+            .from('user_actions')
+            .select('impact_score')
+            .eq('user_id', userId)
+            .order('id')
+            .range(from, to),
+        ),
         serverDb
           .from('user_actions')
           .select('*', { count: 'exact', head: true })
           .eq('user_id', userId)
           .eq('action_type', 'diy_completed'),
       ]);
-      if (sumError) throw sumError;
       if (countError) throw countError;
-      const totalImpact = ((scoreRows || []) as Array<{ impact_score: number | null }>)
-        .reduce((sum, a) => sum + (a.impact_score || 0), 0);
+      const totalImpact = scoreRows.reduce((sum, a) => sum + (a.impact_score || 0), 0);
       return {
         totalImpact,
         completedProjects: typeof completedCount === 'number' ? completedCount : 0,

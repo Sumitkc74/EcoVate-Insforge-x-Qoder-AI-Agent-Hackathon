@@ -28,7 +28,7 @@ import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
 import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
-import { acquireDiyGeneration, isStoredOnlyLookup, type DiyInFlightMap } from '@/lib/diy-inflight';
+import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips, type DiyInFlightMap } from '@/lib/diy-inflight';
 import { acquireLock } from '@/lib/inflight-lock';
 import { preserveReportedExamples, preserveChosenSnapshots, chosenSnapshots, visibleStoredIdeas } from '@/lib/diy-idea-reports';
 import {
@@ -221,6 +221,10 @@ async function getDiyIdeas(
     // ("Get different ideas" / "Choose again"). Anything else shows
     // the scan's stored set.
     const refresh = request.nextUrl.searchParams.get('refresh') === '1';
+    // The project page asks for stored ideas only: reopening a
+    // saved project is read-only — no generation, no photo-tips
+    // backfill, no vision re-read, no refresh quota claimed.
+    const storedOnly = isStoredOnlyLookup(request.nextUrl.searchParams);
     // A fitted refresh carries the results page's active filters as
     // query params; they constrain the generation prompt. Validated
     // the same way validateIdeas clamps time (5–240): garbage is
@@ -278,7 +282,7 @@ async function getDiyIdeas(
     } catch {
       // No stored type — fall through to the photo below.
     }
-    if (packagingType === 'container' && scan.image_url) {
+    if (!storedOnly && packagingType === 'container' && scan.image_url) {
       // Read the stored photo straight from storage (service key),
       // never through its URL: the stored URL is now a signed proxy
       // link, and fetching it here would need the signature. The
@@ -375,10 +379,6 @@ async function getDiyIdeas(
       });
     }
     const refreshCap = user.isAnonymous ? 3 : 10;
-    // The project page asks for stored ideas only: opening an old
-    // project whose idea is no longer feasible must not burn a
-    // refresh generating a replacement set.
-    const storedOnly = !refresh && request.nextUrl.searchParams.get('storedOnly') === '1';
     if (storedOnly && storedIdeas.length === 0) {
       return NextResponse.json({
         success: true,
@@ -391,8 +391,9 @@ async function getDiyIdeas(
     }
     if (!refresh && storedIdeas.length > 0) {
       let ideas = storedIdeas;
-      // Lazy photo-tips backfill: ideas stored before photo_tips
-      // existed have none. Fill them once with one short AI call,
+      // Lazy photo-tips backfill (never on storedOnly — reopening
+      // a saved project must not spend quota): ideas stored before
+      // photo_tips existed have none. Fill them once, one AI call,
       // counted as a DIY refresh so it can't be farmed, and store
       // them back so the next open costs nothing. A capped or
       // failed fill just serves the ideas without tips.
@@ -401,7 +402,7 @@ async function getDiyIdeas(
           !Array.isArray((idea as { photo_tips?: unknown }).photo_tips) ||
           ((idea as { photo_tips?: string[] }).photo_tips ?? []).length === 0,
       );
-      if (needsTips) {
+      if (shouldFillPhotoTips(request.nextUrl.searchParams, needsTips)) {
         const releaseTips = await acquireLock(`scan-tips:${scanId}`);
         try {
           const { data: fresh } = await serverDb.from('scans').select('diy_ideas').eq('id', scanId).single();

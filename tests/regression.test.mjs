@@ -1,7 +1,8 @@
 // Local regression suite (simulated provider, no AI quota).
 // Run: npm test
 import assert from 'node:assert';
-import { acquireDiyGeneration, isStoredOnlyLookup } from '../src/lib/diy-inflight.ts';
+import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips } from '../src/lib/diy-inflight.ts';
+import { fetchAllRows, findExistingNames } from '../src/lib/pagination.ts';
 import { parseMaxMinutes } from '../src/lib/diy-filters.ts';
 
 let passed = 0;
@@ -73,5 +74,29 @@ console.log(`\n${passed} passed`);
     finally { release(); }
   }));
   check('lock serializes three contenders', maxActive === 1 && done === 3);
+  console.log(`\n${passed} passed total`);
+}
+
+// storedOnly reopening a legacy project: no photo-tips generation,
+// no quota claim — even when tips are missing. Normal open fills.
+{
+  check('storedOnly legacy project fills no tips', shouldFillPhotoTips(new URLSearchParams('storedOnly=1'), true) === false);
+  check('normal open fills missing tips', shouldFillPhotoTips(new URLSearchParams(''), true) === true);
+  check('no missing tips, no fill', shouldFillPhotoTips(new URLSearchParams(''), false) === false);
+}
+
+// Pagination: rows/names beyond the first page are not lost.
+{
+  const rows = Array.from({ length: 2500 }, (_, i) => ({ impact_score: 1, id: i }));
+  const all = await fetchAllRows(async (from, to) => ({ data: rows.slice(from, to + 1), error: null }), 1000);
+  check('fetchAllRows sums past first page', all.length === 2500 && all.reduce((s, r) => s + r.impact_score, 0) === 2500);
+  let threw = false;
+  try { await fetchAllRows(async () => ({ data: null, error: new Error('boom') }), 10); } catch { threw = true; }
+  check('fetchAllRows throws page error', threw);
+
+  const names = Array.from({ length: 2500 }, (_, i) => ({ name: `photo-${i}.jpg` }));
+  const found = await findExistingNames(new Set(['photo-2499.jpg', 'missing.jpg']),
+    async (limit, offset) => ({ data: names.slice(offset, offset + limit), error: null }), 1000);
+  check('photo beyond first page found', found.has('photo-2499.jpg') && !found.has('missing.jpg'));
   console.log(`\n${passed} passed total`);
 }

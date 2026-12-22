@@ -34,6 +34,7 @@
  */
 
 import { serverStorage } from './supabase';
+import { findExistingNames } from '../pagination';
 
 const BUCKET_NAME = 'user-uploads';
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -133,9 +134,10 @@ export async function verifyImageSignature(key: string, exp: number, sig: string
 // never made it into Supabase Storage; signing those hands the
 // browser a URL that 404s (console noise, broken thumbnails).
 // Keys are grouped by folder (scans/<userId>, verifications/<userId>)
-// and each folder is listed once per call — callers batch a whole
-// page of rows through imageUrlsForDisplay, so this is one list
-// per folder per request, never a global cache that could go stale.
+// and each folder listing is paged until the wanted keys are found
+// or the folder is exhausted — a photo beyond the first 1000
+// entries must not read as missing. Callers batch a whole page of
+// rows through imageUrlsForDisplay, never a global cache.
 // Fail OPEN: if a listing errors, that folder's keys count as
 // existing, so a transient storage error never hides real photos.
 async function existingPhotoKeys(keys: string[]): Promise<Set<string>> {
@@ -152,11 +154,10 @@ async function existingPhotoKeys(keys: string[]): Promise<Set<string>> {
   await Promise.all(
     [...byFolder.entries()].map(async ([folder, folderKeys]) => {
       try {
-        const { data, error } = await serverStorage
-          .from(BUCKET_NAME)
-          .list(folder, { limit: 1000 });
-        if (error || !data) throw error || new Error('No listing');
-        const names = new Set(data.map((entry) => entry.name));
+        const wanted = new Set(folderKeys.map((key) => key.slice(folder.length + 1)));
+        const names = await findExistingNames(wanted, (limit, offset) =>
+          serverStorage.from(BUCKET_NAME).list(folder, { limit, offset }),
+        );
         for (const key of folderKeys) {
           if (names.has(key.slice(folder.length + 1))) existing.add(key);
         }

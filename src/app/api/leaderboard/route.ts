@@ -22,6 +22,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
 import { imageUrlForDisplay } from '@/lib/data/storage';
+import { fetchAllRows } from '@/lib/pagination';
 import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
 
 interface LeaderboardUser {
@@ -75,34 +76,35 @@ export async function GET(request: NextRequest) {
     // users' actions. The two reads are independent, so they run
     // together instead of one after the other.
     //
-    // NOTE: a grouped aggregate (user_id, impact_score.sum()) was
-    // tried here and the live route 500'd on it, so the summing is
-    // back in JS. The dashboard's plain (ungrouped) sum() works.
-    const [{ data: allUsers, error: usersError }, { data: allActions, error: actionsError }] =
-      await Promise.all([
-        serverDb
-          .from('users')
-          .select('id, email, name, avatar, created_at')
-          .limit(100),
+    // NOTE: aggregates do not work here — a grouped
+    // (user_id, impact_score.sum()) 500'd live and the dashboard's
+    // plain sum() returned no sum — so summing is in JS over rows
+    // paged through in full: one unpaged select stops at the
+    // server row limit and silently undercounts everyone past it.
+    const [allUsers, allActions] = await Promise.all([
+      fetchAllRows<{ id: string; email: string | null; name: string; avatar: string; created_at: string }>(
+        (from, to) =>
+          serverDb
+            .from('users')
+            .select('id, email, name, avatar, created_at')
+            .order('id')
+            .range(from, to),
+      ),
+      fetchAllRows<{ user_id: string; impact_score: number }>((from, to) =>
         serverDb
           .from('user_actions')
-          .select('user_id, impact_score'),
-      ]);
-
-    if (usersError) {
-      throw usersError;
-    }
-
-    if (actionsError) {
-      throw actionsError;
-    }
+          .select('user_id, impact_score')
+          .order('id')
+          .range(from, to),
+      ),
+    ]);
 
     const pointsByUser = new Map<string, number>();
-    for (const action of (allActions || []) as Array<{ user_id: string; impact_score: number }>) {
+    for (const action of allActions) {
       pointsByUser.set(action.user_id, (pointsByUser.get(action.user_id) || 0) + (action.impact_score || 0));
     }
 
-    const topUsers = (allUsers || []).map((user: { id: string; email: string | null; name: string; avatar: string; created_at: string }) => ({
+    const topUsers = allUsers.map((user: { id: string; email: string | null; name: string; avatar: string; created_at: string }) => ({
       ...user,
       sustainability_score: pointsByUser.get(user.id) || 0,
     }));

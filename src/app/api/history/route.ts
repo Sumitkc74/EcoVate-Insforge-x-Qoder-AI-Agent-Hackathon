@@ -30,6 +30,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
 import { imageUrlsForDisplay } from '@/lib/data/storage';
+import { fetchAllRows } from '@/lib/pagination';
 import {
   assertServiceKey,
   requireUser,
@@ -106,8 +107,10 @@ export async function GET(request: NextRequest) {
 
     // The two pages and the score sum are independent, so they run
     // together. The full actions list is needed for the derived
-    // score and the exact tab counts (same as the dashboard's sum).
-    const [scansRes, actionsRes, scoreRes] = await Promise.all([
+    // score and the exact tab counts (same as the dashboard's sum),
+    // paged through in full — one unpaged select stops at the
+    // server row limit and undercounts score and counts alike.
+    const [scansRes, actionsRes, allActions] = await Promise.all([
       serverDb
         .from('scans')
         .select('*', { count: 'exact' })
@@ -120,21 +123,25 @@ export async function GET(request: NextRequest) {
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .range(actionOffset, actionOffset + limit - 1),
-      serverDb
-        .from('user_actions')
-        .select('id, scan_id, action_type, impact_score, created_at')
-        .eq('user_id', userId),
+      fetchAllRows<{
+        id: string;
+        scan_id: string | null;
+        action_type: string;
+        impact_score: number;
+        created_at: string;
+      }>((from, to) =>
+        serverDb
+          .from('user_actions')
+          .select('id, scan_id, action_type, impact_score, created_at')
+          .eq('user_id', userId)
+          .order('created_at')
+          .order('id')
+          .range(from, to),
+      ),
     ]);
     if (scansRes.error) throw scansRes.error;
     if (actionsRes.error) throw actionsRes.error;
 
-    const allActions = (scoreRes.data || []) as {
-      id: string;
-      scan_id: string | null;
-      action_type: string;
-      impact_score: number;
-      created_at: string;
-    }[];
     const counts = projectCounts(allActions);
     const totalScans = typeof scansRes.count === 'number' ? scansRes.count : (scansRes.data || []).length;
     const totalActions = typeof actionsRes.count === 'number' ? actionsRes.count : (actionsRes.data || []).length;
@@ -172,18 +179,21 @@ export async function DELETE(request: NextRequest) {
   // GET, so the page never has to guess them from the partial list
   // it holds. Returned with every successful delete.
   async function remainingTotals(userId: string) {
-    const [scansRes, actionsRes] = await Promise.all([
+    const [scansRes, remainingActions] = await Promise.all([
       serverDb.from('scans').select('id', { count: 'exact', head: true }).eq('user_id', userId),
-      serverDb.from('user_actions').select('id, scan_id, action_type, created_at').eq('user_id', userId),
+      fetchAllRows<{ id: string; scan_id: string | null; action_type: string; created_at: string }>(
+        (from, to) =>
+          serverDb
+            .from('user_actions')
+            .select('id, scan_id, action_type, created_at')
+            .eq('user_id', userId)
+            .order('created_at')
+            .order('id')
+            .range(from, to),
+      ),
     ]);
     if (scansRes.error) throw scansRes.error;
-    if (actionsRes.error) throw actionsRes.error;
-    const counts = projectCounts((actionsRes.data || []) as {
-      id: string;
-      scan_id: string | null;
-      action_type: string;
-      created_at: string;
-    }[]);
+    const counts = projectCounts(remainingActions);
     return {
       totalScans: typeof scansRes.count === 'number' ? scansRes.count : 0,
       totalProjects: counts.selected + counts.failed + counts.completed,
@@ -213,17 +223,23 @@ export async function DELETE(request: NextRequest) {
 
     if (type === 'all-scans' || type === 'all-projects') {
       // All of this user's scans, with their linked actions.
-      const { data: userScans } = await serverDb
-        .from('scans')
-        .select('id')
-        .eq('user_id', userId);
-      const scanIds = (userScans || []).map((s) => (s as { id: string }).id);
+      const userScans = await fetchAllRows<{ id: string }>((from, to) =>
+        serverDb.from('scans').select('id').eq('user_id', userId).order('id').range(from, to),
+      );
+      const scanIds = userScans.map((s) => s.id);
 
-      const { data: userActions } = await serverDb
-        .from('user_actions')
-        .select('id, scan_id, impact_score')
-        .eq('user_id', userId);
-      const actions = (userActions || []) as { id: string; scan_id: string | null; impact_score: number }[];
+      const actions = await fetchAllRows<{
+        id: string;
+        scan_id: string | null;
+        impact_score: number;
+      }>((from, to) =>
+        serverDb
+          .from('user_actions')
+          .select('id, scan_id, impact_score')
+          .eq('user_id', userId)
+          .order('id')
+          .range(from, to),
+      );
 
       if (type === 'all-scans') {
         // Linked actions are the ones tied to this user's scans.
@@ -255,13 +271,17 @@ export async function DELETE(request: NextRequest) {
       }
 
       // Points from this scan's linked actions (approved projects).
-      const { data: linkedActions } = await serverDb
-        .from('user_actions')
-        .select('impact_score')
-        .eq('scan_id', id)
-        .eq('user_id', userId);
-      const deletedImpact = (linkedActions || []).reduce(
-        (sum, a) => sum + ((a as { impact_score: number }).impact_score || 0),
+      const linkedActions = await fetchAllRows<{ impact_score: number }>((from, to) =>
+        serverDb
+          .from('user_actions')
+          .select('impact_score')
+          .eq('scan_id', id)
+          .eq('user_id', userId)
+          .order('id')
+          .range(from, to),
+      );
+      const deletedImpact = linkedActions.reduce(
+        (sum, a) => sum + (a.impact_score || 0),
         0
       );
 
