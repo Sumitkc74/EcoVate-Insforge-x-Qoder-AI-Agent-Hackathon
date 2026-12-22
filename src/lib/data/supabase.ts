@@ -122,13 +122,45 @@ export const storage = supabase.storage;
 // Server-side database client with the service-role key (bypasses RLS).
 // Only use in API routes, never expose to the client. The key must NOT
 // have a NEXT_PUBLIC_ prefix, so it never ships to the browser.
-export const serverDb: SupabaseClient = createClient(
-  SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY,
-);
+//
+// Lazy via Proxy: this module is also imported by client pages (for
+// the browser client above), and constructing a second GoTrueClient
+// in the browser logs "Multiple GoTrueClient instances detected".
+// The service client is created on first property access, which only
+// API routes do, so it never exists in the browser.
+let serverClient: SupabaseClient | null = null;
+function getServerClient(): SupabaseClient {
+  if (!serverClient) {
+    serverClient = createClient(
+      SUPABASE_URL,
+      process.env.SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY,
+      { auth: { persistSession: false, autoRefreshToken: false } },
+    );
+  }
+  return serverClient;
+}
+export const serverDb: SupabaseClient = new Proxy({} as SupabaseClient, {
+  get(_target, prop) {
+    const client = getServerClient();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === 'function' ? value.bind(client) : value;
+  },
+});
 
 // Server-side storage client (uploads happen from API routes only).
-export const serverStorage = serverDb.storage;
+// Lazy for the same reason as serverDb: reading .storage here would
+// construct the service client at import time, including in the
+// browser bundle.
+export const serverStorage: SupabaseClient['storage'] = new Proxy(
+  {} as SupabaseClient['storage'],
+  {
+    get(_target, prop) {
+      const storage = getServerClient().storage;
+      const value = Reflect.get(storage, prop, storage);
+      return typeof value === 'function' ? value.bind(storage) : value;
+    },
+  },
+);
 
 // Server-side current user, read from the request's cookies.
 // Use this in API routes instead of auth.getCurrentUser().
