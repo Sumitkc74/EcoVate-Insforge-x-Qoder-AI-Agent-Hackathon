@@ -6,7 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
-import { imageUrlForDisplay } from '@/lib/data/storage';
+import { imageUrlsForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
@@ -156,21 +156,19 @@ async function getDashboardData(userId: string) {
   // Image URLs are rewritten to their display form (signed proxy
   // URLs for scan/verification photos) so no permanent public link
   // leaks through this route either.
-  const [mappedScans, mappedActions] = await Promise.all([
-    Promise.all(
-      (scans as { image_url?: string | null }[]).map(async (row) => ({
-        ...row,
-        image_url: await imageUrlForDisplay(row.image_url ?? null),
-      })),
-    ),
-    Promise.all(
-      (actions as { image_url?: string | null }[]).map(async (row) => ({
-        ...row,
-        image_url: await imageUrlForDisplay(row.image_url ?? null),
-      })),
-    ),
+  const scanRows = scans as { image_url?: string | null }[];
+  const actionRows = actions as { image_url?: string | null }[];
+  const displayUrls = await imageUrlsForDisplay([
+    ...scanRows.map((row) => row.image_url ?? null),
+    ...actionRows.map((row) => row.image_url ?? null),
+    userProfile.avatar ?? null,
   ]);
-  userProfile.avatar = await imageUrlForDisplay(userProfile.avatar ?? null);
+  const mappedScans = scanRows.map((row, i) => ({ ...row, image_url: displayUrls[i] }));
+  const mappedActions = actionRows.map((row, i) => ({
+    ...row,
+    image_url: displayUrls[scanRows.length + i],
+  }));
+  userProfile.avatar = displayUrls[displayUrls.length - 1];
 
   return {
     success: true,

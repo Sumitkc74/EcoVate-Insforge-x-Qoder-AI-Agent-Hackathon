@@ -29,7 +29,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
-import { imageUrlForDisplay } from '@/lib/data/storage';
+import { imageUrlsForDisplay } from '@/lib/data/storage';
 import {
   assertServiceKey,
   requireUser,
@@ -40,9 +40,8 @@ import {
 // Rewrite stored image URLs to their display form (signed proxy
 // URLs for scan/verification photos) in a page of rows.
 async function mapImageUrls<T extends { image_url?: string | null }>(rows: T[]): Promise<T[]> {
-  return Promise.all(
-    rows.map(async (row) => ({ ...row, image_url: await imageUrlForDisplay(row.image_url ?? null) })),
-  );
+  const urls = await imageUrlsForDisplay(rows.map((row) => row.image_url ?? null));
+  return rows.map((row, i) => ({ ...row, image_url: urls[i] }));
 }
 
 // The tab counts the page shows, computed from the full actions
@@ -145,8 +144,15 @@ export async function GET(request: NextRequest) {
       // Image URLs are rewritten to the proxy at read time: a
       // stored public URL becomes a short-lived signed URL, so an
       // old row never leaks a permanent link either.
-      scans: await mapImageUrls(scansRes.data || []),
-      actions: await mapImageUrls(actionsRes.data || []),
+      ...(await (async () => {
+        const scanRows = scansRes.data || [];
+        const actionRows = actionsRes.data || [];
+        const mapped = await mapImageUrls([...scanRows, ...actionRows]);
+        return {
+          scans: mapped.slice(0, scanRows.length),
+          actions: mapped.slice(scanRows.length),
+        };
+      })()),
       totalScans,
       totalActions,
       totalProjects: counts.selected + counts.failed + counts.completed,

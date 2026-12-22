@@ -128,26 +128,95 @@ export async function verifyImageSignature(key: string, exp: number, sig: string
   return diff === 0;
 }
 
-// The URL the client renders for a stored image value:
+// Which of these scan/verification keys actually exist in the
+// bucket? Rows migrated from Insforge can point at photos that
+// never made it into Supabase Storage; signing those hands the
+// browser a URL that 404s (console noise, broken thumbnails).
+// Keys are grouped by folder (scans/<userId>, verifications/<userId>)
+// and each folder is listed once per call — callers batch a whole
+// page of rows through imageUrlsForDisplay, so this is one list
+// per folder per request, never a global cache that could go stale.
+// Fail OPEN: if a listing errors, that folder's keys count as
+// existing, so a transient storage error never hides real photos.
+async function existingPhotoKeys(keys: string[]): Promise<Set<string>> {
+  const existing = new Set<string>();
+  const byFolder = new Map<string, string[]>();
+  for (const key of keys) {
+    const slash = key.lastIndexOf('/');
+    if (slash <= 0) continue;
+    const folder = key.slice(0, slash);
+    const list = byFolder.get(folder) || [];
+    list.push(key);
+    byFolder.set(folder, list);
+  }
+  await Promise.all(
+    [...byFolder.entries()].map(async ([folder, folderKeys]) => {
+      try {
+        const { data, error } = await serverStorage
+          .from(BUCKET_NAME)
+          .list(folder, { limit: 1000 });
+        if (error || !data) throw error || new Error('No listing');
+        const names = new Set(data.map((entry) => entry.name));
+        for (const key of folderKeys) {
+          if (names.has(key.slice(folder.length + 1))) existing.add(key);
+        }
+      } catch {
+        // Fail open (see above): sign as before.
+        for (const key of folderKeys) existing.add(key);
+      }
+    }),
+  );
+  return existing;
+}
+
+// The URLs the client renders for stored image values:
 // - a storage URL (old public format or new proxy format) for a
-//   scan/verification photo becomes a signed proxy URL;
+//   scan/verification photo becomes a signed proxy URL — unless
+//   the object is missing from the bucket (migrated rows), in
+//   which case null, so the page shows its placeholder instead
+//   of requesting a 404;
 // - a storage URL for an avatar becomes the unsigned proxy URL
-//   (avatars are public by design, on the leaderboard);
+//   (avatars are public by design, on the leaderboard) — avatars
+//   are not existence-checked, keeping leaderboard reads cheap;
 // - an external URL (a Google profile photo) passes through;
 // - anything unrecognised passes through rather than breaking the
 //   render — the proxy itself still enforces access.
+export async function imageUrlsForDisplay(
+  values: readonly (string | null)[],
+): Promise<(string | null)[]> {
+  const keys = values.map((value) => (value ? storageKeyFromUrl(value) : null));
+  const photoKeys = [
+    ...new Set(
+      keys.filter(
+        (key): key is string =>
+          !!key && (key.startsWith('scans/') || key.startsWith('verifications/')),
+      ),
+    ),
+  ];
+  const existing = photoKeys.length > 0 ? await existingPhotoKeys(photoKeys) : new Set<string>();
+  return Promise.all(
+    values.map(async (value, i) => {
+      if (!value) return null;
+      const key = keys[i];
+      if (!key) return value;
+      if (key.startsWith('avatars/')) {
+        return value.startsWith(`${IMAGE_PROXY_PATH}?key=`)
+          ? value
+          : `${IMAGE_PROXY_PATH}?key=${encodeURIComponent(key)}`;
+      }
+      if (
+        (key.startsWith('scans/') || key.startsWith('verifications/')) &&
+        !existing.has(key)
+      ) {
+        return null;
+      }
+      return signImageKey(key);
+    }),
+  );
+}
+
 export async function imageUrlForDisplay(value: string | null): Promise<string | null> {
-  if (!value) return null;
-  if (value.startsWith(`${IMAGE_PROXY_PATH}?key=`)) {
-    const key = storageKeyFromUrl(value);
-    if (!key) return value;
-    return key.startsWith('avatars/') ? value : signImageKey(key);
-  }
-  const key = storageKeyFromUrl(value);
-  if (!key) return value;
-  return key.startsWith('avatars/')
-    ? `${IMAGE_PROXY_PATH}?key=${encodeURIComponent(key)}`
-    : signImageKey(key);
+  return (await imageUrlsForDisplay([value]))[0];
 }
 
 // Upload image to storage bucket
