@@ -65,12 +65,16 @@ export async function GET(request: NextRequest) {
     const rpc = await serverDb.rpc('leaderboard_top20');
     rankedUsers = leaderboardFromRpc(rpc.data, rpc.error);
 
-    if (!rankedUsers) {
+    if (rankedUsers) {
+      // Explicit cache-miss path log (no PII) so Vercel logs prove
+      // the database path served this miss, not the fallback.
+      console.info('[leaderboard] path=rpc');
+    } else {
       // Log-only signal (no PII, nothing in the response) so
       // Vercel logs show whether the DB path is actually active
       // or every cache miss is paging the full tables.
       console.warn(
-        '[leaderboard] leaderboard_top20 RPC fallback:',
+        '[leaderboard] path=fallback leaderboard_top20 RPC fallback:',
         leaderboardRpcFallbackReason(rpc.data, rpc.error) ?? 'unknown',
       );
       const [allUsers, allActions] = await Promise.all([

@@ -29,6 +29,37 @@ export function isUnnamedGuest(user: Pick<LeaderboardUser, 'email' | 'name'>): b
   return name === '' || name === 'guest';
 }
 
+
+// Compare created_at at microsecond precision, matching Postgres
+// timestamptz. Date.parse/getTime truncates to milliseconds, so
+// .123001Z and .123999Z would look equal and fall through to the
+// id tie-breaker, while SQL orders the newer .123999Z first.
+// Parse the fractional seconds separately and compare as BigInt
+// microseconds since the epoch. Invalid/empty timestamps sort
+// oldest (equal among themselves, so id decides).
+export function compareCreatedAt(a: string, b: string): number {
+  const ma = createdAtMicros(a);
+  const mb = createdAtMicros(b);
+  if (ma === null && mb === null) return 0;
+  if (ma === null) return -1;
+  if (mb === null) return 1;
+  return ma < mb ? -1 : ma > mb ? 1 : 0;
+}
+
+function createdAtMicros(value: string): bigint | null {
+  if (!value) return null;
+  const m = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$/.exec(value.trim());
+  if (!m) {
+    const ms = Date.parse(value);
+    return Number.isNaN(ms) ? null : BigInt(ms) * BigInt(1000);
+  }
+  const offset = !m[3] || m[3] === 'Z' ? 'Z' : m[3].includes(':') ? m[3] : `${m[3].slice(0, 3)}:${m[3].slice(3)}`;
+  const baseMs = Date.parse(`${m[1].replace(' ', 'T')}${offset}`);
+  if (Number.isNaN(baseMs)) return null;
+  const micros = BigInt((m[2] || '').padEnd(6, '0').slice(0, 6) || '0');
+  return BigInt(baseMs) * BigInt(1000) + micros;
+}
+
 // Fallback merge: one entry per person. The same email can have
 // more than one user row (an imported row plus the row created
 // when signing in to a new backend), so rows merge by email,
@@ -43,11 +74,10 @@ export function rankLeaderboard(users: LeaderboardUser[]): LeaderboardUser[] {
       merged.set(key, { ...user });
     } else {
       existing.sustainability_score += user.sustainability_score || 0;
-      const t = new Date(user.created_at).getTime();
-      const existingT = new Date(existing.created_at).getTime();
+      const cmp = compareCreatedAt(user.created_at, existing.created_at);
       // Equal timestamps: smallest id wins, matching the SQL
       // DISTINCT ON ... created_at DESC, id ASC identity pick.
-      if (t > existingT || (t === existingT && user.id < existing.id)) {
+      if (cmp > 0 || (cmp === 0 && user.id < existing.id)) {
         existing.id = user.id;
         existing.name = user.name;
         existing.avatar = user.avatar;
@@ -63,7 +93,7 @@ export function rankLeaderboard(users: LeaderboardUser[]): LeaderboardUser[] {
   return [...merged.values()]
     .sort((a, b) =>
       (b.sustainability_score - a.sustainability_score) ||
-      (new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) ||
+      compareCreatedAt(b.created_at, a.created_at) ||
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )
     .filter((u) => (u.sustainability_score || 0) > 0)

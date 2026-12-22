@@ -4,7 +4,7 @@ import assert from 'node:assert';
 import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips } from '../src/lib/diy-inflight.ts';
 import { fetchAllRows, findExistingNames } from '../src/lib/pagination.ts';
 import { parseMaxMinutes } from '../src/lib/diy-filters.ts';
-import { leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard } from '../src/lib/leaderboard.ts';
+import { compareCreatedAt, leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard } from '../src/lib/leaderboard.ts';
 
 let passed = 0;
 const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok - ${name}`); };
@@ -148,5 +148,23 @@ console.log(`\n${passed} passed`);
     { id: 'mmmm-tie', email: 'm@example.com', name: 'M', avatar: '', sustainability_score: 10, created_at: tieTime },
   ], null);
   check('rpc order preserved', rpcTie[0].id === 'aaaa-tie' && rpcTie[1].id === 'mmmm-tie');
+
+  // Microsecond parity with Postgres timestamptz: same score,
+  // same millisecond, .123999Z is newer than .123001Z and must
+  // win rank 20 even with the larger id / either input order.
+  check('microsecond compare .123999 > .123001', compareCreatedAt('2026-02-01T00:00:00.123999Z', '2026-02-01T00:00:00.123001Z') > 0);
+  check('microsecond compare offsets equal', compareCreatedAt('2026-02-01T00:00:00.123456+00:00', '2026-02-01T00:00:00.123456Z') === 0);
+  const micro = many.slice(0, 19).concat([
+    { id: 'aaaa-micro', email: 'am@example.com', name: 'AM', avatar: '', sustainability_score: 10, created_at: '2026-02-01T00:00:00.123001Z' },
+    { id: 'zzzz-micro', email: 'zm@example.com', name: 'ZM', avatar: '', sustainability_score: 10, created_at: '2026-02-01T00:00:00.123999Z' },
+  ]);
+  check('microsecond newer takes rank 20', rankLeaderboard(micro)[19].id === 'zzzz-micro');
+  check('microsecond rank 20 stable reversed', rankLeaderboard([...micro].reverse())[19].id === 'zzzz-micro');
+  // Identity merge also picks the microsecond-newest row.
+  const microMerged = rankLeaderboard([
+    { id: 'aaaa-old', email: 'dup@example.com', name: 'Old', avatar: '', sustainability_score: 5, created_at: '2026-02-01T00:00:00.123001Z' },
+    { id: 'zzzz-new', email: 'dup@example.com', name: 'New', avatar: '', sustainability_score: 5, created_at: '2026-02-01T00:00:00.123999Z' },
+  ]);
+  check('microsecond merge newest identity', microMerged[0].id === 'zzzz-new');
   console.log(`\n${passed} passed total`);
 }
