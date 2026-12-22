@@ -72,7 +72,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-100 flex items-center justify-center p-4">
+    <main className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-100 flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 md:p-10">
         {/* Logo and Title */}
         <div className="text-center mb-8">
@@ -95,7 +95,7 @@ export default function LoginPage() {
               </svg>
             </div>
             <div>
-              <h3 className="font-semibold text-gray-900">Scan Packaging</h3>
+              <h2 className="font-semibold text-gray-900">Scan Packaging</h2>
               <p className="text-sm text-gray-600">Snap a photo of any product packaging</p>
             </div>
           </div>
@@ -107,7 +107,7 @@ export default function LoginPage() {
               </svg>
             </div>
             <div>
-              <h3 className="font-semibold text-gray-900">Get AI Ideas</h3>
+              <h2 className="font-semibold text-gray-900">Get AI Ideas</h2>
               <p className="text-sm text-gray-600">Receive personalized upcycling projects</p>
             </div>
           </div>
@@ -119,7 +119,7 @@ export default function LoginPage() {
               </svg>
             </div>
             <div>
-              <h3 className="font-semibold text-gray-900">Earn Points</h3>
+              <h2 className="font-semibold text-gray-900">Earn Points</h2>
               <p className="text-sm text-gray-600">Complete projects and track your impact</p>
             </div>
           </div>
@@ -229,6 +229,6 @@ export default function LoginPage() {
           <a href="https://github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/blob/main/NOTICE" target="_blank" rel="noreferrer" className="text-green-700 hover:text-green-700 underline">Open Source Notices</a>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

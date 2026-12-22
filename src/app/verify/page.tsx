@@ -764,7 +764,7 @@ function VerifyContent() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
                 </svg>
               </div>
-              <h3 className="font-semibold text-gray-900 mb-2">Show Your Finished Project</h3>
+              <h2 className="font-semibold text-gray-900 mb-2">Show Your Finished Project</h2>
               <p className="text-gray-600 text-sm mb-4">
                 Camera + code earns points. Gallery is feedback only.
               </p>
@@ -823,7 +823,7 @@ function VerifyContent() {
 
         {/* Tips */}
         <div className="mt-6 bg-blue-50 rounded-xl p-4">
-          <h4 className="font-semibold text-blue-900 mb-2">Tips for verification:</h4>
+          <h3 className="font-semibold text-blue-900 mb-2">Tips for verification:</h3>
           {photoTips.length > 0 && (
             <>
               <p className="text-sm font-medium text-blue-900 mb-1">For this project, make sure the photo shows:</p>

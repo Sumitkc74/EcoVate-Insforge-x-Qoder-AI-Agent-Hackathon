@@ -594,12 +594,12 @@ function ResultsContent() {
               <div className="space-y-6" role="tabpanel" id="panel-details" aria-labelledby="tab-details">
                 {/* Materials */}
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3 flex items-center">
+                  <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
                     <svg className="w-5 h-5 mr-2 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
                     </svg>
                     Detected Materials
-                  </h3>
+                  </h2>
                   <div className="flex flex-wrap gap-2">
                     {scanData.detected_materials.map((material, idx) => (
                       <span
@@ -620,24 +620,24 @@ function ResultsContent() {
                 {/* Label Text */}
                 {scanData.label_text && (
                   <div>
-                    <h3 className="font-semibold text-gray-900 mb-3 flex items-center">
+                    <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
                       <svg className="w-5 h-5 mr-2 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
                       </svg>
                       Label Information
-                    </h3>
+                    </h2>
                     <p className="text-gray-600 bg-gray-50 p-3 rounded-lg">{scanData.label_text}</p>
                   </div>
                 )}
 
                 {/* Packaging Type */}
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3 flex items-center">
+                  <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
                     <svg className="w-5 h-5 mr-2 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                     </svg>
                     Packaging Type
-                  </h3>
+                  </h2>
                   <p className="text-gray-600 capitalize bg-gray-50 p-3 rounded-lg">{scanData.packaging_type}</p>
                 </div>
               </div>
@@ -648,7 +648,7 @@ function ResultsContent() {
                 {/* Carbon Footprint */}
                 <div className="bg-gradient-to-br from-red-50 to-orange-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
-                    <h3 className="font-semibold text-gray-900">Carbon Footprint</h3>
+                    <h2 className="font-semibold text-gray-900">Carbon Footprint</h2>
                     <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : `${Number(scanData.carbon_footprint_kg.toFixed(2))} kg`}</span>
                   </div>
                   <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimate from standard factors, not a measurement.'}</p>
@@ -656,7 +656,7 @@ function ResultsContent() {
 
                 {/* Recyclability Score */}
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3">Recyclability Score</h3>
+                  <h2 className="font-semibold text-gray-900 mb-3">Recyclability Score</h2>
                   <div className="relative pt-1">
                     <div className="flex mb-2 items-center justify-between">
                       <div>
@@ -693,7 +693,7 @@ function ResultsContent() {
                     would describe rows that are not there. */}
                 {(scanData.material_breakdown?.length || 0) > 0 && (
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3">Material Breakdown</h3>
+                  <h2 className="font-semibold text-gray-900 mb-3">Material Breakdown</h2>
                   <p className="text-sm text-gray-600 mb-3">Estimated split — equal weight per material.</p>
                   <div className="space-y-3">
                     {scanData.material_breakdown?.map((item, idx) => (
@@ -1101,7 +1101,7 @@ function ResultsContent() {
                 ) : (
                   recyclingEntries.map((entry) => (
                     <div key={entry.material}>
-                      <h3 className="font-semibold text-gray-900 capitalize">{entry.material}</h3>
+                      <h2 className="font-semibold text-gray-900 capitalize">{entry.material}</h2>
                       <p className="text-sm text-gray-600">{entry.guidance}</p>
                     </div>
                   ))

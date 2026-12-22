@@ -737,7 +737,7 @@ export default function HistoryPage() {
                         )}
                         <div className="flex-1">
                           <div className="flex items-center space-x-2">
-                            <h3 className="font-semibold text-gray-900">Scan failed</h3>
+                            <h2 className="font-semibold text-gray-900">Scan failed</h2>
                             <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 shrink-0">
                               Failed
                             </span>
@@ -812,7 +812,7 @@ export default function HistoryPage() {
                     )}
                     <div className="flex-1">
                       <div className="flex items-center space-x-2">
-                        <h3 className="font-semibold text-gray-900">{displayScanName(scan.product_name, scanPackagingType(scan.id))}</h3>
+                        <h2 className="font-semibold text-gray-900">{displayScanName(scan.product_name, scanPackagingType(scan.id))}</h2>
                         <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 ${
                           diy.status === 'completed'
                             ? 'bg-green-100 text-green-700'
@@ -990,7 +990,7 @@ export default function HistoryPage() {
                       )}
                       <div className="flex-1">
                         <div className="flex items-center space-x-2">
-                          <h3 className="font-semibold text-gray-900">{projectName}</h3>
+                          <h2 className="font-semibold text-gray-900">{projectName}</h2>
                           <span className={`text-xs px-2 py-0.5 rounded-full ${
                             isFailed
                               ? 'bg-red-100 text-red-700'
@@ -1131,7 +1131,7 @@ export default function HistoryPage() {
                 return (
                   <div key={action.id} className="bg-white rounded-xl shadow-lg p-4 border-l-4 border-amber-400">
                     <div className="flex items-center space-x-2">
-                      <h3 className="font-semibold text-gray-900">{projectName}</h3>
+                      <h2 className="font-semibold text-gray-900">{projectName}</h2>
                       <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Pending</span>
                     </div>
                     <p className="text-sm text-gray-500 mt-1">
