@@ -4,6 +4,7 @@ import assert from 'node:assert';
 import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips } from '../src/lib/diy-inflight.ts';
 import { fetchAllRows, findExistingNames } from '../src/lib/pagination.ts';
 import { parseMaxMinutes } from '../src/lib/diy-filters.ts';
+import { leaderboardFromRpc, rankLeaderboard } from '../src/lib/leaderboard.ts';
 
 let passed = 0;
 const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok - ${name}`); };
@@ -98,5 +99,28 @@ console.log(`\n${passed} passed`);
   const found = await findExistingNames(new Set(['photo-2499.jpg', 'missing.jpg']),
     async (limit, offset) => ({ data: names.slice(offset, offset + limit), error: null }), 1000);
   check('photo beyond first page found', found.has('photo-2499.jpg') && !found.has('missing.jpg'));
+  console.log(`\n${passed} passed total`);
+}
+
+// Leaderboard: RPC rows map to the board shape; missing function
+// (error) or malformed rows mean the paginated fallback.
+{
+  const rpcRows = [
+    { id: 'u1', email: 'a@example.com', name: 'A', avatar: '', sustainability_score: '64', created_at: '2026-01-01T00:00:00Z' },
+    { id: 'u2', email: 'x@anon.ecovate.local', name: 'Guest', avatar: '', sustainability_score: 50, created_at: '2026-01-02T00:00:00Z' },
+    { id: 'u3', email: 'b@example.com', name: 'B', avatar: '', sustainability_score: 0, created_at: '2026-01-03T00:00:00Z' },
+  ];
+  const board = leaderboardFromRpc(rpcRows, null);
+  check('rpc board maps score, drops unnamed guest and zero', board.length === 1 && board[0].id === 'u1' && board[0].sustainability_score === 64);
+  check('rpc error falls back', leaderboardFromRpc(null, new Error('function does not exist')) === null);
+  check('rpc malformed row falls back', leaderboardFromRpc([{ id: 7 }], null) === null);
+  check('rpc non-array falls back', leaderboardFromRpc(null, null) === null);
+
+  const merged = rankLeaderboard([
+    { id: 'old', email: 'A@example.com', name: 'Old', avatar: '', sustainability_score: 15, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'new', email: 'a@example.com', name: 'New', avatar: '', sustainability_score: 20, created_at: '2026-02-01T00:00:00Z' },
+    { id: 'g', email: 'g@anon.ecovate.local', name: '', avatar: '', sustainability_score: 99, created_at: '2026-03-01T00:00:00Z' },
+  ]);
+  check('fallback merges duplicate email, newest identity', merged.length === 1 && merged[0].id === 'new' && merged[0].sustainability_score === 35);
   console.log(`\n${passed} passed total`);
 }

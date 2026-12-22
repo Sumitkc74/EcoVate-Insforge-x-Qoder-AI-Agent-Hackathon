@@ -23,16 +23,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
 import { imageUrlForDisplay } from '@/lib/data/storage';
 import { fetchAllRows } from '@/lib/pagination';
+import { leaderboardFromRpc, rankLeaderboard, type LeaderboardUser } from '@/lib/leaderboard';
 import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
-
-interface LeaderboardUser {
-  id: string;
-  email: string | null;
-  name: string;
-  avatar: string;
-  sustainability_score: number;
-  created_at: string;
-}
 
 // The board changes only when someone completes a DIY project, so
 // a 60-second cache is plenty — without it every dashboard load
@@ -42,18 +34,6 @@ interface LeaderboardUser {
 // up within a minute.
 const CACHE_TTL_MS = 60_000;
 let cachedBoard: { at: number; body: { success: true; leaderboard: unknown[] } } | null = null;
-
-// A guest row is an @anon.ecovate.local email (never null — see
-// POST /api/anon-session); an unnamed one stores null, '' or the
-// 'Guest' placeholder normalizeDisplayName supplies. Google users
-// always have a real email, so this never touches them.
-const GUEST_EMAIL_SUFFIX = '@anon.ecovate.local';
-function isUnnamedGuest(user: LeaderboardUser): boolean {
-  const email = user.email || '';
-  if (!email.endsWith(GUEST_EMAIL_SUFFIX)) return false;
-  const name = (user.name || '').trim().toLowerCase();
-  return name === '' || name === 'guest';
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -71,75 +51,51 @@ export async function GET(request: NextRequest) {
     // Scores are derived, never stored: add up each user's History
     // actions. The users.sustainability_score column is not read —
     // it is a stale cache (a scan once reset it to 0) and a number
-    // in it can exist with no history behind it. The service client
-    // is needed here because the anon client cannot read other
-    // users' actions. The two reads are independent, so they run
-    // together instead of one after the other.
+    // in it can exist with no history behind it.
     //
-    // NOTE: aggregates do not work here — a grouped
-    // (user_id, impact_score.sum()) 500'd live and the dashboard's
-    // plain sum() returned no sum — so summing is in JS over rows
-    // paged through in full: one unpaged select stops at the
-    // server row limit and silently undercounts everyone past it.
-    const [allUsers, allActions] = await Promise.all([
-      fetchAllRows<{ id: string; email: string | null; name: string; avatar: string; created_at: string }>(
-        (from, to) =>
+    // Preferred path: leaderboard_top20() (docs/leaderboard.sql)
+    // does the summing/merging/ranking in the database, so a cache
+    // miss reads 20 rows. If the function does not exist yet (app
+    // deployed before the SQL was run) or errors, fall back to
+    // paging through every user/action row and merging in JS —
+    // same board either way. (PostgREST aggregates are not an
+    // option: a grouped sum 500'd live and a plain sum() returned
+    // no sum.)
+    let rankedUsers: LeaderboardUser[] | null = null;
+    const rpc = await serverDb.rpc('leaderboard_top20');
+    rankedUsers = leaderboardFromRpc(rpc.data, rpc.error);
+
+    if (!rankedUsers) {
+      const [allUsers, allActions] = await Promise.all([
+        fetchAllRows<{ id: string; email: string | null; name: string; avatar: string; created_at: string }>(
+          (from, to) =>
+            serverDb
+              .from('users')
+              .select('id, email, name, avatar, created_at')
+              .order('id')
+              .range(from, to),
+        ),
+        fetchAllRows<{ user_id: string; impact_score: number }>((from, to) =>
           serverDb
-            .from('users')
-            .select('id, email, name, avatar, created_at')
+            .from('user_actions')
+            .select('user_id, impact_score')
             .order('id')
             .range(from, to),
-      ),
-      fetchAllRows<{ user_id: string; impact_score: number }>((from, to) =>
-        serverDb
-          .from('user_actions')
-          .select('user_id, impact_score')
-          .order('id')
-          .range(from, to),
-      ),
-    ]);
+        ),
+      ]);
 
-    const pointsByUser = new Map<string, number>();
-    for (const action of allActions) {
-      pointsByUser.set(action.user_id, (pointsByUser.get(action.user_id) || 0) + (action.impact_score || 0));
-    }
-
-    const topUsers = allUsers.map((user: { id: string; email: string | null; name: string; avatar: string; created_at: string }) => ({
-      ...user,
-      sustainability_score: pointsByUser.get(user.id) || 0,
-    }));
-
-    // Merge duplicate rows for the same person by email.
-    const merged = new Map<string, LeaderboardUser>();
-    for (const user of (topUsers || []) as LeaderboardUser[]) {
-      const key = user.email ? user.email.trim().toLowerCase() : `id:${user.id}`;
-      const existing = merged.get(key);
-      if (!existing) {
-        merged.set(key, { ...user });
-      } else {
-        existing.sustainability_score += user.sustainability_score || 0;
-        // Keep the newest row's identity (the live account).
-        if (new Date(user.created_at).getTime() > new Date(existing.created_at).getTime()) {
-          existing.id = user.id;
-          existing.name = user.name;
-          existing.avatar = user.avatar;
-          existing.created_at = user.created_at;
-        }
+      const pointsByUser = new Map<string, number>();
+      for (const action of allActions) {
+        pointsByUser.set(action.user_id, (pointsByUser.get(action.user_id) || 0) + (action.impact_score || 0));
       }
-    }
 
-    // Rank by summed score, newest first on ties. Only scores
-    // above 0 make the board — filter after merging, so duplicate
-    // rows for one person add up first. Unnamed guests stay off
-    // the board too, even with points (see isUnnamedGuest).
-    const rankedUsers = [...merged.values()]
-      .sort((a, b) =>
-        (b.sustainability_score - a.sustainability_score) ||
-        (new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      )
-      .filter((u) => (u.sustainability_score || 0) > 0)
-      .filter((u) => !isUnnamedGuest(u))
-      .slice(0, 20);
+      rankedUsers = rankLeaderboard(
+        allUsers.map((user) => ({
+          ...user,
+          sustainability_score: pointsByUser.get(user.id) || 0,
+        })),
+      );
+    }
 
     // Avatars are rewritten to the proxy at read time, so a stored
     // public URL never leaks through the board either.
