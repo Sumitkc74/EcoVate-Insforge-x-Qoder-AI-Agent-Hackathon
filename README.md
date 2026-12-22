@@ -2,7 +2,7 @@
 
 AI-powered circular-economy platform that turns item photos into verified reuse and recycling plans through coordinated agents.
 
-**Live demo:** https://ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app/
+**Live demo:** https://ecovate.sumitkc74.com.np/
 
 Built for the **Insforge x Qoder AI Agent Hackathon**, forked from [namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon](https://github.com/namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon).
 
@@ -63,9 +63,9 @@ The database and the stored photos are backed up weekly, encrypted with age. Two
 
 ## Privacy and legal
 
-- [Privacy Policy](https://ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app/privacy) — what is collected, per-item reasons, and the 18+ rule.
-- [Terms of Service](https://ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app/terms)
-- [Cookie Policy](https://ecovate-insforge-x-qoder-ai-agent-hackathon-sumit-70ea.vercel.app/cookie) — the real cookies only; no advertising or analytics cookies.
+- [Privacy Policy](https://ecovate.sumitkc74.com.np/privacy) — what is collected, per-item reasons, and the 18+ rule.
+- [Terms of Service](https://ecovate.sumitkc74.com.np/terms)
+- [Cookie Policy](https://ecovate.sumitkc74.com.np/cookie) — the real cookies only; no advertising or analytics cookies.
 - Third-party terms: see [docs/third-party-review.md](docs/third-party-review.md).
 
 ## Screenshots
