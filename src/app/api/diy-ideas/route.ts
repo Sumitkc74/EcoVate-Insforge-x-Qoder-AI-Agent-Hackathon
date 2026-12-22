@@ -30,7 +30,7 @@ import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import { acquireDiyGeneration, isStoredOnlyLookup, type DiyInFlightMap } from '@/lib/diy-inflight';
 import { acquireLock } from '@/lib/inflight-lock';
-import { preserveReportedExamples, visibleStoredIdeas } from '@/lib/diy-idea-reports';
+import { preserveReportedExamples, preserveChosenSnapshots, chosenSnapshots, visibleStoredIdeas } from '@/lib/diy-idea-reports';
 import {
   assertServiceKey,
   requireUser,
@@ -127,6 +127,21 @@ async function fillMissingPhotoTips(
   } catch (error) {
     console.error('Photo tips backfill error:', error);
     return null;
+  }
+}
+
+async function chosenTitlesForScan(scanId: string): Promise<string[]> {
+  try {
+    const { data } = await serverDb
+      .from('user_actions')
+      .select('project_title')
+      .eq('scan_id', scanId)
+      .eq('action_type', 'diy_selected');
+    return ((data || []) as Array<{ project_title?: string | null }>)
+      .map((a) => a.project_title || '')
+      .filter(Boolean);
+  } catch {
+    return [];
   }
 }
 
@@ -363,12 +378,13 @@ async function getDiyIdeas(
     // The project page asks for stored ideas only: opening an old
     // project whose idea is no longer feasible must not burn a
     // refresh generating a replacement set.
-    if (!refresh && request.nextUrl.searchParams.get('storedOnly') === '1' && storedIdeas.length === 0) {
+    const storedOnly = !refresh && request.nextUrl.searchParams.get('storedOnly') === '1';
+    if (storedOnly && storedIdeas.length === 0) {
       return NextResponse.json({
         success: true,
         scan,
         packagingType,
-        diyIdeas: [],
+        diyIdeas: chosenSnapshots(rawStoredIdeas),
         fromStored: true,
         research: researchJson,
       });
@@ -411,7 +427,9 @@ async function getDiyIdeas(
         success: true,
         scan,
         packagingType,
-        diyIdeas: ideas,
+        diyIdeas: storedOnly
+          ? [...ideas, ...chosenSnapshots(rawStoredIdeas).filter((s) => !ideas.some((i) => i.title === s.title))]
+          : ideas,
         fromStored: true,
         research: researchJson,
       });
@@ -446,9 +464,10 @@ async function getDiyIdeas(
         if (cachedIdeas.length > 0) {
           const releaseStore = await acquireLock(`scan-ideas:${scanId}`);
           try {
+            const chosen = preserveChosenSnapshots(rawStoredIdeas, await chosenTitlesForScan(scanId), cachedIdeas.map((i) => i.title));
             await serverDb
               .from('scans')
-              .update({ diy_ideas: [...cachedIdeas, ...reportedExamples] })
+              .update({ diy_ideas: [...cachedIdeas, ...reportedExamples, ...chosen] })
               .eq('id', scanId);
           } catch {
             // Store is best-effort; ideas still return.
@@ -576,9 +595,10 @@ async function getDiyIdeas(
         const freshRaw = Array.isArray((fresh as { diy_ideas?: unknown } | null)?.diy_ideas)
           ? ((fresh as { diy_ideas: DIYIdea[] }).diy_ideas)
           : rawStoredIdeas;
+        const chosen = preserveChosenSnapshots(freshRaw, await chosenTitlesForScan(scanId), ideas.map((i) => i.title));
         await serverDb
           .from('scans')
-          .update({ diy_ideas: [...ideas, ...preserveReportedExamples(freshRaw)] })
+          .update({ diy_ideas: [...ideas, ...preserveReportedExamples(freshRaw), ...chosen] })
           .eq('id', scanId);
       }
     } catch {

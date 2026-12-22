@@ -99,18 +99,18 @@ async function getDashboardData(userId: string) {
     return [];
   };
 
-  // The score is derived, never stored: the database adds up the
-  // user's points, so no action row is ever read into memory — the
-  // 20 most recent actions above are only for display. Nothing here
+  // The score is derived, never stored: impact_score rows are
+  // summed here like History and the leaderboard do (the PostgREST
+  // aggregate select returned no sum, showing 0). Nothing here
   // reads users.sustainability_score: that column is a stale cache
   // (a scan once reset it to 0), and a number in it can exist with
   // no history behind it.
   const fetchScore = async (): Promise<{ totalImpact: number; completedProjects: number }> => {
     try {
-      const [{ data: sumRows, error: sumError }, { count: completedCount, error: countError }] = await Promise.all([
+      const [{ data: scoreRows, error: sumError }, { count: completedCount, error: countError }] = await Promise.all([
         serverDb
           .from('user_actions')
-          .select('impact_score.sum()')
+          .select('impact_score')
           .eq('user_id', userId),
         serverDb
           .from('user_actions')
@@ -120,9 +120,10 @@ async function getDashboardData(userId: string) {
       ]);
       if (sumError) throw sumError;
       if (countError) throw countError;
-      const sumValue = (sumRows as unknown as Array<{ sum: number | null }> | null)?.[0]?.sum;
+      const totalImpact = ((scoreRows || []) as Array<{ impact_score: number | null }>)
+        .reduce((sum, a) => sum + (a.impact_score || 0), 0);
       return {
-        totalImpact: typeof sumValue === 'number' ? sumValue : 0,
+        totalImpact,
         completedProjects: typeof completedCount === 'number' ? completedCount : 0,
       };
     } catch (e) {

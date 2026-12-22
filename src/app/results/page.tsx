@@ -204,7 +204,7 @@ function ResultsContent() {
   // the picker is active, then quickest and simplest. The
   // effective lists add any required item named only in a step, so
   // an older stored idea cannot claim it needs nothing extra.
-  const storedVisibleIdeas = (scanData?.diy_ideas || []).filter((idea) => !idea.reported_example);
+  const storedVisibleIdeas = (scanData?.diy_ideas || []).filter((idea) => !idea.reported_example && !idea.chosen_snapshot);
   const feasibleIdeas = filterFeasibleIdeas(
     storedVisibleIdeas,
     scanData?.packaging_type,

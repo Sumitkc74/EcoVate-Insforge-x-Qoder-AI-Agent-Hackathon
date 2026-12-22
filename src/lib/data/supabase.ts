@@ -217,6 +217,9 @@ export interface DIYIdea {
   // A reported idea preserved across a refresh as a hidden
   // regression example. Never shown as a current idea.
   reported_example?: boolean;
+  // A chosen idea preserved across a refresh as a hidden snapshot
+  // so its project page still opens. Never shown as a current idea.
+  chosen_snapshot?: boolean;
 }
 
 // Scan result type
