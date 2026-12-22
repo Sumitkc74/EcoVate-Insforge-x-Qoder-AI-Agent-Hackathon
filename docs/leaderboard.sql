@@ -10,7 +10,9 @@
 -- email merge with the newest row's id/name/avatar kept, only
 -- scores above 0 appear, unnamed guests
 -- (@anon.ecovate.local with a blank/'Guest' name) stay off,
--- ties break newest first, top 20.
+-- ties break newest first, then id ASC (final deterministic
+-- tie-breaker, same as the TS fallback), top 20.
+-- Re-run this whole file (CREATE OR REPLACE) after any change.
 CREATE OR REPLACE FUNCTION public.leaderboard_top20()
 RETURNS TABLE (
   id uuid,
@@ -48,7 +50,7 @@ AS $$
         id, email, name, avatar, created_at
       FROM public.users
     ) u
-    ORDER BY person_key, created_at DESC
+    ORDER BY person_key, created_at DESC, id ASC
   )
   SELECT n.id, n.email, n.name, n.avatar, m.points, n.created_at
   FROM merged m
@@ -58,7 +60,7 @@ AS $$
       COALESCE(n.email, '') LIKE '%@anon.ecovate.local'
       AND LOWER(TRIM(COALESCE(n.name, ''))) IN ('', 'guest')
     )
-  ORDER BY m.points DESC, m.newest_at DESC
+  ORDER BY m.points DESC, m.newest_at DESC, n.id ASC
   LIMIT 20;
 $$;
 

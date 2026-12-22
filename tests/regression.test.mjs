@@ -4,7 +4,7 @@ import assert from 'node:assert';
 import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips } from '../src/lib/diy-inflight.ts';
 import { fetchAllRows, findExistingNames } from '../src/lib/pagination.ts';
 import { parseMaxMinutes } from '../src/lib/diy-filters.ts';
-import { leaderboardFromRpc, rankLeaderboard } from '../src/lib/leaderboard.ts';
+import { leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard } from '../src/lib/leaderboard.ts';
 
 let passed = 0;
 const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok - ${name}`); };
@@ -122,5 +122,31 @@ console.log(`\n${passed} passed`);
     { id: 'g', email: 'g@anon.ecovate.local', name: '', avatar: '', sustainability_score: 99, created_at: '2026-03-01T00:00:00Z' },
   ]);
   check('fallback merges duplicate email, newest identity', merged.length === 1 && merged[0].id === 'new' && merged[0].sustainability_score === 35);
+  check('fallback reason logs rpc error code', leaderboardRpcFallbackReason(null, { code: 'PGRST202', message: 'function missing' }).includes('PGRST202'));
+  check('fallback reason null on good rpc', leaderboardRpcFallbackReason(rpcRows, null) === null);
+  check('fallback reason malformed', leaderboardRpcFallbackReason([{ id: 7 }], null) === 'rpc_malformed_row index=0');
+
+  // >20 eligible users, exact tie at rank 20/21 (same score and
+  // timestamp): id ASC decides, stable regardless of input order.
+  const many = [];
+  for (let i = 1; i <= 19; i += 1) {
+    many.push({ id: `u${String(i).padStart(2, '0')}`, email: `u${i}@example.com`, name: `U${i}`, avatar: '', sustainability_score: 100 - i, created_at: '2026-01-01T00:00:00Z' });
+  }
+  const tieTime = '2026-02-01T00:00:00Z';
+  many.push(
+    { id: 'zzzz-tie', email: 'z@example.com', name: 'Z', avatar: '', sustainability_score: 10, created_at: tieTime },
+    { id: 'aaaa-tie', email: 'a2@example.com', name: 'A2', avatar: '', sustainability_score: 10, created_at: tieTime },
+    { id: 'mmmm-tie', email: 'm@example.com', name: 'M', avatar: '', sustainability_score: 10, created_at: tieTime },
+  );
+  const top = rankLeaderboard(many);
+  const topReversed = rankLeaderboard([...many].reverse());
+  check('top20 from 22 eligible, tie at 20 by id asc', top.length === 20 && top[19].id === 'aaaa-tie');
+  check('tie order stable reversed input', JSON.stringify(top.map((u) => u.id)) === JSON.stringify(topReversed.map((u) => u.id)));
+  // RPC path must not reorder SQL order.
+  const rpcTie = leaderboardFromRpc([
+    { id: 'aaaa-tie', email: 'a2@example.com', name: 'A2', avatar: '', sustainability_score: 10, created_at: tieTime },
+    { id: 'mmmm-tie', email: 'm@example.com', name: 'M', avatar: '', sustainability_score: 10, created_at: tieTime },
+  ], null);
+  check('rpc order preserved', rpcTie[0].id === 'aaaa-tie' && rpcTie[1].id === 'mmmm-tie');
   console.log(`\n${passed} passed total`);
 }

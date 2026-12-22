@@ -43,7 +43,11 @@ export function rankLeaderboard(users: LeaderboardUser[]): LeaderboardUser[] {
       merged.set(key, { ...user });
     } else {
       existing.sustainability_score += user.sustainability_score || 0;
-      if (new Date(user.created_at).getTime() > new Date(existing.created_at).getTime()) {
+      const t = new Date(user.created_at).getTime();
+      const existingT = new Date(existing.created_at).getTime();
+      // Equal timestamps: smallest id wins, matching the SQL
+      // DISTINCT ON ... created_at DESC, id ASC identity pick.
+      if (t > existingT || (t === existingT && user.id < existing.id)) {
         existing.id = user.id;
         existing.name = user.name;
         existing.avatar = user.avatar;
@@ -51,12 +55,16 @@ export function rankLeaderboard(users: LeaderboardUser[]): LeaderboardUser[] {
       }
     }
   }
-  // Rank by summed score, newest first on ties. Only scores
-  // above 0 make the board; unnamed guests stay off it too.
+  // Rank by summed score, newest first on ties, then id ASC as
+  // the final deterministic tie-breaker — identical to the SQL
+  // ORDER BY points DESC, newest_at DESC, id ASC, so exact ties
+  // (including at rank 20) order the same on both paths. Only
+  // scores above 0 make the board; unnamed guests stay off too.
   return [...merged.values()]
     .sort((a, b) =>
       (b.sustainability_score - a.sustainability_score) ||
-      (new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+      (new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )
     .filter((u) => (u.sustainability_score || 0) > 0)
     .filter((u) => !isUnnamedGuest(u))
@@ -103,4 +111,27 @@ export function leaderboardFromRpc(
     .filter((u) => u.sustainability_score > 0)
     .filter((u) => !isUnnamedGuest(u))
     .slice(0, 20);
+}
+
+// Why the RPC path was rejected, for server logs only (never in
+// the response): lets Vercel logs prove whether the database
+// path is active or silently falling back to full-table paging.
+// No row data / emails — only the error code/message or shape.
+export function leaderboardRpcFallbackReason(
+  data: unknown,
+  error: unknown,
+): string | null {
+  if (error) {
+    const e = error as { code?: unknown; message?: unknown };
+    const code = typeof e.code === 'string' && e.code ? ` code=${e.code}` : '';
+    const message = typeof e.message === 'string' && e.message
+      ? ` message=${e.message.slice(0, 200)}`
+      : '';
+    return `rpc_error${code}${message}`.trim();
+  }
+  if (!Array.isArray(data)) return 'rpc_non_array_response';
+  for (let i = 0; i < data.length; i += 1) {
+    if (!mapLeaderboardRpcRow(data[i])) return `rpc_malformed_row index=${i}`;
+  }
+  return null;
 }

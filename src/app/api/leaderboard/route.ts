@@ -23,7 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
 import { imageUrlForDisplay } from '@/lib/data/storage';
 import { fetchAllRows } from '@/lib/pagination';
-import { leaderboardFromRpc, rankLeaderboard, type LeaderboardUser } from '@/lib/leaderboard';
+import { leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard, type LeaderboardUser } from '@/lib/leaderboard';
 import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
 
 // The board changes only when someone completes a DIY project, so
@@ -66,6 +66,13 @@ export async function GET(request: NextRequest) {
     rankedUsers = leaderboardFromRpc(rpc.data, rpc.error);
 
     if (!rankedUsers) {
+      // Log-only signal (no PII, nothing in the response) so
+      // Vercel logs show whether the DB path is actually active
+      // or every cache miss is paging the full tables.
+      console.warn(
+        '[leaderboard] leaderboard_top20 RPC fallback:',
+        leaderboardRpcFallbackReason(rpc.data, rpc.error) ?? 'unknown',
+      );
       const [allUsers, allActions] = await Promise.all([
         fetchAllRows<{ id: string; email: string | null; name: string; avatar: string; created_at: string }>(
           (from, to) =>
