@@ -73,7 +73,7 @@ export default function LoginPage() {
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-100 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 md:p-10">
+      <div className="bg-white rounded-3xl shadow-2xl max-w-md md:max-w-lg w-full p-8 md:p-10">
         {/* Logo and Title */}
         <div className="text-center mb-8">
           <div className="w-20 h-20 bg-gradient-to-br from-green-700 to-emerald-700 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
@@ -142,6 +142,9 @@ export default function LoginPage() {
           />
           <span>I confirm I am 18 or older.</span>
         </label>
+        <p className="text-xs text-gray-500 -mt-2 mb-4">
+          We ask because the AI services Ecovate uses require their users to be adults.
+        </p>
 
         {/* Google Sign In Button */}
         <button

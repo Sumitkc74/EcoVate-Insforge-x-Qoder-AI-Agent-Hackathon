@@ -14,6 +14,20 @@
 // city, so each entry says what most programs do and the panel
 // leads with the local-rules note above the steps.
 
+// Plain explanation of the recyclability score, shown wherever
+// the score is. The score itself is computed by the research
+// agent: a share-weighted average of per-material ratings for
+// the materials it knows (unknown materials contribute no
+// evidence, and no score is shown when none matched). A lined
+// carton is the exception — scored as the assembled item.
+export function recyclabilityExplanation(packagingType?: string): string {
+  const packagingLower = (packagingType || '').trim().toLowerCase();
+  if (packagingLower === 'carton' || packagingLower === 'tetra pak') {
+    return 'Cartons are scored as a whole item, not by their separate layers, because many programs do not take them curbside. It is a guide only — your local program decides what it accepts.';
+  }
+  return 'This score averages how recyclable each detected material usually is, weighted by its share of the packaging. It is a guide only — your local program decides what it accepts.';
+}
+
 export const RECYCLING_LOCAL_RULES_NOTE =
   'If your local program accepts this packaging, follow the guidance below. Recycling rules are local — what your curbside program takes depends on your city.';
 

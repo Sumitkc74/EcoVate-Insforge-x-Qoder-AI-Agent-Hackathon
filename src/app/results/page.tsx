@@ -15,7 +15,8 @@ import { scanSourceLabel } from '@/lib/scan-source';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { signInWithGoogle } from '@/lib/auth/auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
-import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
+import { getRecyclingGuidance, recyclabilityExplanation, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
+import { estimateAvoidedCo2e, formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -222,6 +223,14 @@ function ResultsContent() {
       ? scanData.material_breakdown.map((item) => item.material)
       : scanData?.detected_materials ?? [];
   const recyclingEntries = getRecyclingGuidance(recyclingMaterials, scanData?.packaging_type);
+  // Potential saving if this item is recycled instead of
+  // landfilled, from the published factor table (see
+  // lib/emission-factors.ts) and the scan's estimated weight
+  // and material split. Null when no material has a factor —
+  // the Impact tab then shows no figure instead of inventing one.
+  const recyclingPotential = scanData
+    ? estimateAvoidedCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    : null;
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -645,13 +654,29 @@ function ResultsContent() {
 
             {activeTab === 'impact' && (
               <div className="space-y-6" role="tabpanel" id="panel-impact" aria-labelledby="tab-impact">
-                {/* Carbon Footprint */}
+                {/* Estimated footprint (scan): a range, not a point
+                    value — the weight is assumed from the packaging
+                    type and the factors are published averages, so
+                    roughly +/-30% is the honest precision. */}
                 <div className="bg-gradient-to-br from-red-50 to-orange-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
-                    <h2 className="font-semibold text-gray-900">Carbon Footprint</h2>
-                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : `${Number(scanData.carbon_footprint_kg.toFixed(2))} kg`}</span>
+                    <h2 className="font-semibold text-gray-900">Estimated Carbon Footprint</h2>
+                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : formatCo2eRange(uncertaintyRange(scanData.carbon_footprint_kg))}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimate from standard factors, not a measurement.'}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. The range allows roughly 30% either way; it is an estimate from the scan, not a measurement.` : 'Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.'}</p>
+                </div>
+
+                {/* Potential saving (recycling): factor-based, and
+                    only potential until the item is actually
+                    recycled. DIY ideas carry their own potential
+                    figure, which becomes verified only when a
+                    completion photo is approved. */}
+                <div className="bg-gradient-to-br from-green-50 to-emerald-50 rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="font-semibold text-gray-900">Potential Saving if Recycled</h2>
+                    <span className="text-2xl font-bold text-green-700">{recyclingPotential ? formatCo2eRange(recyclingPotential) : 'Unavailable'}</span>
+                  </div>
+                  <p className="text-sm text-gray-600">{recyclingPotential ? `Compared with landfill, using published emission factors for the detected materials and the estimated weight${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. This is potential, not saved yet: it counts only if the item is actually recycled. A DIY project\u2019s saving is likewise potential until your completion photo is verified.` : 'No published emission factor covers this material, so no saving figure is shown rather than a guessed one.'}</p>
                 </div>
 
                 {/* Recyclability Score */}
@@ -682,7 +707,7 @@ function ResultsContent() {
                       <p className="text-sm text-gray-600">No score — not enough evidence.</p>
                     )}
                     {scanData.recyclability_score != null && (
-                      <p className="text-sm text-gray-600">Estimated score based on the detected materials.</p>
+                      <p className="text-sm text-gray-600">{recyclabilityExplanation(scanData.packaging_type)}</p>
                     )}
                   </div>
                 </div>
@@ -961,7 +986,7 @@ function ResultsContent() {
 
                     <span className="flex items-center justify-between">
                       <span className="text-sm text-green-700 font-medium">
-                        Save an estimated {idea.estimated_co2_saved_kg} kg CO2
+                        Potential saving if finished: {formatCo2eRange(uncertaintyRange(idea.estimated_co2_saved_kg))}
                       </span>
                       {selectedDIY?.title === idea.title && (
                         <svg className="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1091,7 +1116,7 @@ function ResultsContent() {
                 </div>
                 {scanData.recyclability_score != null ? (
                   <p className="text-sm text-gray-600">
-                    Estimated recyclability: {scanData.recyclability_score}% — based on the detected materials.
+                    Estimated recyclability: {scanData.recyclability_score}%. {recyclabilityExplanation(scanData.packaging_type)}
                   </p>
                 ) : (
                   <p className="text-sm text-gray-600">Recyclability unknown.</p>

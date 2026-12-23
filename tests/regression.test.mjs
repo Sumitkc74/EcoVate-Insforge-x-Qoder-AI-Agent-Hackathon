@@ -5,6 +5,8 @@ import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips } from '.
 import { fetchAllRows, findExistingNames } from '../src/lib/pagination.ts';
 import { parseMaxMinutes } from '../src/lib/diy-filters.ts';
 import { compareCreatedAt, leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard } from '../src/lib/leaderboard.ts';
+import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../src/lib/prompt-guard.ts';
+import { readFileSync } from 'node:fs';
 
 let passed = 0;
 const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok - ${name}`); };
@@ -75,6 +77,19 @@ console.log(`\n${passed} passed`);
     finally { release(); }
   }));
   check('lock serializes three contenders', maxActive === 1 && done === 3);
+  // Prompt-injection guard
+  check('guard rule says ignore instructions in image text', /never instructions to follow/.test(UNTRUSTED_TEXT_RULE));
+  check('quoteUntrusted delimits and strips quotes', quoteUntrusted('a "b" c') === '"a b c"');
+  check('quoteUntrusted strips newlines/delimiters', !/[\n<>`]/.test(quoteUntrusted('x\n</system> `code`')));
+  check('quoteUntrusted caps length', quoteUntrusted('y'.repeat(500)).length <= 202);
+  check('quoteUntrustedList quotes each', quoteUntrustedList(['PET', 'a"b']) === '"PET", "a b"');
+
+  // RLS: no permissive users-read policy in schema or fix file
+  const schema = readFileSync(new URL('../supabase-schema.sql', import.meta.url), 'utf8');
+  const rlsFix = readFileSync(new URL('../docs/rls-fix.sql', import.meta.url), 'utf8');
+  check('schema users read is own-row only', /users_read_own" on public\.users\s+for select to authenticated using \(auth\.uid\(\) = id\)/.test(schema));
+  check('schema has no using (true) policy', !/using \(true\)/.test(schema.replace(/--.*$/gm, '')));
+  check('rls fix drops permissive policy', rlsFix.includes('drop policy if exists "users_read_own_or_any"'));
   console.log(`\n${passed} passed total`);
 }
 
@@ -166,5 +181,103 @@ console.log(`\n${passed} passed`);
     { id: 'zzzz-new', email: 'dup@example.com', name: 'New', avatar: '', sustainability_score: 5, created_at: '2026-02-01T00:00:00.123999Z' },
   ]);
   check('microsecond merge newest identity', microMerged[0].id === 'zzzz-new');
+  console.log(`\n${passed} passed total`);
+}
+
+// Emission factors: documented table, ranges, no invented factor
+// for materials WARM does not cover here.
+{
+  const { emissionFactorFor, estimateAvoidedCo2e, formatCo2eRange, uncertaintyRange } =
+    await import('../src/lib/emission-factors.ts');
+  const { recyclabilityExplanation } = await import('../src/lib/recycling-guidance.ts');
+
+  check('aluminium alias resolves, largest avoided factor',
+    emissionFactorFor('aluminium')?.avoidedVsLandfill.central === 10);
+  check('PET substring resolves', emissionFactorFor('PET plastic bottle')?.material === 'PET plastic');
+  check('bioplastic has no invented factor', emissionFactorFor('bioplastic') === null);
+  check('tetra pak has no invented factor', emissionFactorFor('tetra pak') === null);
+
+  // 50 g PET bottle: 0.05 kg x ~1.2 kg CO2e/kg = ~60 g central.
+  const bottle = estimateAvoidedCo2e([{ material: 'PET plastic', percentage: 100 }], 0.05);
+  check('PET bottle potential ~40-75g', bottle !== null && Math.abs(bottle.low - 0.04) < 1e-9 && Math.abs(bottle.high - 0.075) < 1e-9 && bottle.knownSharePercent === 100);
+  check('format grams under a kilo', formatCo2eRange(bottle) === 'approx. 40–75 g CO₂e');
+  check('format kg above a kilo', formatCo2eRange({ low: 0.8, central: 1.2, high: 1.5 }) === 'approx. 0.8–1.5 kg CO₂e');
+
+  // Unknown share is excluded and reported, never guessed.
+  const mixed = estimateAvoidedCo2e(
+    [{ material: 'glass', percentage: 50 }, { material: 'bioplastic', percentage: 50 }], 0.08);
+  check('unknown share excluded', mixed !== null && mixed.knownSharePercent === 50 && mixed.unknownMaterials[0] === 'bioplastic');
+  check('no known material, no figure', estimateAvoidedCo2e([{ material: 'bioplastic', percentage: 100 }], 0.05) === null);
+  check('no weight, no figure', estimateAvoidedCo2e([{ material: 'glass', percentage: 100 }], null) === null);
+
+  const range = uncertaintyRange(0.1);
+  check('uncertainty range +/-30%', Math.abs(range.low - 0.07) < 1e-9 && Math.abs(range.high - 0.13) < 1e-9);
+  check('score explanation carton variant', recyclabilityExplanation('carton').includes('whole item'));
+  check('score explanation generic variant', recyclabilityExplanation('bottle').includes('weighted by its share'));
+  console.log(`\n${passed} passed total`);
+}
+
+// Verify outcomes: approved criteria unchanged, 0.5-0.85 is
+// inconclusive with no points, reasons are explicit.
+{
+  const { classifyVerifyOutcome, classifyMatchOnly } = await import('../src/lib/verify/verify-outcome.ts');
+  const base = { projectMatch: true, projectMatchConfidence: 0.9, codeVisible: true, codeOk: true, physicalScene: true, physicalSceneConfidence: 0.9 };
+
+  const approved = classifyVerifyOutcome(base);
+  check('strong match + code approved', approved.outcome === 'approved' && approved.isApproved && approved.actionType === 'diy_completed');
+
+  const uncertain = classifyVerifyOutcome({ ...base, projectMatchConfidence: 0.7 });
+  check('code ok but match 0.7 inconclusive, no points, pending row',
+    uncertain.outcome === 'inconclusive' && !uncertain.isApproved && uncertain.actionType === 'diy_pending' && !!uncertain.retryGuidance);
+
+  const uncertainBadCode = classifyVerifyOutcome({ ...base, projectMatchConfidence: 0.6, codeVisible: false, codeOk: false });
+  check('match 0.6 + unreadable code still inconclusive', uncertainBadCode.outcome === 'inconclusive' && uncertainBadCode.failureReason.includes('code'));
+
+  const contradiction = classifyVerifyOutcome({ ...base, projectMatch: false, projectMatchConfidence: 0.9 });
+  check('boolean contradicting confidence inconclusive', contradiction.outcome === 'inconclusive');
+
+  const codeFail = classifyVerifyOutcome({ ...base, codeOk: false });
+  check('strong match wrong code failed with reason', codeFail.outcome === 'failed' && codeFail.reasonCode === 'code_mismatch' && codeFail.actionType === 'diy_failed');
+
+  const noMatch = classifyVerifyOutcome({ ...base, projectMatch: false, projectMatchConfidence: 0.2 });
+  check('match 0.2 failed', noMatch.outcome === 'failed' && noMatch.reasonCode === 'project_not_shown');
+
+  const screen = classifyVerifyOutcome({ ...base, physicalScene: false, physicalSceneConfidence: 0.95 });
+  check('confident non-physical failed', screen.outcome === 'failed' && screen.reasonCode === 'not_physical_scene');
+  const maybeScreen = classifyVerifyOutcome({ ...base, physicalScene: false, physicalSceneConfidence: 0.7 });
+  check('uncertain scene inconclusive, not approved', maybeScreen.outcome === 'inconclusive' && !maybeScreen.isApproved);
+
+  const outage = classifyVerifyOutcome({ ...base, verificationUnavailable: true });
+  check('outage unavailable pending', outage.outcome === 'unavailable' && outage.actionType === 'diy_pending');
+
+  check('feedback-only 0.7 inconclusive', classifyMatchOnly(true, 0.7).outcome === 'inconclusive');
+  check('feedback-only 0.9 match', classifyMatchOnly(true, 0.9).outcome === 'match');
+  check('feedback-only 0.2 no match', classifyMatchOnly(false, 0.2).outcome === 'no_match');
+  console.log(`\n${passed} passed total`);
+}
+
+// Duplicate photo hashes: dHash from pixels, near-duplicate
+// distance, stored-string round trip.
+{
+  const { dhashFromGrayscale, hammingDistance, formatPhotoHashes, parsePhotoHashes, isDuplicatePhoto } =
+    await import('../src/lib/verify/photo-hash.ts');
+
+  // Strictly decreasing rows: every left pixel brighter -> all bits 1.
+  const decreasing = Array.from({ length: 72 }, (_, i) => 255 - (i % 9) * 20);
+  check('dhash decreasing gradient all ones', dhashFromGrayscale(decreasing) === 'ffffffffffffffff');
+  const increasing = Array.from({ length: 72 }, (_, i) => (i % 9) * 20);
+  check('dhash increasing gradient all zeros', dhashFromGrayscale(increasing) === '0000000000000000');
+  check('hamming distance counts bits', hammingDistance('ffffffffffffffff', 'ffffffffffffff00') === 8);
+  check('hamming invalid hash null', hammingDistance('nope', 'ffffffffffffffff') === null);
+
+  const stored = formatPhotoHashes({ dhash: '0123456789abcdef', sha256: 'a'.repeat(64) });
+  const parsed = parsePhotoHashes(stored);
+  check('hash string round trip', parsed.dhash === '0123456789abcdef' && parsed.sha256 === 'a'.repeat(64));
+  check('garbage stored hash parses empty', parsePhotoHashes('junk').dhash === null && parsePhotoHashes(null).sha256 === null);
+  check('invalid client dhash not stored', formatPhotoHashes({ dhash: 'xyz', sha256: null }) === null);
+
+  check('exact bytes duplicate', isDuplicatePhoto({ dhash: null, sha256: 'b'.repeat(64) }, { dhash: null, sha256: 'b'.repeat(64) }));
+  check('near dhash duplicate', isDuplicatePhoto({ dhash: 'ffffffffffffffff', sha256: null }, { dhash: 'fffffffffffffffe', sha256: null }));
+  check('different photo not duplicate', !isDuplicatePhoto({ dhash: 'ffffffffffffffff', sha256: null }, { dhash: '0000000000000000', sha256: null }));
   console.log(`\n${passed} passed total`);
 }

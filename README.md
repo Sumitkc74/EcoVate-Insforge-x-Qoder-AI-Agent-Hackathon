@@ -4,6 +4,8 @@ AI-powered circular-economy platform that turns item photos into verified reuse 
 
 **Live demo:** https://ecovate.sumitkc74.com.np/
 
+> Note for the repo owner: the GitHub **About** website field is not set from code — set it manually (repo page → About → ⚙) to `https://ecovate.sumitkc74.com.np` so the live demo is linked from the repository header.
+
 Built for the **Insforge x Qoder AI Agent Hackathon**, forked from [namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon](https://github.com/namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon).
 
 ## Team
@@ -16,6 +18,15 @@ Built for the **Insforge x Qoder AI Agent Hackathon**, forked from [namumali/Eco
 ## My Contribution
 
 I implemented the multi-agent coordination workflow, connecting item scanning with vision analysis, sustainability research, DIY reuse recommendations, and verification so users receive practical and trustworthy actions for each item.
+
+Beyond the hackathon core, I hardened the app for real public use on free tiers:
+
+- **Concurrency** — identical simultaneous requests (scan, DIY generation, material guess, verification) share or serialize instead of double-spending AI quota: in-process in-flight locks (`src/lib/inflight-lock.ts`, `src/lib/diy-inflight.ts`) plus cross-instance database unique indexes (`docs/concurrency-constraints.sql`), because serverless instances cannot see each other's memory. Leaderboard ranking moved into a database RPC (top 20, deterministic microsecond tie-breaking) with a logged fallback to the query path.
+- **Caching** — DIY ideas are generated lazily on first open of the DIY tab (never during the scan, so idea failures cannot fail a scan), stored on the scan row, and shared across users through `diy_idea_cache` keyed by packaging + materials, so common items cost zero AI calls after the first generation.
+- **Quotas** — every AI attempt is counted in `usage_attempts` before it runs and fails closed on database errors: per-user daily caps (guests 2 scans/day, signed-in 30), a shared 40/day guest pool, a 6/minute per-account limit, a 600/day global AI budget, per-IP guest-account limits, and refunds for failed attempts up to a daily ceiling.
+- **Provider fallback** — Gemini first, Groq as fallback at all five AI call sites, with quota backoff: a Gemini 429 arms a 30-minute skip so scans stop burning seconds on a dead quota, and a successful Gemini answer clears it immediately (see [Gemini quota backoff](#gemini-quota-backoff)). On-device OCR (Tesseract.js) and shape detection (TensorFlow.js COCO-SSD) run before the vision call; the vision model stays the authority when specific, on-device checks fill in where it is vague. If both providers fail there are no template ideas — the scan is saved as failed with the photo kept and a one-tap Retry.
+- **Verification** — points require an in-app camera photo of the finished project beside a handwritten one-time 4-character challenge code; a confident generated/screen/print verdict blocks the award, gallery uploads are feedback-only, and one award per project is enforced server-side.
+- **Tests and operations** — a regression suite (`npm test`, `tests/regression.test.mjs`) plus staging photo-lifecycle checks, sustained-failure alerting (`alert_events`, webhook/email), and weekly age-encrypted backups of the database and photos through token-only endpoints.
 
 ## Features
 
@@ -44,6 +55,151 @@ I implemented the multi-agent coordination workflow, connecting item scanning wi
 ![Verify with the challenge code](docs/screenshots/verify-challenge.png)
 
 The agents live in `src/lib/agents`: the coordinator runs the scan, the vision agent reads the photo, the research agent looks up sustainability facts, and the DIY agent writes the reuse projects. If the AI cannot analyse a photo, the scan is saved in History as a failed scan — the photo is kept, the error is shown, and Retry re-runs the analysis on the same photo. There are deliberately no fallback template ideas: a scan with no AI-made ideas is not a scan at all.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    subgraph Client["Browser (Next.js client)"]
+        UI["Pages: landing, login, scan,<br/>results, dashboard, history, verify"]
+        OCR["On-device OCR<br/>Tesseract.js"]
+        SHAPE["On-device shape detection<br/>TensorFlow.js COCO-SSD"]
+        UI --> OCR
+        UI --> SHAPE
+    end
+
+    subgraph Server["Next.js API routes (server)"]
+        API["API routes<br/>src/app/api/*"]
+        AGENTS["Agents: coordinator, vision,<br/>research, DIY (src/lib/agents)"]
+        QUOTA["Quota + concurrency guard<br/>usage_attempts, in-flight locks"]
+        API --> QUOTA
+        API --> AGENTS
+    end
+
+    subgraph External["External services"]
+        GEMINI["Gemini vision<br/>(primary)"]
+        GROQ["Groq vision<br/>(fallback, quota backoff)"]
+        GOOGLE["Google OAuth"]
+    end
+
+    subgraph Supabase["Supabase"]
+        DB[("Postgres<br/>users, scans, user_actions,<br/>usage_attempts, diy_idea_cache,<br/>alert_events, …")]
+        STORAGE[("Private storage<br/>user-uploads bucket")]
+        AUTH["Auth"]
+    end
+
+    UI -->|"HTTPS, session or guest token"| API
+    OCR -->|"label text"| API
+    SHAPE -->|"shape guess"| API
+    AGENTS --> GEMINI
+    AGENTS -.->|"on failure / 429 backoff"| GROQ
+    API --> DB
+    API --> STORAGE
+    UI --> GOOGLE
+    GOOGLE --> AUTH
+    AUTH --> DB
+```
+
+Photos live in a private bucket with no permanent public URLs — every render goes through `GET /api/image`. The scan path is Vision → Research only; DIY ideas load separately via `GET /api/diy-ideas` so idea generation can never fail a scan.
+
+### API summary
+
+All routes are under `src/app/api`. Unless noted, callers authenticate with a Supabase session (Google) or a server-signed guest token; the user id always comes from the validated token, never the request body.
+
+| Route | Methods | Purpose |
+| --- | --- | --- |
+| `/api/scan` | GET, POST | Coordinator endpoint: analyse an uploaded photo (Vision → Research) and save the scan |
+| `/api/scan/retry` | POST | Re-run analysis on a failed scan's stored photo, no re-upload |
+| `/api/material-guess` | GET, POST | Fast material guess during the scan pre-check (shape guess rides along) |
+| `/api/diy-ideas` | GET | DIY ideas for a scan; generates and caches on first open, `?refresh=1` for a new batch |
+| `/api/diy-idea-report` | POST | Report a problem with a generated idea (stored on the idea for regression examples) |
+| `/api/verify/challenge` | POST | Issue the one-time handwritten code for a verification attempt |
+| `/api/verify` | POST | Verify a finished project photo (points mode with code, or feedback-only) |
+| `/api/actions` | POST | Log a chosen DIY idea so it can be resumed from dashboard/History |
+| `/api/dashboard` | GET, POST | Profile, impact stats, and recent activity |
+| `/api/history` | GET, DELETE | Paged scans and actions; delete a scan or project |
+| `/api/leaderboard` | GET | Top 20 users by score (database RPC with fallback); only scores above 0 |
+| `/api/profile` | GET, PATCH | Own leaderboard display name and avatar |
+| `/api/supplies` | GET, POST | Supplies the user already owns, for idea filtering |
+| `/api/project-checklist` | GET, POST | Step checklist for a chosen project, synced across devices |
+| `/api/anon-session` | GET, POST | Create a guest identity (server-signed token, 2 scans/day) |
+| `/api/migrate-guest` | POST | Move a guest's scans and verifications onto their Google account |
+| `/api/adopt-legacy-account` | POST | One-time adoption of history imported from the original hackathon backend |
+| `/api/guest` | DELETE | Delete the guest account (on guest sign-out) |
+| `/api/account` | DELETE | Delete a Google user's account and all their data |
+| `/api/image` | GET | Serve a photo from the private bucket (signed/expiring where required) |
+| `/api/backup` | GET | Owner-only full-database JSON export (`X-Backup-Token`) |
+| `/api/backup/photos` | GET | Owner-only streamed ZIP of every stored photo (`X-Backup-Token`) |
+| `/api/alerts/test` | POST | Owner-only test alert (`X-Backup-Token`) |
+
+### Data model
+
+```mermaid
+erDiagram
+    users ||--o{ scans : "owns"
+    users ||--o{ user_actions : "performs"
+    users ||--o{ usage_attempts : "consumes quota"
+    scans ||--o{ user_actions : "project chosen / verified"
+    diy_idea_cache }o--o{ scans : "ideas reused by packaging + materials"
+
+    users {
+        uuid id PK
+        text email "Google accounts; null for guests"
+        text name "leaderboard display name"
+        text avatar_url
+        int score "leaderboard points"
+        timestamptz created_at
+    }
+    scans {
+        uuid id PK
+        uuid user_id FK
+        text image_url "private-bucket storage key"
+        jsonb materials
+        int recyclability_score
+        numeric carbon_footprint
+        jsonb diy_ideas "generated lazily, stored on the row"
+        text scan_error "set when analysis failed; enables Retry"
+        timestamptz created_at
+    }
+    user_actions {
+        uuid id PK
+        uuid user_id FK
+        uuid scan_id FK
+        text action_type "e.g. diy_selected, verified"
+        int points
+        timestamptz created_at
+    }
+    usage_attempts {
+        uuid id PK
+        uuid user_id FK
+        text kind "scan, verify, material guess, DIY refresh"
+        date day "daily quota bucket"
+        timestamptz created_at
+    }
+    diy_idea_cache {
+        text cache_key PK "packaging + materials"
+        jsonb ideas
+        timestamptz created_at
+    }
+    alert_events {
+        uuid id PK
+        text route
+        text kind "sustained AI failure alerting"
+        timestamptz created_at
+    }
+```
+
+`user_supplies` and `project_checklists` (one row per user / per chosen project) support the supplies picker and cross-device checklists.
+
+### Trade-offs
+
+- **Free tiers first** — the demo runs on Vercel/Supabase/Gemini/Groq free tiers, so quotas, the shared guest pool, provider fallback, and quota backoff are core design, not afterthoughts. The cost: hard daily caps, a Supabase project that pauses after ~7 days of low activity, and per-instance state (Gemini backoff, in-flight locks) that a cold start must re-learn — cross-instance correctness is pushed into database constraints where it matters.
+- **No fake results** — when both vision providers fail, the scan is saved as failed with Retry instead of showing template ideas. Honest failure over plausible-looking output, at the cost of an occasionally empty result.
+- **Lazy DIY generation** — ideas generate on first opening the DIY tab, not during the scan: scans stay fast and cannot fail on idea generation, at the cost of a short wait on first open (hidden by the shared cache for common packaging).
+- **On-device pre-checks** — OCR and shape detection run in the browser before any upload (after consent), improving the vision prompt and filling gaps where the model is vague; the trade-off is client bundle weight and device-dependent speed, so they assist rather than decide.
+- **Guest-first access** — no account needed to try it, with a signed token instead of a password; guests get lower caps, are deleted on sign-out, and inactive guests are swept after 7 days. History only becomes durable with Google sign-in (guest work migrates over).
+- **Verification friction** — points require an in-app camera photo beside a handwritten one-time code, and generated/screen/print-looking photos are blocked. More friction than trusting uploads, but the leaderboard stays meaningful.
+- **Private photos** — no permanent public URLs; every image render goes through `/api/image`. Slightly more server work per render in exchange for revocable, expiring access.
 
 ## Gemini quota backoff
 

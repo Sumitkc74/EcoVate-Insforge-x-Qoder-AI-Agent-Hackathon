@@ -26,6 +26,33 @@ import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams } from '@/lib/diy-filters';
+import { formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
+import { dhashFromGrayscale } from '@/lib/verify/photo-hash';
+
+// Perceptual hash of the chosen photo, computed here because
+// the browser can decode the image and the server has no
+// declared image decoder (see lib/verify/photo-hash.ts).
+// Advisory duplicate detection only; any failure returns null
+// and the submission proceeds without it.
+async function computePhotoDhash(file: File): Promise<string | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = 9;
+    canvas.height = 8;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0, 9, 8);
+    const { data } = context.getImageData(0, 0, 9, 8);
+    const grayscale: number[] = [];
+    for (let i = 0; i < data.length; i += 4) {
+      grayscale.push(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+    }
+    return dhashFromGrayscale(grayscale);
+  } catch {
+    return null;
+  }
+}
 
 // Loading fallback
 function VerifyLoading() {
@@ -111,6 +138,10 @@ function VerifyContent() {
     codeSeen?: string | null;
     feedbackOnly?: boolean;
     verificationUnavailable?: boolean;
+    outcome?: string;
+    inconclusive?: boolean;
+    failureReason?: string | null;
+    retryGuidance?: string | null;
     saved?: boolean;
     saveError?: string | null;
   } | null>(null);
@@ -345,6 +376,8 @@ function VerifyContent() {
       formData.append('packagingType', packagingType);
       if (captureMode === 'points' && challenge) {
         formData.append('challengeToken', challenge.token);
+        const photoHash = await computePhotoDhash(selectedFile);
+        if (photoHash) formData.append('photoHash', photoHash);
       } else {
         formData.append('feedbackOnly', 'true');
       }
@@ -379,11 +412,16 @@ function VerifyContent() {
   if (isComplete && result) {
     // Feedback-only result: a match check, not an award.
     if (result.feedbackOnly) {
+      const inconclusive = result.inconclusive === true;
       return (
         <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 text-center">
-            <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 ${result.verified ? 'bg-green-100' : 'bg-red-100'}`}>
-              {result.verified ? (
+            <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 ${inconclusive ? 'bg-amber-100' : result.verified ? 'bg-green-100' : 'bg-red-100'}`}>
+              {inconclusive ? (
+                <svg className="w-10 h-10 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              ) : result.verified ? (
                 <svg className="w-10 h-10 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
@@ -394,13 +432,15 @@ function VerifyContent() {
               )}
             </div>
             <h1 className="text-2xl font-bold text-gray-900 mb-2">
-              {result.verified ? 'Looks Like a Match' : 'Doesn\u2019t Look Like a Match Yet'}
+              {inconclusive ? 'Inconclusive — Not Clear Yet' : result.verified ? 'Looks Like a Match' : 'Doesn\u2019t Look Like a Match Yet'}
             </h1>
             <p className="text-gray-600 mb-4">{result.feedback}</p>
             <p className="text-sm text-gray-500 mb-6">
-              {result.verified
-                ? `The AI is ${Math.floor(result.confidence * 100)}% confident this shows your project.`
-                : `The AI is ${Math.floor(result.confidence * 100)}% confident this photo does not show your project yet.`}
+              {inconclusive
+                ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — too uncertain to call. ${result.retryGuidance ?? ''}`
+                : result.verified
+                  ? `The AI is ${Math.floor(result.confidence * 100)}% confident this shows your project.`
+                  : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%.`}
             </p>
             <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 mb-6">
               Feedback only — no points. Use camera + code for points.
@@ -438,15 +478,18 @@ function VerifyContent() {
     // (match + code). A match without the code is a failed attempt,
     // not a pending one; a low-confidence match is pending.
     const codeFailed = result.codeOk === false;
+    const inconclusive = result.inconclusive === true;
     const heading = result.approved
       ? 'Project Verified!'
       : result.verificationUnavailable
         ? 'Verification Pending'
-        : codeFailed
-          ? 'Code Not Verified'
-          : result.verified
-            ? 'Verification Pending'
-            : 'Project Not Verified';
+        : inconclusive
+          ? 'Inconclusive — No Points Yet'
+          : codeFailed
+            ? 'Code Not Verified'
+            : result.verified
+              ? 'Verification Pending'
+              : 'Project Not Verified';
     return (
       <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 flex items-center justify-center p-4">
         <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 text-center">
@@ -467,12 +510,12 @@ function VerifyContent() {
 
               <div className="grid grid-cols-2 gap-4 mb-6">
                 <div className="bg-blue-50 rounded-xl p-4">
-                  <p className="text-2xl font-bold text-blue-600">{estimatedCo2Saved}</p>
-                  <p className="text-xs text-blue-800">kg CO2 saved</p>
+                  <p className="text-2xl font-bold text-blue-600">{formatCo2eRange(uncertaintyRange(estimatedCo2Saved))}</p>
+                  <p className="text-xs text-blue-800">estimated saving — project verified</p>
                 </div>
                 <div className="bg-amber-50 rounded-xl p-4">
-                  <p className="text-2xl font-bold text-amber-700">{(estimatedCo2Saved * 2.5).toFixed(1)}</p>
-                  <p className="text-xs text-amber-800">L water saved</p>
+                  <p className="text-2xl font-bold text-amber-700">{Math.floor(result.confidence * 100)}%</p>
+                  <p className="text-xs text-amber-800">match confidence</p>
                 </div>
               </div>
             </>
@@ -483,7 +526,7 @@ function VerifyContent() {
                   "0% confident" line (see below). A code failure is
                   a failed attempt, so it gets the red icon even when
                   the project itself matched. */}
-              {!codeFailed && (result.verified || result.verificationUnavailable) ? (
+              {inconclusive || (!codeFailed && (result.verified || result.verificationUnavailable)) ? (
                 <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-6">
                   <svg className="w-10 h-10 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -509,11 +552,15 @@ function VerifyContent() {
                   at all — never show "0% confident". A code failure
                   is explained by the feedback above, not a
                   confidence line. */}
-              {!result.verificationUnavailable && !codeFailed && (
+              {!result.verificationUnavailable && (
                 <p className="text-sm text-gray-500 mb-6">
-                  {result.verified
-                    ? `The AI thinks this may be complete, but is only ${Math.floor(result.confidence * 100)}% confident — 85%+ is needed for automatic approval.`
-                    : `The AI is ${Math.floor(result.confidence * 100)}% confident this photo does not show a completed project yet.`}
+                  {inconclusive
+                    ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — 85%+ with the correct code is needed for points. ${result.retryGuidance ?? ''}`
+                    : codeFailed
+                      ? `Project match confidence: ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`
+                      : result.verified
+                        ? `The AI thinks this may be complete, but is only ${Math.floor(result.confidence * 100)}% confident — 85%+ is needed for automatic approval.`
+                        : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`}
                 </p>
               )}
             </>
@@ -603,7 +650,7 @@ function VerifyContent() {
         {/* Project Info */}
         <div className="bg-white rounded-2xl shadow-lg p-4 mb-4">
           <h1 className="font-semibold text-gray-900 mb-1">{projectTitle}</h1>
-          <p className="text-sm text-gray-500">Estimated CO2 savings: {estimatedCo2Saved} kg</p>
+          <p className="text-sm text-gray-500">Potential saving if verified: {formatCo2eRange(uncertaintyRange(estimatedCo2Saved))}</p>
         </div>
 
         {/* What is left before this submit — a camera photo for

@@ -43,6 +43,9 @@ import { validateChallengeToken, normalizeCode } from '@/lib/verify/verify-chall
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
+import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
+import { formatPhotoHashes, isDuplicatePhoto, isValidDhash, parsePhotoHashes } from '@/lib/verify/photo-hash';
+import { createHash } from 'node:crypto';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -210,12 +213,17 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
           verificationUnavailable: true,
         });
       }
+      const matchOutcome = classifyMatchOnly(verdict.verified, verdict.confidence);
       return NextResponse.json({
         success: true,
         feedbackOnly: true,
         verified: verdict.verified,
         confidence: verdict.confidence,
         feedback: verdict.feedback,
+        outcome: matchOutcome.outcome,
+        inconclusive: matchOutcome.outcome === 'inconclusive',
+        failureReason: matchOutcome.failureReason,
+        retryGuidance: matchOutcome.retryGuidance,
       });
     }
 
@@ -281,6 +289,41 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // under 5 kg; anything above that is a bad input, not a better
     // project.
     estimatedCo2Saved = Math.min(Math.max(estimatedCo2Saved, 0), 5);
+
+    // Duplicate-photo guard: one awarded photo cannot earn
+    // points again on another scan. Exact bytes are hashed
+    // server-side; the perceptual dHash is computed by the
+    // browser (no declared server image decoder — see
+    // lib/verify/photo-hash.ts) and is advisory only. Only
+    // diy_completed rows are compared, so retrying the same
+    // project after a failed or inconclusive attempt is never
+    // blocked. Checked before the cap and AI work, like the
+    // already-verified 409 above, so it burns no attempt. Until
+    // the verify_photo_hash column exists the query errors and
+    // the check is skipped.
+    const photoHashes = {
+      dhash: isValidDhash(formData.get('photoHash')) ? (formData.get('photoHash') as string) : null,
+      sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
+    };
+    const { data: awardedRows, error: awardedError } = await serverDb
+      .from('user_actions')
+      .select('verify_photo_hash')
+      .eq('user_id', userId)
+      .eq('action_type', 'diy_completed')
+      .not('verify_photo_hash', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (!awardedError && Array.isArray(awardedRows)) {
+      const duplicate = awardedRows.some((row) =>
+        isDuplicatePhoto(photoHashes, parsePhotoHashes((row as { verify_photo_hash?: unknown }).verify_photo_hash)),
+      );
+      if (duplicate) {
+        return NextResponse.json(
+          { error: 'This photo looks like a project you already earned points for. Photograph a new project with its fresh code.' },
+          { status: 409 },
+        );
+      }
+    }
 
     // Debug logging
     console.log('Verify request:', {
@@ -395,26 +438,33 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const codeOk = verdict.codeVisible
       && verdict.codeSeen !== null
       && normalizeCode(verdict.codeSeen) === normalizeCode(issuedCode);
-    const nonPhysical = !verdict.physicalScene && verdict.physicalSceneConfidence >= 0.85;
-    const isApproved = verdict.projectMatch && verdict.projectMatchConfidence >= 0.85 && codeOk && !nonPhysical;
-
-    // If the evidence is unclear, say so plainly and ask for a
-    // clearer capture — that is a failed attempt, not a verdict on
-    // the project, and the user retries with a fresh code.
-    const feedback = verificationUnavailable
+    // One classifier decides approved / inconclusive / failed /
+    // unavailable (see lib/verify/verify-outcome.ts). The award
+    // criteria are unchanged — strong match, code read back, no
+    // confident non-physical verdict — but uncertain evidence
+    // (match confidence 0.5–0.85, code fine or not) is now an
+    // explicit inconclusive outcome with retry guidance, stored
+    // as diy_pending and earning no points, instead of being
+    // split between pending and failed by the code result.
+    const classification = classifyVerifyOutcome({
+      projectMatch: verdict.projectMatch,
+      projectMatchConfidence: verdict.projectMatchConfidence,
+      codeVisible: verdict.codeVisible,
+      codeOk,
+      physicalScene: verdict.physicalScene,
+      physicalSceneConfidence: verdict.physicalSceneConfidence,
+      verificationUnavailable,
+    });
+    const isApproved = classification.isApproved;
+    // The stored/shown feedback leads with the plain reason and
+    // keeps the model's own explanation after it, so History
+    // shows both why it did not pass and what the model saw.
+    const feedback = verificationUnavailable || classification.outcome === 'approved'
       ? verdict.feedback
-      : nonPhysical
-        ? 'Not a real-project photo. Retake with camera and code beside it.'
-        : !verdict.codeVisible
-        ? 'Code unreadable. Write it clearly and retake.'
-        : !codeOk
-          ? 'Code does not match. Get a fresh code and retry.'
-          : verdict.feedback;
-    const actionType = verificationUnavailable
-      ? 'diy_pending'
-      : isApproved
-        ? 'diy_completed'
-        : verdict.projectMatch && verdict.projectMatchConfidence < 0.85 ? 'diy_pending' : 'diy_failed';
+      : classification.failureReason
+        ? `${classification.failureReason} ${verdict.feedback}`
+        : verdict.feedback;
+    const actionType = classification.actionType;
 
     // Calculate impact score (0 for pending / failed)
     const impactScore = isApproved ? Math.round(10 + (estimatedCo2Saved * 20)) : 0;
@@ -495,7 +545,15 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         verify_code_seen: verdict.codeSeen,
         verify_code_ok: codeOk,
       };
-      const attempts: Array<Record<string, unknown>> = [withVerdict, withFeedback, baseAction];
+      // The photo hashes ride the top tier only: until the
+      // verify_photo_hash column exists (see photo-hash.ts) that
+      // insert fails on the missing column and the tiers below
+      // save exactly as before.
+      const withPhotoHash = {
+        ...withVerdict,
+        verify_photo_hash: formatPhotoHashes(photoHashes),
+      };
+      const attempts: Array<Record<string, unknown>> = [withPhotoHash, withVerdict, withFeedback, baseAction];
       let insertError: { message?: string } | null = null;
       for (const row of attempts) {
         insertError = (await serverDb.from('user_actions').insert([row])).error;
@@ -531,6 +589,10 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       verified: verdict.projectMatch,
       confidence: verdict.projectMatchConfidence,
       approved: isApproved,
+      outcome: classification.outcome,
+      inconclusive: classification.outcome === 'inconclusive',
+      failureReason: classification.failureReason,
+      retryGuidance: classification.retryGuidance,
       codeOk,
       codeSeen: verdict.codeSeen,
       feedback,

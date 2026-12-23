@@ -98,8 +98,10 @@ alter table public.scans enable row level security;
 alter table public.user_actions enable row level security;
 alter table public.usage_attempts enable row level security;
 
-create policy "users_read_own_or_any" on public.users
-  for select to authenticated using (true);
+-- Own row only. (Was using (true) until Dec 22, 2026, which let any
+-- signed-in user read every email; see docs/rls-fix.sql.)
+create policy "users_read_own" on public.users
+  for select to authenticated using (auth.uid() = id);
 
 create policy "users_insert_own" on public.users
   for insert to authenticated with check (auth.uid() = id);

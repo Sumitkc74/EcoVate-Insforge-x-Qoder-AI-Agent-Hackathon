@@ -22,6 +22,7 @@ import { mergeVisionWithHints, isVagueVision } from './vision-merge';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
 import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from './retry-policy';
+import { UNTRUSTED_TEXT_RULE } from '../prompt-guard';
 
 export interface FreeVisionResult {
   product_name: string;
@@ -70,7 +71,7 @@ const KNOWN_MATERIALS = [
   'tetra pak',
 ] as const;
 
-const VISION_PROMPT = `Analyze this product packaging image and extract the following information:
+const VISION_PROMPT = `${UNTRUSTED_TEXT_RULE}\n\nAnalyze this product packaging image and extract the following information:
 
 1. Product name: the exact brand and product name as printed on the packaging. If it cannot be read, return "Unknown" rather than guessing.
 2. Detected materials: name the specific material when visible (PET plastic, HDPE plastic, glass, cardboard, paper, metal, etc.), not just "plastic". Include the packaging body material, not only the label: a steel or aluminum can with a paper label is ["steel", "paper"] or ["aluminum", "paper"].

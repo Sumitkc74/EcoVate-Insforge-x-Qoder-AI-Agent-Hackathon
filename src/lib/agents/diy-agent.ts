@@ -27,16 +27,19 @@ import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vi
 import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from '../vision/retry-policy';
 import type { DIYIdea } from '../data/supabase';
+import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../prompt-guard';
 
 
 function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS, avoidTitles: readonly string[] = []): string {
   return `
 You are a creative DIY upcycling expert. Given the following packaging information:
 
-Packaging Type: ${packagingType}
-Materials: ${detectedMaterials.join(', ')}
+Packaging Type: ${quoteUntrusted(packagingType)}
+Materials: ${quoteUntrustedList(detectedMaterials)}
 
-Generate up to 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}${avoidTitles.length ? ` Do not repeat these previous ideas or close variants of them: ${avoidTitles.join('; ')}.` : ''} Each idea must be a different project from the others.
+${UNTRUSTED_TEXT_RULE}
+
+Generate up to 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}${avoidTitles.length ? ` Do not repeat these previous ideas or close variants of them: ${quoteUntrustedList(avoidTitles)}.` : ''} Each idea must be a different project from the others.
 
 For each idea, provide:
 1. A catchy title
