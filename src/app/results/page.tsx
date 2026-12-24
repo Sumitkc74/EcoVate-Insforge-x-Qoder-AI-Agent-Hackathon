@@ -17,6 +17,7 @@ import { signInWithGoogle } from '@/lib/auth/auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, recyclabilityExplanation, RECYCLING_LOCAL_RULES_NOTE, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
 import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/local-recycling';
+import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
 import { diyPointsForFactorSaving, estimateAvoidedCo2e, estimateProductionCo2e, formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
@@ -241,6 +242,13 @@ function ResultsContent() {
       ? scanData.material_breakdown.map((item) => item.material)
       : scanData?.detected_materials ?? [];
   const recyclingEntries = getRecyclingGuidance(recyclingMaterials, scanData?.packaging_type);
+  // Seattle pilot: only when the saved city/ZIP is Seattle.
+  // Rules are hand-curated from seattle.gov (see
+  // lib/seattle-recycling.ts); anywhere else keeps the
+  // generic guidance + Earth911 link above.
+  const seattleRules = isSeattlePlace(recycleCity)
+    ? getSeattleRules(recyclingMaterials, scanData?.packaging_type)
+    : [];
   // Potential saving if this item is recycled instead of
   // landfilled, from the published factor table (see
   // lib/emission-factors.ts) and the scan's estimated weight
@@ -1307,6 +1315,36 @@ function ResultsContent() {
                   </p>
                 ) : (
                   <p className="text-sm text-gray-600">Recyclability unknown.</p>
+                )}
+                {isSeattlePlace(recycleCity) && (
+                  <div className="bg-green-50 border border-green-200 rounded-xl p-4 space-y-2">
+                    <h2 className="font-semibold text-gray-900">Seattle rules</h2>
+                    <p className="text-sm text-gray-700">
+                      Seattle only — check your hauler if you are outside Seattle collection.
+                    </p>
+                    {seattleRules.map((entry) => (
+                      <p key={entry.material} className="text-sm text-gray-700">
+                        <span className="font-medium capitalize">{entry.material}:</span> {entry.rule}
+                      </p>
+                    ))}
+                    <ul className="list-disc pl-5 space-y-1">
+                      {SEATTLE_GENERAL_RULES.map((rule) => (
+                        <li key={rule} className="text-sm text-gray-700">{rule}</li>
+                      ))}
+                    </ul>
+                    <p className="text-xs text-gray-500">
+                      Source:{' '}
+                      <a
+                        href={SEATTLE_RULES_SOURCE.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-green-700 underline"
+                      >
+                        Seattle Public Utilities, How to Sort at Home
+                      </a>{' '}
+                      (checked {SEATTLE_RULES_SOURCE.checked_date}).
+                    </p>
+                  </div>
                 )}
                 {recyclingEntries.length === 0 ? (
                   <p className="text-sm text-gray-600">No specific guidance. Check local rules.</p>

@@ -54,7 +54,7 @@ try {
   console.error(`cannot read fixtures ${fixturesPath}: ${err.message}`);
   process.exit(2);
 }
-const labelled = fixtures.filter((f) => !f.needs_labelling && f.label?.packaging_type);
+const labelled = fixtures.filter((f) => !f.needs_labelling && (f.label?.packaging_type || f.label?.materials?.length));
 const selected = labelled.slice(0, limit);
 
 const plan = {

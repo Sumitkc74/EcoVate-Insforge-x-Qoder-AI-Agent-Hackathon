@@ -522,3 +522,39 @@ console.log(`\n${passed} passed`);
     && resultsPage.includes('productionEstimate.knownSharePercent < 100'));
   console.log(`\n${passed} passed total`);
 }
+
+// === TrashNet coarse eval + Seattle rules pilot ===
+{
+  const { coarseMaterial, coarseMaterialSet } = await import('../eval/coarse.mjs');
+  check('coarse PET/HDPE/mixed collapse to plastic',
+    coarseMaterial('PET plastic') === 'plastic' && coarseMaterial('HDPE') === 'plastic'
+    && coarseMaterial('mixed plastic') === 'plastic');
+  check('coarse aluminum/steel collapse to metal',
+    coarseMaterial('aluminum') === 'metal' && coarseMaterial('steel') === 'metal');
+  check('coarse unknown/empty is trash, unmapped stays own class',
+    coarseMaterial('unknown') === 'trash'
+    && [...coarseMaterialSet([])][0] === 'trash'
+    && coarseMaterial('bioplastic') === 'bioplastic');
+
+  const { isSeattlePlace, getSeattleRules, SEATTLE_RULES_SOURCE } =
+    await import('../src/lib/seattle-recycling.ts');
+  check('seattle by name and ZIP',
+    isSeattlePlace('Seattle') && isSeattlePlace('seattle, wa')
+    && isSeattlePlace('98101') && isSeattlePlace('98115-1234'));
+  check('non-seattle places rejected',
+    !isSeattlePlace('Bellevue') && !isSeattlePlace('98168')
+    && !isSeattlePlace('98188') && !isSeattlePlace('') && !isSeattlePlace(undefined));
+  check('seattle glass rule from source, no drink glasses',
+    getSeattleRules(['glass'])[0].rule.includes('No drink glasses'));
+  check('seattle carton gets no invented rule',
+    getSeattleRules(['paper', 'plastic'], 'carton').length === 0
+    && getSeattleRules(['tetra pak']).length === 0);
+  check('seattle source cited with checked date',
+    SEATTLE_RULES_SOURCE.source_url.startsWith('https://seattle.gov/')
+    && /^\d{4}-\d{2}-\d{2}$/.test(SEATTLE_RULES_SOURCE.checked_date));
+  const resultsPage = readFileSync(new URL('../src/app/results/page.tsx', import.meta.url), 'utf8');
+  check('results Seattle panel labelled Seattle only',
+    resultsPage.includes('Seattle only — check your hauler')
+    && resultsPage.includes('isSeattlePlace(recycleCity)'));
+  console.log(`\n${passed} passed total`);
+}

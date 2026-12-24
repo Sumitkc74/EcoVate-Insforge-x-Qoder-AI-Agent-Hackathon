@@ -43,3 +43,8 @@ next-env.d.ts
 # secrets — never commit API keys or credentials
 .env*
 !.env.example
+
+# eval datasets/predictions — downloaded images never committed
+/eval/data/
+/eval/fixtures-trashnet.jsonl
+/eval/predictions*.jsonl

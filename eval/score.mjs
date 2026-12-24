@@ -12,10 +12,13 @@
 // Rows still needing labelling are skipped and counted; every
 // score reports its n. No labels are invented here.
 import { readFileSync } from 'node:fs';
+import { coarseMaterialSet } from './coarse.mjs';
 
-const [fixturesPath, predictionsPath] = process.argv.slice(2);
+const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const coarse = process.argv.includes('--coarse');
+const [fixturesPath, predictionsPath] = positional;
 if (!fixturesPath || !predictionsPath) {
-  console.error('usage: node eval/score.mjs fixtures.jsonl predictions.jsonl');
+  console.error('usage: node eval/score.mjs [--coarse] fixtures.jsonl predictions.jsonl');
   process.exit(2);
 }
 const rows = (p) =>
@@ -40,6 +43,7 @@ const f1 = (precision, recall) =>
 function newBucket() {
   return {
     labelled: 0,
+    packagingLabelled: 0,
     packagingCorrect: 0,
     materialExact: 0,
     latencyMs: [],
@@ -51,13 +55,18 @@ function newBucket() {
 
 function scoreInto(bucket, fixture, pred) {
   bucket.labelled += 1;
+  // Packaging accuracy only over rows that carry a packaging
+  // label (TrashNet fixtures have materials only).
   const gold = norm(fixture.label.packaging_type);
   const got = norm(pred.packaging_type);
-  if (gold === got) bucket.packagingCorrect += 1;
-  bucket.confusion[`${gold} -> ${got}`] = (bucket.confusion[`${gold} -> ${got}`] || 0) + 1;
+  if (gold) {
+    bucket.packagingLabelled += 1;
+    if (gold === got) bucket.packagingCorrect += 1;
+    bucket.confusion[`${gold} -> ${got}`] = (bucket.confusion[`${gold} -> ${got}`] || 0) + 1;
+  }
 
-  const goldMaterials = normSet(fixture.label.materials);
-  const predMaterials = normSet(pred.materials);
+  const goldMaterials = coarse ? coarseMaterialSet(fixture.label.materials) : normSet(fixture.label.materials);
+  const predMaterials = coarse ? coarseMaterialSet(pred.materials) : normSet(pred.materials);
   if (
     goldMaterials.size === predMaterials.size &&
     [...goldMaterials].every((m) => predMaterials.has(m))
@@ -98,7 +107,8 @@ function summarize(bucket) {
   const latencies = [...bucket.latencyMs].sort((a, b) => a - b);
   return {
     labelled: bucket.labelled,
-    packaging_accuracy: ratio(bucket.packagingCorrect, bucket.labelled),
+    packaging_accuracy: ratio(bucket.packagingCorrect, bucket.packagingLabelled),
+    packaging_labelled: bucket.packagingLabelled,
     materials_exact_match: ratio(bucket.materialExact, bucket.labelled),
     materials_micro: {
       precision: microPrecision,
@@ -123,7 +133,7 @@ const overall = newBucket();
 const byProvider = new Map();
 let skipped = 0;
 for (const fixture of fixtures) {
-  if (fixture.needs_labelling || !fixture.label?.packaging_type) { skipped += 1; continue; }
+  if (fixture.needs_labelling || !(fixture.label?.packaging_type || fixture.label?.materials?.length)) { skipped += 1; continue; }
   const predRows = preds.get(fixture.id);
   if (!predRows?.length) { skipped += 1; continue; }
   for (const pred of predRows) {
@@ -138,6 +148,7 @@ for (const fixture of fixtures) {
 }
 
 console.log(JSON.stringify({
+  coarse_materials: coarse,
   ...summarize(overall),
   skipped_needs_labelling_or_prediction: skipped,
   ...(byProvider.size
