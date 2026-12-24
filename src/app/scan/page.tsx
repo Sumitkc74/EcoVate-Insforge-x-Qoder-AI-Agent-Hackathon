@@ -12,6 +12,7 @@ import { getCurrentIdentity, authedFetch, readApiJson, createGuestSession, readA
 import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/vision/image-resize';
 import { pickProductNameFromLabel, hasReadableLabelText, readableLabelLines } from '@/lib/vision/pick-product-name';
 import { buildScanDetailsPayload, manualFallbackDetails, type ScanDetailFields } from '@/lib/scan-details';
+import { normalizeBarcode } from '@/lib/barcode';
 import { primaryButtonClass, retryIcon } from '@/components/action-buttons';
 import UserMenu from '@/components/UserMenu';
 
@@ -108,6 +109,19 @@ export default function ScanPage() {
   const [productName, setProductName] = useState('');
   const [packagingType, setPackagingType] = useState('');
   const [materialsText, setMaterialsText] = useState('');
+  // Barcode lookup: typed in by hand (always available) or read
+  // by the camera where the browser has BarcodeDetector. The
+  // lookup only fills the detail fields above as editable hints
+  // — it never starts a scan on its own.
+  const [barcodeCode, setBarcodeCode] = useState('');
+  const [barcodeStatus, setBarcodeStatus] = useState('');
+  const [isBarcodeLookup, setIsBarcodeLookup] = useState(false);
+  const [barcodeFound, setBarcodeFound] = useState(false);
+  const [showBarcodeCamera, setShowBarcodeCamera] = useState(false);
+  const [barcodeCameraSupported, setBarcodeCameraSupported] = useState(false);
+  const barcodeVideoRef = useRef<HTMLVideoElement>(null);
+  const barcodeStreamRef = useRef<MediaStream | null>(null);
+  const barcodeScanActiveRef = useRef(false);
   // Image-to-text (OCR): free, runs on the device with Tesseract.js.
   // No paid AI, no API key, and the image is never sent to an AI
   // gateway for this step. The extracted text is shown for the user
@@ -144,6 +158,117 @@ export default function ScanPage() {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [photoConsent, setPhotoConsent] = useState(false);
   const consentReady = photoConsent && (isGuest === false || ageConfirmed);
+
+  // BarcodeDetector is a browser feature (Chrome on Android and
+  // desktop); where it is missing, typing the numbers still works.
+  useEffect(() => {
+    setBarcodeCameraSupported('BarcodeDetector' in window);
+  }, []);
+
+  const stopBarcodeCamera = useCallback(() => {
+    barcodeScanActiveRef.current = false;
+    if (barcodeStreamRef.current) {
+      barcodeStreamRef.current.getTracks().forEach((track) => track.stop());
+      barcodeStreamRef.current = null;
+    }
+    setShowBarcodeCamera(false);
+  }, []);
+
+  // Look the barcode up and fill the detail fields with whatever
+  // Open Food Facts knows. Fields it does not know are left as
+  // they are, and nothing is submitted — the user checks the
+  // details and still takes a photo as normal.
+  const lookupBarcode = useCallback(async (rawCode: string) => {
+    const code = normalizeBarcode(rawCode);
+    if (!code) {
+      setBarcodeStatus('Enter the barcode numbers (8 to 14 digits).');
+      return;
+    }
+    setIsBarcodeLookup(true);
+    setBarcodeStatus('Looking up the barcode…');
+    try {
+      const response = await fetch(`/api/barcode?code=${encodeURIComponent(code)}`);
+      const result = await readApiJson(response);
+      if (!response.ok || !result.success) {
+        setBarcodeFound(false);
+        setBarcodeStatus(result.error || 'That barcode was not found. You can still enter the details yourself.');
+        return;
+      }
+      if (result.productName) setProductName(result.productName);
+      if (result.packagingType) setPackagingType(result.packagingType);
+      if (Array.isArray(result.materials) && result.materials.length > 0) {
+        setMaterialsText(result.materials.join(', '));
+      }
+      setBarcodeFound(true);
+      setBarcodeStatus('Filled in from the barcode. Check the details below and correct anything wrong.');
+    } catch {
+      setBarcodeFound(false);
+      setBarcodeStatus("We couldn't connect for the barcode lookup. You can still enter the details yourself.");
+    } finally {
+      setIsBarcodeLookup(false);
+    }
+  }, []);
+
+  // Read a barcode with the camera: point it at the barcode and
+  // the first valid code found is looked up. Cancel stops the
+  // camera; typing the numbers always works instead.
+  const startBarcodeCamera = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setBarcodeStatus('Camera not supported in this browser. Type the barcode numbers instead.');
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      barcodeStreamRef.current = stream;
+      barcodeScanActiveRef.current = true;
+      setShowBarcodeCamera(true);
+      setBarcodeStatus('Point the camera at the barcode.');
+    } catch {
+      setBarcodeStatus('Could not open the camera. Type the barcode numbers instead.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showBarcodeCamera || !barcodeVideoRef.current || !barcodeStreamRef.current) return;
+    const video = barcodeVideoRef.current;
+    video.srcObject = barcodeStreamRef.current;
+    void video.play().catch(() => {});
+    // BarcodeDetector has no TypeScript types in this project yet.
+    const Detector = (window as unknown as {
+      BarcodeDetector?: new (options?: { formats?: string[] }) => {
+        detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
+      };
+    }).BarcodeDetector;
+    if (!Detector) return;
+    const detector = new Detector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const tick = async () => {
+      if (!barcodeScanActiveRef.current) return;
+      try {
+        const codes = await detector.detect(video);
+        const found = codes.map((c) => normalizeBarcode(c.rawValue ?? '')).find(Boolean);
+        if (found) {
+          setBarcodeCode(found);
+          stopBarcodeCamera();
+          void lookupBarcode(found);
+          return;
+        }
+      } catch {
+        // A frame that cannot be read is normal; keep trying.
+      }
+      if (barcodeScanActiveRef.current) timer = setTimeout(() => void tick(), 300);
+    };
+    void tick();
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [showBarcodeCamera, lookupBarcode, stopBarcodeCamera]);
+
+  // Stop the barcode camera if the page goes away mid-scan.
+  useEffect(() => stopBarcodeCamera, [stopBarcodeCamera]);
 
   // Handle file selection. The photo is downscaled to 1024px on
   // the longest side first: a full-resolution phone photo sent as
@@ -813,6 +938,9 @@ export default function ScanPage() {
     setProductName('');
     setPackagingType('');
     setMaterialsText('');
+    setBarcodeCode('');
+    setBarcodeStatus('');
+    setBarcodeFound(false);
     setOcrText('');
     setImageCheck('');
     setMaterialGuess('');
@@ -1199,6 +1327,119 @@ export default function ScanPage() {
               onChange={handleFileSelect}
               className="hidden"
             />
+
+            {/* Barcode option: fills the details from Open Food
+                Facts, then the photo scan runs as normal. */}
+            <div className="space-y-3 border border-gray-200 rounded-xl bg-white p-3">
+              <p className="text-sm font-semibold text-gray-900">Have a barcode?</p>
+              <p className="text-xs text-gray-700">Type or scan the barcode to fill in the details. You can check and edit them before scanning.</p>
+              {showBarcodeCamera ? (
+                <div className="bg-black rounded-xl overflow-hidden">
+                  <video
+                    ref={barcodeVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    controls={false}
+                    className="w-full aspect-[4/3] object-cover"
+                  />
+                  <div className="p-3 flex justify-center bg-gray-900">
+                    <button
+                      type="button"
+                      onClick={stopBarcodeCamera}
+                      className="px-4 py-2 text-white hover:text-gray-300 transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                barcodeCameraSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void startBarcodeCamera()}
+                    className="w-full bg-white border-2 border-gray-200 hover:border-green-400 text-gray-700 font-semibold py-3 px-4 rounded-xl transition-all duration-200"
+                  >
+                    Scan barcode with camera
+                  </button>
+                )
+              )}
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void lookupBarcode(barcodeCode);
+                }}
+              >
+                <label htmlFor="barcode-code" className="sr-only">Barcode numbers</label>
+                <input
+                  id="barcode-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={barcodeCode}
+                  onChange={(e) => setBarcodeCode(e.target.value)}
+                  placeholder="Barcode numbers, e.g. 3017624010701"
+                  className="min-w-0 flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 placeholder:text-gray-600"
+                />
+                <button
+                  type="submit"
+                  disabled={isBarcodeLookup || barcodeCode.trim() === ''}
+                  className="shrink-0 rounded-xl bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 transition-colors disabled:opacity-50"
+                >
+                  {isBarcodeLookup ? 'Looking up…' : 'Look up'}
+                </button>
+              </form>
+              {barcodeStatus && (
+                <p className="text-xs text-gray-700" role="status">{barcodeStatus}</p>
+              )}
+              {barcodeFound && (
+                <div className="space-y-3 border-t border-gray-200 pt-3">
+                  <div>
+                    <label htmlFor="barcode-product-name" className="block text-xs font-semibold text-gray-700 mb-1">Product name</label>
+                    <input
+                      id="barcode-product-name"
+                      type="text"
+                      value={productName}
+                      onChange={(e) => { manualEditedRef.current.add('product'); setProductName(e.target.value); }}
+                      placeholder="Product name, e.g. Water bottle"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 placeholder:text-gray-600"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="barcode-packaging-type" className="block text-xs font-semibold text-gray-700 mb-1">Packaging type</label>
+                    <select
+                      id="barcode-packaging-type"
+                      value={packagingType}
+                      onChange={(e) => { manualEditedRef.current.add('packaging'); setPackagingType(e.target.value); }}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white text-gray-900"
+                    >
+                      <option value="">Packaging type</option>
+                      <option value="bottle">Bottle</option>
+                      <option value="box">Box</option>
+                      <option value="bag">Bag</option>
+                      <option value="jar">Jar</option>
+                      <option value="can">Can</option>
+                      <option value="wrapper">Wrapper</option>
+                      <option value="container">Container</option>
+                      <option value="carton">Carton</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="barcode-materials" className="block text-xs font-semibold text-gray-700 mb-1">Materials</label>
+                    <input
+                      id="barcode-materials"
+                      type="text"
+                      value={materialsText}
+                      onChange={(e) => { manualEditedRef.current.add('materials'); setMaterialsText(e.target.value); }}
+                      placeholder="Materials, comma separated, e.g. plastic, paper"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 placeholder:text-gray-600"
+                    />
+                  </div>
+                  <p className="text-xs text-gray-700">Now take or upload a photo above to finish the scan. Details from Open Food Facts.</p>
+                </div>
+              )}
+            </div>
 
             {/* Photo privacy disclaimer */}
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">

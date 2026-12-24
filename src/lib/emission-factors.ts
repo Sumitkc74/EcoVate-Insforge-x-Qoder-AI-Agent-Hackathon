@@ -209,3 +209,119 @@ export function formatCo2eRange(range: Co2eRange): string {
   }
   return `approx. ${twoSigFigs(range.low)}–${twoSigFigs(range.high)} kg CO₂e`;
 }
+
+/**
+ * DIY points, factor-based.
+ *
+ * Points used to be `10 + AI-estimated CO2 x 20`, so the model
+ * that invented the idea also set its reward (and a client
+ * could inflate the stored number). Now the saving term comes
+ * from this table: the scan's detected materials, the assumed
+ * weight for its packaging type, and the avoided-vs-landfill
+ * central factor — the same basis as the Impact tab's
+ * recycling potential. The AI idea's own estimate is display
+ * only and never an input here.
+ *
+ * The scan row stores materials but no weight or breakdown
+ * (those are recomputed deterministically at read time, as
+ * /api/diy-ideas already does), so the weight table below
+ * mirrors `estimateWeight` in src/lib/agents/research-agent.ts
+ * and the breakdown is its equal-weight split. Keep the two
+ * weight tables in sync: if they drift, the points basis and
+ * the displayed potential drift apart.
+ */
+const ASSUMED_WEIGHT_KG_BY_PACKAGING: Record<string, number> = {
+  bottle: 0.05,
+  box: 0.1,
+  bag: 0.02,
+  jar: 0.08,
+  can: 0.03,
+  wrapper: 0.01,
+  container: 0.06,
+  carton: 0.08,
+};
+
+/**
+ * Assumed packaging weight (kg) by type, or null when there is
+ * no packaging type to assume from. An unlisted type gets the
+ * research agent's 50 g default, matching the displayed
+ * potential; a missing type gets no weight, and therefore no
+ * factor saving and base points only.
+ */
+export function assumedWeightKg(packagingType: string | null | undefined): number | null {
+  const key = (packagingType ?? '').trim().toLowerCase();
+  if (!key) return null;
+  return ASSUMED_WEIGHT_KG_BY_PACKAGING[key] ?? 0.05;
+}
+
+/**
+ * Equal-weight material split, as the research agent builds it
+ * (floor shares, remainder to the first material). A scan
+ * whose only material is the generic 'mixed plastic' default
+ * means the material was never determined — the research agent
+ * drops that breakdown rather than present the default as the
+ * item, and so does this: no breakdown, no factor saving.
+ */
+export function equalShareBreakdown(
+  materials: string[] | null | undefined,
+): { material: string; percentage: number }[] {
+  const cleaned = (materials ?? []).filter(
+    (m): m is string => typeof m === 'string' && m.trim() !== '',
+  );
+  if (cleaned.length === 0) return [];
+  if (cleaned.length === 1 && cleaned[0].trim().toLowerCase() === 'mixed plastic') return [];
+  const shareBase = Math.floor(100 / cleaned.length);
+  const shareRemainder = 100 - shareBase * cleaned.length;
+  return cleaned.map((material, index) => ({
+    material,
+    percentage: shareBase + (index === 0 ? shareRemainder : 0),
+  }));
+}
+
+/**
+ * Factor-based potential saving for a scan, from its stored
+ * materials and packaging type. Null when there is no weight
+ * to assume or no material with a published factor — callers
+ * award base points and show no saving figure, rather than
+ * falling back to the AI idea's number.
+ */
+export function factorSavingForScan(
+  materials: string[] | null | undefined,
+  packagingType: string | null | undefined,
+): AvoidedEstimate | null {
+  return estimateAvoidedCo2e(equalShareBreakdown(materials), assumedWeightKg(packagingType));
+}
+
+/** Points every verified DIY project earns, factor saving or not. */
+export const DIY_POINTS_BASE = 10;
+/** Extra points per kg of factor-based central saving. */
+export const DIY_POINTS_PER_KG = 20;
+/**
+ * Saving counted toward points is capped at 1 kg (30 points
+ * total). Realistic factor savings for one package are tens
+ * to a few hundred grams; the cap only binds on an unusual
+ * material/weight pairing (e.g. aluminium at box weight) and
+ * bounds what a wrong packaging type could ever mint.
+ */
+export const DIY_POINTS_MAX_SAVING_KG = 1;
+
+/**
+ * Points for a verified project from its factor-based central
+ * saving: `round(10 + min(saving, 1 kg) x 20)`. No factor
+ * saving (null, non-finite, or not positive) earns the base
+ * 10 only — never a substitute estimate.
+ */
+export function diyPointsForFactorSaving(savingKg: number | null | undefined): number {
+  if (savingKg == null || !Number.isFinite(savingKg) || savingKg <= 0) return DIY_POINTS_BASE;
+  const counted = Math.min(savingKg, DIY_POINTS_MAX_SAVING_KG);
+  return Math.round(DIY_POINTS_BASE + counted * DIY_POINTS_PER_KG);
+}
+
+/** Factor saving and the points it earns, for one scan. */
+export function diyPointsForScan(
+  materials: string[] | null | undefined,
+  packagingType: string | null | undefined,
+): { saving: AvoidedEstimate | null; points: number } {
+  const saving = factorSavingForScan(materials, packagingType);
+  return { saving, points: diyPointsForFactorSaving(saving?.central) };
+}

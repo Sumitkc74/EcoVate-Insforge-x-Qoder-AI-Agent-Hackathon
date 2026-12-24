@@ -22,6 +22,7 @@ import { type DIYIdea } from '@/lib/data/supabase';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams, supplyGroups, withEffectiveRequirements } from '@/lib/diy-filters';
+import { diyPointsForFactorSaving, estimateAvoidedCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 
@@ -97,6 +98,12 @@ function ProjectContent() {
   // check answers): a guest account lives in this browser only, so
   // it never gets the cross-device wording.
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
+  // Factor-based potential saving for this scan (materials +
+  // assumed weight x published factors), from the research
+  // figures /api/diy-ideas recomputes. This — not the AI
+  // idea's own estimate — is what points come from. Null when
+  // no factor covers the material: base points, no figure.
+  const [factorSaving, setFactorSaving] = useState<AvoidedEstimate | null>(null);
 
   useEffect(() => {
     const id = searchParams.get('scanId') || '';
@@ -142,6 +149,12 @@ function ProjectContent() {
         setIdea(withEffectiveRequirements(found));
         setProductName(result.scan?.product_name || '');
         setPackagingType(result.packagingType || 'packaging');
+        setFactorSaving(
+          estimateAvoidedCo2e(
+            result.research?.material_breakdown || [],
+            result.research?.estimated_weight_kg,
+          ),
+        );
         let localSteps: number[] = [];
         try {
           const saved = JSON.parse(localStorage.getItem(checklistKey(id, title)) || '[]');
@@ -314,9 +327,16 @@ function ProjectContent() {
                   </span>
                 )}
                 <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">
-                  Save an estimated {idea.estimated_co2_saved_kg} kg CO2
+                  {factorSaving
+                    ? `Potential saving ${formatCo2eRange(factorSaving)}`
+                    : 'No published factor for this material'}
                 </span>
               </div>
+              <p className="text-xs text-gray-500 mt-2">
+                {factorSaving
+                  ? `From published emission factors for this item\u2019s materials and assumed weight. Finishing earns ${diyPointsForFactorSaving(factorSaving.central)} points if verified \u2014 the AI idea\u2019s own estimate is not used for points.`
+                  : `No saving figure is shown rather than a guessed one. Finishing earns the base ${diyPointsForFactorSaving(null)} points if verified \u2014 the AI idea\u2019s own estimate is not used for points.`}
+              </p>
             </div>
 
             {/* Materials */}
@@ -421,7 +441,10 @@ function ProjectContent() {
                       scanId,
                       projectTitle: idea.title,
                       packagingType,
-                      estimatedCo2Saved: idea.estimated_co2_saved_kg,
+                      // Factor central for display on the verify
+                      // page (0 = no factor figure); points are
+                      // recomputed server-side either way.
+                      estimatedCo2Saved: factorSaving?.central ?? 0,
                       filters,
                     }),
                   )

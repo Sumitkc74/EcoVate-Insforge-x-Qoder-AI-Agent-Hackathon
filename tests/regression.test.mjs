@@ -281,3 +281,123 @@ console.log(`\n${passed} passed`);
   check('different photo not duplicate', !isDuplicatePhoto({ dhash: 'ffffffffffffffff', sha256: null }, { dhash: '0000000000000000', sha256: null }));
   console.log(`\n${passed} passed total`);
 }
+
+// Barcode validation + Open Food Facts mapping: hints only,
+// unknown fields stay blank, nothing is invented.
+{
+  const { normalizeBarcode, mapOpenFoodFactsProduct } = await import('../src/lib/barcode.ts');
+  const { earth911RecyclingSearchUrl } = await import('../src/lib/local-recycling.ts');
+
+  check('barcode 13 digits ok', normalizeBarcode('3017624010701') === '3017624010701');
+  check('barcode 8 digits ok', normalizeBarcode('12345678') === '12345678');
+  check('barcode 14 digits ok', normalizeBarcode('12345678901234') === '12345678901234');
+  check('barcode spaces/hyphens stripped', normalizeBarcode('3017 6240-10701') === '3017624010701');
+  check('barcode too short rejected', normalizeBarcode('1234567') === null);
+  check('barcode too long rejected', normalizeBarcode('123456789012345') === null);
+  check('barcode letters rejected', normalizeBarcode('30176240107a1') === null);
+  check('barcode non-string rejected', normalizeBarcode(3017624010701) === null && normalizeBarcode(null) === null);
+
+  const bottle = mapOpenFoodFactsProduct({
+    product: {
+      product_name: 'Spring Water',
+      brands: 'Acme',
+      packaging_tags: ['en:plastic-bottle', 'en:pet'],
+      packaging_text_en: 'PET plastic bottle',
+    },
+  }, '12345678');
+  check('off brand + name mapped', bottle.productName === 'Acme Spring Water');
+  check('off packaging bottle mapped', bottle.packagingType === 'bottle');
+  check('off PET specific, no mixed plastic', JSON.stringify(bottle.materials) === JSON.stringify(['PET plastic']));
+
+  const can = mapOpenFoodFactsProduct({
+    product: {
+      product_name_en: 'Acme Cola',
+      brands: 'Acme',
+      packagings: [{ shape: { id: 'en:can' }, material: { id: 'en:aluminium' } }],
+    },
+  }, '12345678');
+  check('off name already has brand, not doubled', can.productName === 'Acme Cola');
+  check('off structured can/aluminum mapped', can.packagingType === 'can' && can.materials[0] === 'aluminum');
+
+  const bare = mapOpenFoodFactsProduct({ product: { product_name: 'Mystery' } }, '12345678');
+  check('off missing packaging stays blank', bare.packagingType === '' && bare.materials.length === 0);
+  check('off unknown barcode null', mapOpenFoodFactsProduct({ status: 0 }, '12345678') === null);
+  check('off garbage payload null', mapOpenFoodFactsProduct(null, '12345678') === null);
+
+  const earth911 = earth911RecyclingSearchUrl('PET plastic', '98101');
+  check('earth911 material+zip url', earth911.startsWith('https://search.earth911.com/?') && earth911.includes('what=PET+plastic') && earth911.includes('where=98101'));
+  check('earth911 blank falls back to search page', earth911RecyclingSearchUrl('', '') === 'https://search.earth911.com');
+  console.log(`\n${passed} passed total`);
+}
+
+// DIY points: factor-based, AI estimate never an input. Base 10
+// + 20/kg of central saving, saving capped at 1 kg (max 30);
+// no factor / no weight basis earns the base 10 only.
+{
+  const {
+    assumedWeightKg, equalShareBreakdown, factorSavingForScan,
+    diyPointsForFactorSaving, diyPointsForScan,
+    DIY_POINTS_BASE, DIY_POINTS_MAX_SAVING_KG,
+  } = await import('../src/lib/emission-factors.ts');
+
+  check('points base only without saving', diyPointsForFactorSaving(null) === 10
+    && diyPointsForFactorSaving(undefined) === DIY_POINTS_BASE
+    && diyPointsForFactorSaving(0) === 10
+    && diyPointsForFactorSaving(-2) === 10
+    && diyPointsForFactorSaving(Number.NaN) === 10);
+  check('points formula 10 + saving x 20', diyPointsForFactorSaving(0.06) === 11
+    && diyPointsForFactorSaving(0.3) === 16
+    && diyPointsForFactorSaving(0.5) === 20);
+  check('points saving capped at 1 kg', DIY_POINTS_MAX_SAVING_KG === 1
+    && diyPointsForFactorSaving(1) === 30
+    && diyPointsForFactorSaving(5) === 30
+    && diyPointsForFactorSaving(10000) === 30);
+
+  check('assumed weight by packaging type', assumedWeightKg('bottle') === 0.05
+    && assumedWeightKg(' Can ') === 0.03
+    && assumedWeightKg('box') === 0.1);
+  check('assumed weight default for unlisted type', assumedWeightKg('pouch') === 0.05);
+  check('no packaging type, no weight', assumedWeightKg(null) === null
+    && assumedWeightKg('') === null
+    && assumedWeightKg(undefined) === null);
+
+  check('equal share split sums to 100',
+    JSON.stringify(equalShareBreakdown(['a', 'b', 'c']).map((m) => m.percentage)) === '[34,33,33]');
+  check('sole mixed plastic default is unknown material',
+    equalShareBreakdown(['mixed plastic']).length === 0
+    && equalShareBreakdown(['Mixed Plastic']).length === 0);
+  check('mixed plastic among known materials kept',
+    equalShareBreakdown(['mixed plastic', 'glass']).length === 2);
+  check('no materials, no breakdown', equalShareBreakdown([]).length === 0
+    && equalShareBreakdown(null).length === 0);
+
+  // 50 g PET bottle: 0.05 x 1.2 = 0.06 kg central -> 11 points,
+  // whatever any AI idea claimed (the function takes no AI input).
+  const bottle = diyPointsForScan(['PET plastic'], 'bottle');
+  check('PET bottle factor saving and points', bottle.saving !== null
+    && Math.abs(bottle.saving.central - 0.06) < 1e-9 && bottle.points === 11);
+  // 30 g aluminium can: 0.03 x 10 = 0.3 kg -> 16 points.
+  const can = diyPointsForScan(['aluminum'], 'can');
+  check('aluminium can factor saving and points', can.saving !== null
+    && Math.abs(can.saving.central - 0.3) < 1e-9 && can.points === 16);
+  // Aluminium at box weight hits the cap: 0.1 x 10 = 1 kg -> 30.
+  check('cap binds on aluminium box weight',
+    diyPointsForScan(['aluminum'], 'box').points === 30);
+  // Unknown material / unknown material default / no packaging
+  // type: no figure, base points only.
+  const bio = diyPointsForScan(['bioplastic'], 'wrapper');
+  check('no factor, base points only', bio.saving === null && bio.points === 10);
+  const unknown = diyPointsForScan(['mixed plastic'], 'bottle');
+  check('undetermined material, base points only', unknown.saving === null && unknown.points === 10);
+  const noType = diyPointsForScan(['PET plastic'], null);
+  check('no packaging type, base points only', noType.saving === null && noType.points === 10);
+  check('factor saving null without weight basis',
+    factorSavingForScan(['glass'], '') === null);
+  // Partial coverage: half glass jar (0.08 kg) counts, bioplastic
+  // share excluded: 0.08 x 0.5 x 0.33 = 0.0132 kg -> 10 points.
+  const partial = diyPointsForScan(['glass', 'bioplastic'], 'jar');
+  check('partial factor coverage priced on known share', partial.saving !== null
+    && partial.saving.knownSharePercent === 50
+    && Math.abs(partial.saving.central - 0.0132) < 1e-9 && partial.points === 10);
+  console.log(`\n${passed} passed total`);
+}

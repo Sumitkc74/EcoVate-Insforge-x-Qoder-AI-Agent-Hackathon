@@ -4,7 +4,11 @@ AI-powered circular-economy platform that turns item photos into verified reuse 
 
 **Live demo:** https://ecovate.sumitkc74.com.np/
 
-> Note for the repo owner: the GitHub **About** website field is not set from code — set it manually (repo page → About → ⚙) to `https://ecovate.sumitkc74.com.np` so the live demo is linked from the repository header.
+![EcoVate walkthrough](docs/demo.gif)
+
+_Slideshow of the 29 Nov 2026 screenshots, not a screen recording._
+
+> Note for the repo owner: the GitHub **About** website field is not set from code — set it manually (repo page → About → ⚙): Website `https://ecovate.sumitkc74.com.np`, Description `AI packaging scan, recycling guidance, DIY upcycling and photo-verified points — Next.js, Supabase, Gemini/Groq.` so the live demo is linked from the repository header.
 
 Built for the **Insforge x Qoder AI Agent Hackathon**, forked from [namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon](https://github.com/namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon).
 

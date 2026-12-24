@@ -10,7 +10,10 @@ import { recordAiMetric } from '@/lib/alerts';
  * project. The server decides the award from two separate results:
  * the project match and the visible evidence (the code). A visual
  * match alone earns nothing, and the model's guess about whether an
- * image is AI-generated is never an award input.
+ * image is AI-generated is never an award input. Points are
+ * factor-based (scan materials + assumed weight x published
+ * avoided-vs-landfill factors, base 10 + 20/kg capped at 1 kg);
+ * the AI idea's own CO2 estimate never drives them.
  *
  * Feedback mode (feedbackOnly=true): a gallery upload shows whether
  * a photo matches the selected project. No points, no History row,
@@ -45,6 +48,7 @@ import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
 import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
 import { formatPhotoHashes, isDuplicatePhoto, isValidDhash, parsePhotoHashes } from '@/lib/verify/photo-hash';
+import { diyPointsForScan } from '@/lib/emission-factors';
 import { createHash } from 'node:crypto';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
@@ -260,35 +264,78 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     }
     const issuedCode = challenge.code;
 
-    // Points come from the chosen DIY idea, never the client: the
-    // client value used to be trusted as a fallback, so any scan
-    // with no saved choice — and every fake scan — could mint up
-    // to 110 pts by passing estimatedCo2Saved=5. A saved choice is
-    // required: the results page saves it before navigating here,
-    // and History resumes from the saved row.
-    const { data: selectedAction } = await serverDb
+    // Points are factor-based, never the AI idea's estimate and
+    // never the client: the saving term is recomputed here from
+    // the scan's stored materials, the assumed weight for its
+    // packaging type, and the published avoided-vs-landfill
+    // factors (lib/emission-factors.ts) — the same basis as the
+    // Impact tab's recycling potential. The AI number used to
+    // drive points (10 + CO2 x 20, up to 110 pts), so the model
+    // that invented the idea also set its reward. A saved choice
+    // is still required: the results page saves it before
+    // navigating here, and History resumes from the saved row.
+    // Its stored estimated_co2_saved is display only now and is
+    // not read here, so old rows carrying an AI number earn
+    // exactly what the factors say.
+    let { data: selectedAction } = await serverDb
       .from('user_actions')
-      .select('estimated_co2_saved')
+      .select('id, packaging_type')
       .eq('user_id', userId)
       .eq('scan_id', scanId)
       .eq('action_type', 'diy_selected')
       .order('created_at', { ascending: false })
       .limit(1)
       .single();
-    if (!selectedAction || typeof (selectedAction as { estimated_co2_saved?: unknown }).estimated_co2_saved !== 'number') {
+    if (!selectedAction) {
+      // packaging_type may not exist yet (one-time SQL): retry
+      // without it before concluding there is no saved choice.
+      ({ data: selectedAction } = await serverDb
+        .from('user_actions')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .eq('action_type', 'diy_selected')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single());
+    }
+    if (!selectedAction) {
       return NextResponse.json(
         { error: 'Choose a DIY idea first.' },
         { status: 400 },
       );
     }
-    let estimatedCo2Saved = (selectedAction as { estimated_co2_saved: number }).estimated_co2_saved;
-    // Clamp: the diy_selected row is written by /api/actions from a
-    // client-supplied number, so trusting it unclamped re-opens the
-    // minting hole the fallback clamp closed (a row with 10,000 kg
-    // would score 10 + 10,000 x 20). A single DIY idea saves well
-    // under 5 kg; anything above that is a bad input, not a better
-    // project.
-    estimatedCo2Saved = Math.min(Math.max(estimatedCo2Saved, 0), 5);
+    // Packaging type from server rows first — the scan row,
+    // then the 'scanned' action the scan route wrote, then the
+    // saved choice — never the verify form, which the client
+    // controls. Its only effect is the assumed weight, and the
+    // points cap bounds the worst case either way.
+    let serverPackagingType = (scan as { packaging_type?: string | null }).packaging_type || null;
+    if (!serverPackagingType) {
+      const { data: scannedAction } = await serverDb
+        .from('user_actions')
+        .select('packaging_type')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .eq('action_type', 'scanned')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+      serverPackagingType =
+        (scannedAction as { packaging_type?: string | null } | null)?.packaging_type || null;
+    }
+    if (!serverPackagingType) {
+      serverPackagingType =
+        (selectedAction as { packaging_type?: string | null }).packaging_type || null;
+    }
+    // No factor or no weight basis: saving is null and an
+    // approved project earns the base 10 points only. Points
+    // already awarded under the old AI basis are untouched —
+    // this only prices new approvals.
+    const factorBasis = diyPointsForScan(
+      (scan as { materials?: string[] | null }).materials,
+      serverPackagingType,
+    );
 
     // Duplicate-photo guard: one awarded photo cannot earn
     // points again on another scan. Exact bytes are hashed
@@ -331,7 +378,8 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       scanId,
       projectTitle,
       packagingType,
-      estimatedCo2Saved
+      factorSavingKg: factorBasis.saving?.central ?? null,
+      pointsIfApproved: factorBasis.points,
     });
 
     // Daily cap on verifications: 30/day signed in, 2/day anonymous.
@@ -466,8 +514,10 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         : verdict.feedback;
     const actionType = classification.actionType;
 
-    // Calculate impact score (0 for pending / failed)
-    const impactScore = isApproved ? Math.round(10 + (estimatedCo2Saved * 20)) : 0;
+    // Impact score (0 for pending / failed): base 10 plus
+    // 20 per kg of factor-based central saving, saving counted
+    // up to the 1 kg cap — see diyPointsForFactorSaving.
+    const impactScore = isApproved ? factorBasis.points : 0;
 
     // Log the verdict numbers server-side, and save them on the row
     // when the columns exist, so a later review can answer what the
@@ -552,6 +602,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       const withPhotoHash = {
         ...withVerdict,
         verify_photo_hash: formatPhotoHashes(photoHashes),
+        // The factor-based central saving the points came from,
+        // so History can show the basis. Top tier only: if the
+        // column is missing the tiers below save as before, and
+        // impact_score remains the record of the award.
+        ...(factorBasis.saving
+          ? { estimated_co2_saved: Math.round(factorBasis.saving.central * 10000) / 10000 }
+          : {}),
       };
       const attempts: Array<Record<string, unknown>> = [withPhotoHash, withVerdict, withFeedback, baseAction];
       let insertError: { message?: string } | null = null;
@@ -598,6 +655,18 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       feedback,
       verificationUnavailable,
       impactScore,
+      // The points basis, so the result page shows the
+      // factor-derived saving (range) instead of the AI idea's
+      // estimate. Null range = no published factor covered the
+      // scan; an approval then earned the base 10 only.
+      factorSavingKg: factorBasis.saving?.central ?? null,
+      factorSavingRange: factorBasis.saving
+        ? {
+            low: factorBasis.saving.low,
+            central: factorBasis.saving.central,
+            high: factorBasis.saving.high,
+          }
+        : null,
       // Sign the photo URL for the response: uploadImage returns the
       // unsigned proxy URL, which the proxy 404s even for the owner.
       // The row above keeps the unsigned URL — History signs it at

@@ -15,8 +15,9 @@ import { scanSourceLabel } from '@/lib/scan-source';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { signInWithGoogle } from '@/lib/auth/auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
-import { getRecyclingGuidance, recyclabilityExplanation, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
-import { estimateAvoidedCo2e, formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
+import { getRecyclingGuidance, recyclabilityExplanation, RECYCLING_LOCAL_RULES_NOTE, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
+import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/local-recycling';
+import { diyPointsForFactorSaving, estimateAvoidedCo2e, formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -118,10 +119,27 @@ function ResultsContent() {
   // check answers): a guest account lives in this browser only, so
   // it never gets the cross-device wording.
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
-  // City/ZIP typed into the Recycle tab's fallback search (used when
-  // Earth911 is down): the search opens in a new tab, nothing is sent
-  // to EcoVate's servers.
+  // City/ZIP for the Recycle tab's local search: stored only in
+  // this browser (localStorage), never sent to EcoVate's servers.
+  // It fills the Earth911 link (material + place) and the city
+  // guide fallback search, both of which open in a new tab.
   const [recycleCity, setRecycleCity] = useState('');
+  useEffect(() => {
+    try {
+      setRecycleCity(localStorage.getItem(RECYCLE_PLACE_STORAGE_KEY) || '');
+    } catch {
+      // Storage blocked: the field just starts empty.
+    }
+  }, []);
+  const updateRecycleCity = (value: string) => {
+    setRecycleCity(value);
+    try {
+      if (value.trim()) localStorage.setItem(RECYCLE_PLACE_STORAGE_KEY, value);
+      else localStorage.removeItem(RECYCLE_PLACE_STORAGE_KEY);
+    } catch {
+      // Storage full or blocked: the place just doesn't persist.
+    }
+  };
   useEffect(() => {
     // No identity yet: the browser key depends on who is signed
     // in, so the picks load once the identity check answers.
@@ -231,6 +249,14 @@ function ResultsContent() {
   const recyclingPotential = scanData
     ? estimateAvoidedCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
     : null;
+  // A DIY project's potential saving and points use this same
+  // factor basis (materials + assumed weight), recomputed
+  // server-side at verification — the AI idea's own CO2
+  // estimate is not shown as the saving and never drives
+  // points. Every idea for this scan therefore shows the same
+  // figure: it depends on the item, not the idea. No factor
+  // means no figure and the base 10 points.
+  const diyPointsIfVerified = diyPointsForFactorSaving(recyclingPotential?.central);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -411,10 +437,11 @@ function ResultsContent() {
     void runRefresh(setIsGeneratingFitting);
   };
 
-  // Record the chosen idea (with its title, packaging type and CO2
-  // estimate) so it can be resumed later from the dashboard or History.
-  // Awaited by the handlers below: /api/verify reads the CO2 number
-  // back from this saved row, so the row must exist before navigating.
+  // Record the chosen idea (title and packaging type) so it can
+  // be resumed later from the dashboard or History. Awaited by
+  // the handlers below: /api/verify requires this saved choice,
+  // so the row must exist before navigating. No CO2 number is
+  // sent — the server derives the factor-based saving itself.
   const logSelection = async (diy: DIYIdea): Promise<void> => {
     await authedFetch('/api/actions', {
       method: 'POST',
@@ -424,7 +451,6 @@ function ResultsContent() {
         actionType: 'diy_selected',
         projectTitle: diy.title,
         packagingType: scanData?.packaging_type,
-        estimatedCo2Saved: diy.estimated_co2_saved_kg,
       }),
     }).catch(console.error);
   };
@@ -676,7 +702,7 @@ function ResultsContent() {
                     <h2 className="font-semibold text-gray-900">Potential Saving if Recycled</h2>
                     <span className="text-2xl font-bold text-green-700">{recyclingPotential ? formatCo2eRange(recyclingPotential) : 'Unavailable'}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{recyclingPotential ? `Compared with landfill, using published emission factors for the detected materials and the estimated weight${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. This is potential, not saved yet: it counts only if the item is actually recycled. A DIY project\u2019s saving is likewise potential until your completion photo is verified.` : 'No published emission factor covers this material, so no saving figure is shown rather than a guessed one.'}</p>
+                  <p className="text-sm text-gray-600">{recyclingPotential ? `Compared with landfill, using published emission factors for the detected materials and the estimated weight${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. This is potential, not saved yet: it counts only if the item is actually recycled. A DIY project\u2019s saving uses this same factor basis — not the AI idea\u2019s estimate — and is likewise potential until your completion photo is verified; points come from it too.` : 'No published emission factor covers this material, so no saving figure is shown rather than a guessed one.'}</p>
                 </div>
 
                 {/* Recyclability Score */}
@@ -986,7 +1012,9 @@ function ResultsContent() {
 
                     <span className="flex items-center justify-between">
                       <span className="text-sm text-green-700 font-medium">
-                        Potential saving if finished: {formatCo2eRange(uncertaintyRange(idea.estimated_co2_saved_kg))}
+                        {recyclingPotential
+                          ? `Potential saving if finished: ${formatCo2eRange(recyclingPotential)} — from published factors for this item, worth ${diyPointsIfVerified} points if verified`
+                          : `No published factor for this material, so no saving figure — finishing earns the base ${diyPointsIfVerified} points if verified`}
                       </span>
                       {selectedDIY?.title === idea.title && (
                         <svg className="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1071,12 +1099,12 @@ function ResultsContent() {
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
                   <p className="text-sm text-gray-700 mb-2">{RECYCLING_LOCAL_RULES_NOTE}</p>
                   <a
-                    href={RECYCLING_SEARCH_URL}
+                    href={earth911RecyclingSearchUrl(recyclingEntries[0]?.material, recycleCity)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-sm font-medium text-green-700 underline"
                   >
-                    Find local recycling rules
+                    Find local recycling rules on Earth911
                   </a>
                   {/* Fallback when Earth911 is down (it timed out on
                       30 Nov 2026): search the user's own city or
@@ -1093,14 +1121,15 @@ function ResultsContent() {
                     }}
                   >
                     <label htmlFor="recycle-city" className="block text-sm text-gray-700 mb-1">
-                      Earth911 not loading? Search your city&apos;s guide:
+                      Your city or ZIP code:
                     </label>
+                    <p className="text-xs text-gray-700 mb-2">Saved only in this browser. Rules vary by place, so check your local program.</p>
                     <div className="flex gap-2">
                       <input
                         id="recycle-city"
                         type="text"
                         value={recycleCity}
-                        onChange={(e) => setRecycleCity(e.target.value)}
+                        onChange={(e) => updateRecycleCity(e.target.value)}
                         placeholder="City or ZIP code"
                         className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
                       />

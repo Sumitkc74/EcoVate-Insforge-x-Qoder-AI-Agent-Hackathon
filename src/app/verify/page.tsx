@@ -26,7 +26,7 @@ import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams } from '@/lib/diy-filters';
-import { formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, estimateAvoidedCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
 import { dhashFromGrayscale } from '@/lib/verify/photo-hash';
 
 // Perceptual hash of the chosen photo, computed here because
@@ -78,7 +78,14 @@ function VerifyContent() {
   const [scanId, setScanId] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
   const [packagingType, setPackagingType] = useState('');
-  const [estimatedCo2Saved, setEstimatedCo2Saved] = useState(0.5);
+  // Factor-based potential saving for this scan, loaded with
+  // the photo tips below. Points come from this basis
+  // (recomputed server-side), never the AI idea's estimate —
+  // the old estimatedCo2Saved URL value is no longer read.
+  // Null until loaded, and null for good when no published
+  // factor covers the material (base points only).
+  const [factorSaving, setFactorSaving] = useState<AvoidedEstimate | null>(null);
+  const [factorSavingLoaded, setFactorSavingLoaded] = useState(false);
   // Photo tips tailored to this project: the DIY agent writes 2–3
   // per idea at scan time ("show the wick, the water reservoir").
   // Ideas from before the tips existed simply have none, and the
@@ -144,6 +151,8 @@ function VerifyContent() {
     retryGuidance?: string | null;
     saved?: boolean;
     saveError?: string | null;
+    factorSavingKg?: number | null;
+    factorSavingRange?: { low: number; central: number; high: number } | null;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -223,8 +232,6 @@ function VerifyContent() {
     setScanId(searchParams.get('scanId') || '');
     setProjectTitle(searchParams.get('projectTitle') || '');
     setPackagingType(searchParams.get('packagingType') || '');
-    const co2 = parseFloat(searchParams.get('estimatedCo2Saved') || '0.5');
-    setEstimatedCo2Saved(co2);
     // Signed-in user for the header menu (name + Sign out dropdown).
     getCurrentIdentity().then((identity) => {
       if (identity) {
@@ -249,7 +256,10 @@ function VerifyContent() {
 
   // Tailored photo tips for this project, from the scan's stored
   // ideas — no AI call, no cap burned. A failed fetch leaves the
-  // generic tips; it is never an error state.
+  // generic tips; it is never an error state. The same response
+  // carries the research figures (material breakdown + assumed
+  // weight), from which the factor-based potential saving and
+  // points preview below are derived.
   useEffect(() => {
     if (!scanId || !projectTitle) return;
     let cancelled = false;
@@ -259,6 +269,13 @@ function VerifyContent() {
         if (cancelled || !response.ok || !result.success) return;
         const found = ((result.diyIdeas || []) as DIYIdea[]).find((d) => d.title === projectTitle);
         if (found) setPhotoTips((found.photo_tips || []).filter((t) => typeof t === 'string' && t.trim() !== ''));
+        setFactorSaving(
+          estimateAvoidedCo2e(
+            result.research?.material_breakdown || [],
+            result.research?.estimated_weight_kg,
+          ),
+        );
+        setFactorSavingLoaded(true);
       })
       .catch(() => {
         // Tips are a nice-to-have; the generic list still shows.
@@ -510,8 +527,17 @@ function VerifyContent() {
 
               <div className="grid grid-cols-2 gap-4 mb-6">
                 <div className="bg-blue-50 rounded-xl p-4">
-                  <p className="text-2xl font-bold text-blue-600">{formatCo2eRange(uncertaintyRange(estimatedCo2Saved))}</p>
-                  <p className="text-xs text-blue-800">estimated saving — project verified</p>
+                  {result.factorSavingRange ? (
+                    <>
+                      <p className="text-2xl font-bold text-blue-600">{formatCo2eRange(result.factorSavingRange)}</p>
+                      <p className="text-xs text-blue-800">factor-based estimated saving — project verified</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-2xl font-bold text-blue-600">Base points</p>
+                      <p className="text-xs text-blue-800">no published factor for this material, so no saving figure</p>
+                    </>
+                  )}
                 </div>
                 <div className="bg-amber-50 rounded-xl p-4">
                   <p className="text-2xl font-bold text-amber-700">{Math.floor(result.confidence * 100)}%</p>
@@ -650,7 +676,13 @@ function VerifyContent() {
         {/* Project Info */}
         <div className="bg-white rounded-2xl shadow-lg p-4 mb-4">
           <h1 className="font-semibold text-gray-900 mb-1">{projectTitle}</h1>
-          <p className="text-sm text-gray-500">Potential saving if verified: {formatCo2eRange(uncertaintyRange(estimatedCo2Saved))}</p>
+          <p className="text-sm text-gray-500">
+            {factorSaving
+              ? `Potential saving if verified: ${formatCo2eRange(factorSaving)} — from published factors for this item, worth ${diyPointsForFactorSaving(factorSaving.central)} points. The AI idea\u2019s own estimate is not used for points.`
+              : factorSavingLoaded
+                ? `No published factor covers this material, so no saving figure — verification earns the base ${diyPointsForFactorSaving(null)} points. The AI idea\u2019s own estimate is not used for points.`
+                : 'Points come from published emission factors for this item, not the AI idea\u2019s estimate.'}
+          </p>
         </div>
 
         {/* What is left before this submit — a camera photo for
