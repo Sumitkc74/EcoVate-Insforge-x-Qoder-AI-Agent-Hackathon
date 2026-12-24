@@ -277,6 +277,9 @@ export interface ScanResult {
   // made before this field existed don't carry it, and the Impact
   // tab falls back to a generic estimate note.
   estimated_weight_kg?: number | null;
+  // User-corrected basis, when saved (null/absent = assumed).
+  corrected_weight_kg?: number | null;
+  corrected_material_breakdown?: { material: string; percentage: number }[] | null;
   material_breakdown: { material: string; percentage: number; carbon_intensity?: number }[];
   diy_ideas: DIYIdea[];
 }

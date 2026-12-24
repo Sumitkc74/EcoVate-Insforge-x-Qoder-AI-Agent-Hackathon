@@ -17,7 +17,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
@@ -89,5 +89,37 @@ console.log(
     'in the src files the suite loaded. Files it never imports are not listed.',
 );
 console.log(`Raw V8 coverage: ${path.relative(root, rawDir)}/`);
+
+// Publish a dated snapshot to docs/coverage.md so the number is
+// visible without running anything. It is a snapshot of this run
+// only — the date and the loaded-files caveat travel with it.
+const rows = [...byFile.entries()].sort().map(([file, record]) => {
+  const functions = record.functions.size;
+  const covered = [...record.functions.values()].filter(Boolean).length;
+  const pct = functions ? ((covered / functions) * 100).toFixed(1) : '100.0';
+  return `| \`${file}\` | ${covered}/${functions} | ${pct}% |`;
+});
+const totalPct = totalFunctions ? ((coveredFunctions / totalFunctions) * 100).toFixed(1) : '100.0';
+writeFileSync(
+  path.join(root, 'docs', 'coverage.md'),
+  [
+    '# Test coverage',
+    '',
+    `Snapshot from \`node scripts/coverage.mjs\` on ${new Date().toISOString().slice(0, 10)}.`,
+    'Function coverage only, for the `src/` files the regression',
+    'suite (`tests/regression.test.mjs`) actually loaded. Files it',
+    'never imports are not listed and are not covered by this',
+    'number; line coverage is not reported (see the script header',
+    'for why). Re-run the script to refresh this file.',
+    '',
+    '| File | Functions covered | % |',
+    '| --- | --- | --- |',
+    ...rows,
+    '',
+    `**Total: ${coveredFunctions}/${totalFunctions} functions (${totalPct}%)** in the loaded files.`,
+    '',
+  ].join('\n'),
+);
+console.log('Published docs/coverage.md');
 
 process.exit(run.status ?? 0);

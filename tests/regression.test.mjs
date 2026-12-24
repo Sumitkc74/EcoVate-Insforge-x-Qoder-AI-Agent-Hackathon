@@ -371,18 +371,22 @@ console.log(`\n${passed} passed`);
   check('no materials, no breakdown', equalShareBreakdown([]).length === 0
     && equalShareBreakdown(null).length === 0);
 
-  // 50 g PET bottle: 0.05 x 1.2 = 0.06 kg central -> 11 points,
-  // whatever any AI idea claimed (the function takes no AI input).
+  // Upcycle basis (separate from recycling): 50 g PET bottle
+  // 0.05 x (0.02 landfill + 0.5 x 3.9 production) = 0.0985 kg
+  // central -> 12 points, whatever any AI idea claimed.
   const bottle = diyPointsForScan(['PET plastic'], 'bottle');
-  check('PET bottle factor saving and points', bottle.saving !== null
-    && Math.abs(bottle.saving.central - 0.06) < 1e-9 && bottle.points === 11);
-  // 30 g aluminium can: 0.03 x 10 = 0.3 kg -> 16 points.
+  check('PET bottle upcycle saving and points', bottle.saving !== null
+    && Math.abs(bottle.saving.central - 0.0985) < 1e-9 && bottle.points === 12);
+  // 30 g aluminium can: 0.03 x (0.02 + 0.5 x 9.1) = 0.1371 -> 13.
   const can = diyPointsForScan(['aluminum'], 'can');
-  check('aluminium can factor saving and points', can.saving !== null
-    && Math.abs(can.saving.central - 0.3) < 1e-9 && can.points === 16);
-  // Aluminium at box weight hits the cap: 0.1 x 10 = 1 kg -> 30.
-  check('cap binds on aluminium box weight',
-    diyPointsForScan(['aluminum'], 'box').points === 30);
+  check('aluminium can upcycle saving and points', can.saving !== null
+    && Math.abs(can.saving.central - 0.1371) < 1e-9 && can.points === 13);
+  // A validated heavy correction hits the saving cap -> 30.
+  check('cap binds on corrected heavy aluminium',
+    diyPointsForScan(['aluminum'], 'box', {
+      weightKg: 1,
+      breakdown: [{ material: 'aluminum', percentage: 100 }],
+    }).points === 30);
   // Unknown material / unknown material default / no packaging
   // type: no figure, base points only.
   const bio = diyPointsForScan(['bioplastic'], 'wrapper');
@@ -394,11 +398,11 @@ console.log(`\n${passed} passed`);
   check('factor saving null without weight basis',
     factorSavingForScan(['glass'], '') === null);
   // Partial coverage: half glass jar (0.08 kg) counts, bioplastic
-  // share excluded: 0.08 x 0.5 x 0.33 = 0.0132 kg -> 10 points.
+  // share excluded: 0.08 x 0.5 x (0.02 + 0.5 x 1.4) = 0.0288 -> 11.
   const partial = diyPointsForScan(['glass', 'bioplastic'], 'jar');
   check('partial factor coverage priced on known share', partial.saving !== null
     && partial.saving.knownSharePercent === 50
-    && Math.abs(partial.saving.central - 0.0132) < 1e-9 && partial.points === 10);
+    && Math.abs(partial.saving.central - 0.0288) < 1e-9 && partial.points === 11);
   console.log(`\n${passed} passed total`);
 }
 
@@ -491,10 +495,10 @@ console.log(`\n${passed} passed`);
   check('sliceA EXIF orientation parsed', jpegExifOrientation(jpegExif) === 3);
   check('sliceA server dhash applies orientation', serverDhash(jpegExif) === 'ffffffffffffffff');
   const sanitized = sanitizeImageBytes(jpegExif);
-  check('sliceA sanitize strips EXIF APP1',
+  check('sliceA sanitize keeps orientation only, drops other EXIF',
     sanitized !== null && sanitized.type === 'image/jpeg'
-    && !Buffer.from(sanitized.bytes).includes('Exif')
-    && jpegExifOrientation(sanitized.bytes) === null);
+    && jpegExifOrientation(sanitized.bytes) === 3
+    && Buffer.from(sanitized.bytes).length < jpegExif.length + 40);
   check('sliceA sanitize data url sniffs real type',
     (sanitizeImageDataUrl(`data:image/png;base64,${jpegExif.toString('base64')}`) ?? '')
       .startsWith('data:image/jpeg;base64,'));
@@ -574,8 +578,8 @@ console.log(`\n${passed} passed`);
   resetBenchmarkMemory();
 
   const route = readFileSync(new URL('../src/app/api/benchmark/material/route.ts', import.meta.url), 'utf8');
-  check('benchmark route requires backup token before anything',
-    route.indexOf('backupTokenMatches') < route.indexOf('request.json()')
+  check('benchmark route requires owner token before anything',
+    route.indexOf("ownerTokenMatches('benchmark'") < route.indexOf('request.json()')
     && route.includes("status: 401"));
   check('benchmark route sanitizes before AI and claims cap before AI',
     route.indexOf('sanitizeImageDataUrl(rawDataUrl)') < route.indexOf('claimBenchmarkCall(requested)')
@@ -591,5 +595,188 @@ console.log(`\n${passed} passed`);
     script.includes("flag('--live')") && script.includes('ECOVATE_BACKUP_TOKEN')
     && script.includes('ECOVATE_BENCHMARK_CONFIRM')
     && !script.includes('console.log(process.env.ECOVATE_BACKUP_TOKEN)'));
+  console.log(`\n${passed} passed total`);
+}
+
+// === Slice A security/privacy: feedback quota, barcode limit,
+// leaderboard opt-out, orientation preserve, scoped tokens,
+// migration surfacing, duplicate pagination ===
+{
+  const { sanitizeImageBytes, jpegExifOrientation, exifOrientationFromPayload, minimalExifTiff } =
+    await import('../src/lib/image-metadata.ts');
+  const { SlidingWindowRateLimiter, clientIpFromHeaders } =
+    await import('../src/lib/rate-limit.ts');
+  const { ownerTokenMatches, ownerTokenEnvName, backupTokenMatches } =
+    await import('../src/lib/backup/backup-auth.ts');
+  const { isMissingObjectError } = await import('../src/lib/migration-status.ts');
+
+  // Orientation preserved, everything else in EXIF dropped.
+  const tiffWithSecret = Buffer.concat([
+    Buffer.from(minimalExifTiff(6)),
+    Buffer.from('GPSSECRET-12.34,56.78'),
+  ]);
+  const exifPayload = Buffer.concat([Buffer.from('Exif\0\0', 'binary'), tiffWithSecret]);
+  const app1 = Buffer.concat([
+    Buffer.from([0xff, 0xe1, (exifPayload.length + 2) >> 8, (exifPayload.length + 2) & 0xff]),
+    exifPayload,
+  ]);
+  const jpeg = (await import('jpeg-js')).default;
+  const rgba = new Uint8Array(4 * 4 * 4).fill(128);
+  const jpegBytes = jpeg.encode({ data: rgba, width: 4, height: 4 }, 90).data;
+  const jpegExif = Buffer.concat([jpegBytes.subarray(0, 2), app1, jpegBytes.subarray(2)]);
+  const sanitizedJpeg = sanitizeImageBytes(jpegExif);
+  check('secA jpeg orientation preserved, GPS dropped',
+    sanitizedJpeg !== null
+    && jpegExifOrientation(sanitizedJpeg.bytes) === 6
+    && !Buffer.from(sanitizedJpeg.bytes).includes('GPSSECRET'));
+
+  // PNG eXIf -> minimal orientation-only eXIf; tEXt dropped.
+  const { PNG } = await import('pngjs');
+  const png = new PNG({ width: 2, height: 2 });
+  png.data = Buffer.alloc(16, 200);
+  const pngBytes = PNG.sync.write(png);
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 'ascii');
+    data.copy(out, 8);
+    return out; // CRC zero: stripper does not verify fixture CRCs
+  };
+  const ihdrEnd = 8 + 12 + pngBytes.readUInt32BE(8);
+  const pngExif = Buffer.concat([
+    pngBytes.subarray(0, ihdrEnd),
+    chunk('eXIf', tiffWithSecret),
+    chunk('tEXt', Buffer.from('Comment\0GPSSECRET')),
+    pngBytes.subarray(ihdrEnd),
+  ]);
+  const sanitizedPng = sanitizeImageBytes(pngExif);
+  const pngOut = Buffer.from(sanitizedPng.bytes);
+  const exifAt = pngOut.indexOf('eXIf');
+  check('secA png orientation preserved, text/GPS dropped',
+    sanitizedPng !== null && exifAt > 0
+    && exifOrientationFromPayload(pngOut.subarray(exifAt + 4, exifAt + 4 + pngOut.readUInt32BE(exifAt - 4))) === 6
+    && !pngOut.includes('GPSSECRET') && !pngOut.includes('tEXt'));
+
+  // WebP EXIF -> minimal chunk, XMP dropped, VP8X flags fixed.
+  const riffChunk = (type, data) => {
+    const out = Buffer.alloc(8 + data.length + (data.length % 2));
+    out.write(type, 0, 'ascii');
+    out.writeUInt32LE(data.length, 4);
+    data.copy(out, 8);
+    return out;
+  };
+  const vp8x = Buffer.from([0x0c, 0, 0, 0, 1, 0, 0, 1, 0, 0]); // EXIF+XMP flags
+  const webpBody = Buffer.concat([
+    riffChunk('VP8X', vp8x),
+    riffChunk('VP8L', Buffer.from([0x2f, 0, 0, 0, 0])),
+    riffChunk('EXIF', Buffer.concat([Buffer.from(minimalExifTiff(8)), Buffer.from('GPSSECRET')])),
+    riffChunk('XMP ', Buffer.from('<x:xmpmeta>GPSSECRET</x:xmpmeta>')),
+  ]);
+  const webp = Buffer.concat([
+    Buffer.from('RIFF'), Buffer.from([0, 0, 0, 0]), Buffer.from('WEBP'), webpBody,
+  ]);
+  webp.writeUInt32LE(webp.length - 8, 4);
+  const sanitizedWebp = sanitizeImageBytes(webp);
+  const webpOut = Buffer.from(sanitizedWebp.bytes);
+  check('secA webp orientation preserved, XMP/GPS dropped, flags fixed',
+    sanitizedWebp !== null
+    && webpOut.includes('EXIF') && !webpOut.includes('XMP') && !webpOut.includes('GPSSECRET')
+    && (webpOut[webpOut.indexOf('VP8X') + 4] & 0x0c) === 0x08
+    && webpOut.readUInt32LE(4) === webpOut.length - 8);
+
+  // Barcode rate limiter: per-key window, retry-after, expiry.
+  const limiter = new SlidingWindowRateLimiter(3, 60_000);
+  check('secA rate limiter allows up to limit',
+    limiter.check('1.2.3.4', 0).allowed && limiter.check('1.2.3.4', 1).allowed
+    && limiter.check('1.2.3.4', 2).allowed);
+  const blocked = limiter.check('1.2.3.4', 3);
+  check('secA rate limiter blocks past limit with retry-after',
+    !blocked.allowed && blocked.retryAfterSeconds >= 59);
+  check('secA rate limiter other key unaffected, window expires',
+    limiter.check('5.6.7.8', 3).allowed && limiter.check('1.2.3.4', 60_001).allowed);
+  check('secA client ip from forwarded header',
+    clientIpFromHeaders(new Headers({ 'x-forwarded-for': '9.9.9.9, 10.0.0.1' })) === '9.9.9.9'
+    && clientIpFromHeaders(new Headers()) === 'unknown');
+  const barcodeRoute = readFileSync(new URL('../src/app/api/barcode/route.ts', import.meta.url), 'utf8');
+  check('secA barcode route rate limited before lookup',
+    barcodeRoute.includes('SlidingWindowRateLimiter(30, 60_000)')
+    && barcodeRoute.indexOf('perIpLimiter.check') < barcodeRoute.indexOf('normalizeBarcode(request')
+    && barcodeRoute.includes("'Retry-After'"));
+
+  // Scoped owner tokens: fallback only while scope env unset.
+  const savedEnv = { ...process.env };
+  delete process.env.METRICS_TOKEN; delete process.env.BENCHMARK_TOKEN;
+  process.env.BACKUP_TOKEN = 'backup-secret';
+  check('secA metrics/benchmark fall back to BACKUP_TOKEN when unset',
+    ownerTokenMatches('metrics', 'backup-secret')
+    && ownerTokenMatches('benchmark', 'backup-secret')
+    && ownerTokenEnvName('metrics') === 'BACKUP_TOKEN'
+    && backupTokenMatches('backup-secret')
+    && !ownerTokenMatches('metrics', 'wrong'));
+  process.env.METRICS_TOKEN = 'metrics-secret';
+  process.env.BENCHMARK_TOKEN = 'benchmark-secret';
+  check('secA separate tokens: backup no longer opens other scopes',
+    ownerTokenMatches('metrics', 'metrics-secret')
+    && !ownerTokenMatches('metrics', 'backup-secret')
+    && ownerTokenMatches('benchmark', 'benchmark-secret')
+    && !ownerTokenMatches('benchmark', 'backup-secret')
+    && ownerTokenMatches('backup', 'backup-secret')
+    && ownerTokenEnvName('benchmark') === 'BENCHMARK_TOKEN');
+  delete process.env.BACKUP_TOKEN; delete process.env.METRICS_TOKEN; delete process.env.BENCHMARK_TOKEN;
+  check('secA no token set refuses everyone',
+    !ownerTokenMatches('backup', 'anything') && !ownerTokenMatches('metrics', null));
+  Object.assign(process.env, savedEnv);
+
+  // Leaderboard opt-out: fallback merge + RPC rows.
+  const board = rankLeaderboard([
+    { id: 'a', email: 'a@x.io', name: 'A', avatar: '', sustainability_score: 50, created_at: '2026-01-01T00:00:00Z', leaderboard_opt_out: true },
+    { id: 'b', email: 'b@x.io', name: 'B', avatar: '', sustainability_score: 40, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'c1', email: 'c@x.io', name: 'C', avatar: '', sustainability_score: 30, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'c2', email: 'c@x.io', name: 'C', avatar: '', sustainability_score: 5, created_at: '2026-01-02T00:00:00Z', leaderboard_opt_out: true },
+  ]);
+  check('secA opt-out hidden, any merged row hides person',
+    board.length === 1 && board[0].id === 'b');
+  const rpcBoard = leaderboardFromRpc([
+    { id: 'a', email: 'a@x.io', name: 'A', avatar: '', sustainability_score: 50, created_at: '2026-01-01T00:00:00Z', leaderboard_opt_out: true },
+    { id: 'b', email: 'b@x.io', name: 'B', avatar: '', sustainability_score: 40, created_at: '2026-01-01T00:00:00Z' },
+  ], null);
+  check('secA rpc opt-out row filtered', rpcBoard.length === 1 && rpcBoard[0].id === 'b');
+
+  // Migration surfacing classification.
+  check('secA missing-object errors classified',
+    isMissingObjectError({ code: '42703', message: 'column x does not exist' })
+    && isMissingObjectError({ code: 'PGRST205', message: 'Could not find the table' })
+    && !isMissingObjectError({ code: '42501', message: 'permission denied' }));
+
+  // Route wiring (source-level, same style as other slices).
+  const verifyRoute = readFileSync(new URL('../src/app/api/verify/route.ts', import.meta.url), 'utf8');
+  check('secA feedback-only claims its own quota before AI',
+    verifyRoute.includes("claimAttemptWithId(\n        userId, 'verify_feedback'")
+    && verifyRoute.indexOf("'verify_feedback'") < verifyRoute.indexOf('runMatchCheck(base64Image')
+    && verifyRoute.includes('Daily feedback-check limit reached'));
+  check('secA duplicate check paginates past 200, warns when column missing',
+    verifyRoute.includes('.range(from, from + DUPLICATE_PAGE - 1)')
+    && !verifyRoute.includes('.limit(200)')
+    && verifyRoute.includes("warnMissingMigration(\n          'user_actions.verify_photo_hash'"));
+  check('secA unique-index race answers 409, never lower tier',
+    verifyRoute.includes("insertError.code === '23505'") && verifyRoute.includes('duplicateRace'));
+  const profileRoute = readFileSync(new URL('../src/app/api/profile/route.ts', import.meta.url), 'utf8');
+  check('secA profile persists opt-out, null until column exists',
+    profileRoute.includes('leaderboard_opt_out: optOutInput')
+    && profileRoute.includes('leaderboard_opt_out: leaderboardOptOut'));
+  const privacyPage = readFileSync(new URL('../src/app/privacy/page.tsx', import.meta.url), 'utf8');
+  check('secA privacy contact from NEXT_PUBLIC_PRIVACY_EMAIL when set',
+    privacyPage.includes('NEXT_PUBLIC_PRIVACY_EMAIL') && privacyPage.includes('mailto:'));
+  const metricsRoute = readFileSync(new URL('../src/app/api/metrics/route.ts', import.meta.url), 'utf8');
+  check('secA metrics surfaces migration status, metrics-scope token',
+    metricsRoute.includes('migrationStatus()') && metricsRoute.includes('migrationWarning')
+    && metricsRoute.includes("ownerTokenMatches('metrics'"));
+  const securitySql = readFileSync(new URL('../docs/security-privacy.sql', import.meta.url), 'utf8');
+  check('secA security SQL: opt-out, hash column, kind, graceful unique index',
+    securitySql.includes('leaderboard_opt_out BOOLEAN')
+    && securitySql.includes('verify_photo_hash TEXT')
+    && securitySql.includes("'verify_feedback'")
+    && securitySql.includes('user_actions_one_award_per_photo_hash')
+    && securitySql.includes('RAISE NOTICE'));
   console.log(`\n${passed} passed total`);
 }

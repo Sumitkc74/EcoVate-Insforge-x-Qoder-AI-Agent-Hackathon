@@ -17,7 +17,10 @@ import { recordAiMetric } from '@/lib/alerts';
  *
  * Feedback mode (feedbackOnly=true): a gallery upload shows whether
  * a photo matches the selected project. No points, no History row,
- * no attempt spent — the match check only.
+ * and no points-verification attempt spent — but it still burns AI
+ * quota, so it claims its own capped attempt kind
+ * ('verify_feedback': 30/day signed in, 10/day guests, plus the
+ * shared guest pool, global budget and velocity limit).
  *
  * A failed or pending project can always be retried: each attempt
  * requests a fresh code. Only an awarded project is locked (409).
@@ -52,7 +55,9 @@ import { formatPhotoHashes, isDuplicatePhoto, isValidDhash, parsePhotoHashes } f
 import { serverDhash } from '@/lib/verify/server-photo-hash';
 import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { diyPointsForScan } from '@/lib/emission-factors';
+import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { createHash } from 'node:crypto';
+import { warnMissingMigration } from '@/lib/migration-status';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -206,10 +211,9 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // stripped (unsupported type, corrupt container) is
     // rejected rather than sent unstripped. The exact-bytes
     // SHA-256 below stays on the submitted bytes. Caveat: the
-    // EXIF orientation tag goes with the metadata and pixels
-    // are not rotated, so a small photo that relied on it can
-    // be read rotated (see lib/image-metadata.ts); the dHash
-    // below reads orientation from the original before this.
+    // EXIF orientation survives as a minimal orientation-only
+    // block (see lib/image-metadata.ts); the dHash below reads
+    // orientation from the original bytes either way.
     const bytes = await imageFile.arrayBuffer();
     const sanitized = sanitizeImageBytes(new Uint8Array(bytes));
     if (!sanitized) {
@@ -229,8 +233,45 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const scanPhoto = await downloadScanPhoto((scan as { image_url?: string | null }).image_url ?? null);
 
     // --- Feedback mode: match check only. No points, no History
-    // row, no attempt spent, no code needed. ---
+    // row, no code needed — but the AI call is quota-claimed
+    // under its own kind, so feedback cannot be scripted into
+    // unlimited Gemini/Groq calls and never spends a
+    // points-verification attempt. ---
     if (feedbackOnly) {
+      const feedbackCap = isAnonymous ? 10 : 30;
+      const feedbackCapMessage = isAnonymous
+        ? 'Daily feedback-check limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
+        : 'Daily feedback-check limit reached (30). Try again tomorrow.';
+      if (await overAttemptCap(userId, 'verify_feedback', null, null, feedbackCap)) {
+        return NextResponse.json({ success: false, error: feedbackCapMessage }, { status: 429 });
+      }
+      if (isAnonymous && (await guestPoolUsed()) >= GUEST_DAILY_POOL) {
+        return NextResponse.json(
+          { success: false, error: await guestPoolMessage() },
+          { status: 429 },
+        );
+      }
+      if (await aiVelocityExceeded(userId)) {
+        return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
+      }
+      const feedbackClaim = await claimAttemptWithId(
+        userId, 'verify_feedback', null, null, feedbackCap, isAnonymous,
+      );
+      if (feedbackClaim.overCap) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: feedbackClaim.reason === 'global'
+              ? GLOBAL_AI_MESSAGE
+              : feedbackClaim.reason === 'pool'
+                ? await guestPoolMessage()
+                : feedbackClaim.reason === 'velocity'
+                  ? AI_VELOCITY_MESSAGE
+                  : feedbackCapMessage,
+          },
+          { status: 429 },
+        );
+      }
       const verdict = await runMatchCheck(base64Image, packagingType, projectTitle, scanPhoto);
       if (!verdict) {
         return NextResponse.json({
@@ -360,6 +401,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const factorBasis = diyPointsForScan(
       (scan as { materials?: string[] | null }).materials,
       serverPackagingType,
+      correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
     );
 
     // Duplicate-photo guard: one awarded photo cannot earn
@@ -372,33 +414,49 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // diy_completed rows are compared, so retrying the same
     // project after a failed or inconclusive attempt is never
     // blocked. Checked before the cap and AI work, like the
-    // already-verified 409 above, so it burns no attempt. Until
-    // the verify_photo_hash column exists the query errors and
-    // the check is skipped.
+    // already-verified 409 above, so it burns no attempt. Every
+    // awarded row is compared, paged 500 at a time with an early
+    // exit on a match — the old newest-200 window let a photo
+    // older than 200 awards earn points again. Until the
+    // verify_photo_hash column exists the first page errors, the
+    // check is skipped, and a migration warning is logged (not
+    // silent); the DB unique index in docs/security-privacy.sql
+    // backstops exact-hash races once it runs.
     const photoHashes = {
       dhash:
         serverDhash(new Uint8Array(bytes)) ??
         (isValidDhash(formData.get('photoHash')) ? (formData.get('photoHash') as string) : null),
       sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
     };
-    const { data: awardedRows, error: awardedError } = await serverDb
-      .from('user_actions')
-      .select('verify_photo_hash')
-      .eq('user_id', userId)
-      .eq('action_type', 'diy_completed')
-      .not('verify_photo_hash', 'is', null)
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (!awardedError && Array.isArray(awardedRows)) {
-      const duplicate = awardedRows.some((row) =>
+    const DUPLICATE_PAGE = 500;
+    let duplicate = false;
+    for (let from = 0; !duplicate; from += DUPLICATE_PAGE) {
+      const { data: awardedRows, error: awardedError } = await serverDb
+        .from('user_actions')
+        .select('verify_photo_hash')
+        .eq('user_id', userId)
+        .eq('action_type', 'diy_completed')
+        .not('verify_photo_hash', 'is', null)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + DUPLICATE_PAGE - 1);
+      if (awardedError || !Array.isArray(awardedRows)) {
+        warnMissingMigration(
+          'user_actions.verify_photo_hash',
+          `duplicate-photo check skipped (${awardedError?.message || 'no rows returned'}); run docs/security-privacy.sql`,
+        );
+        break;
+      }
+      duplicate = awardedRows.some((row) =>
         isDuplicatePhoto(photoHashes, parsePhotoHashes((row as { verify_photo_hash?: unknown }).verify_photo_hash)),
       );
-      if (duplicate) {
-        return NextResponse.json(
-          { error: 'This photo looks like a project you already earned points for. Photograph a new project with its fresh code.' },
-          { status: 409 },
-        );
-      }
+      if (awardedRows.length < DUPLICATE_PAGE) break;
+    }
+    if (duplicate) {
+      return NextResponse.json(
+        { error: 'This photo looks like a project you already earned points for. Photograph a new project with its fresh code.' },
+        { status: 409 },
+      );
     }
 
     // Debug logging
@@ -592,6 +650,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       }
     }
     recordAiMetric('verify', actionType, { unavailable: verificationUnavailable });
+    let duplicateRace = false;
     let saved = true;
     let saveError: string | null = null;
     try {
@@ -647,14 +706,30 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       // unavailable — both are diy_pending.
       const withOutcome = withVerifyOutcome(withPhotoHash, classification);
       const attempts: Array<Record<string, unknown>> = [withOutcome, withPhotoHash, withVerdict, withFeedback, baseAction];
-      let insertError: { message?: string } | null = null;
+      let insertError: { message?: string; code?: string } | null = null;
       for (const row of attempts) {
         insertError = (await serverDb.from('user_actions').insert([row])).error;
         if (!insertError) break;
+        // A unique-index hit (one completed row per user+scan, or
+        // one awarded row per user+photo-hash once
+        // docs/security-privacy.sql runs) means a concurrent or
+        // repeated submission already awarded this — answer 409
+        // below instead of a generic save failure. Never fall
+        // through to a lower tier: that would insert the very
+        // duplicate the index just refused.
+        if (insertError.code === '23505' || /duplicate key|unique constraint/i.test(insertError.message || '')) {
+          duplicateRace = true;
+          break;
+        }
         // Only fall back a tier when the failure is a missing
         // column; any other error (constraint, RLS, network) stops
-        // here so a real problem is reported, not hidden.
+        // here so a real problem is reported, not hidden. A
+        // missing-column tier drop is a missing migration: warn.
         if (!/column/i.test(insertError.message || '')) break;
+        warnMissingMigration(
+          'user_actions.verify_columns',
+          `verify insert fell back a tier (${insertError.message}); run docs/ops-persistence.sql and docs/security-privacy.sql`,
+        );
       }
       if (insertError) {
         saved = false;
@@ -665,6 +740,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       saved = false;
       saveError = 'Your project could not be saved to History. Please try again.';
       console.error('Failed to save action:', dbErr);
+    }
+
+    if (duplicateRace) {
+      return NextResponse.json(
+        { error: 'Already verified. Points awarded.' },
+        { status: 409 },
+      );
     }
 
     // No score column is updated here: scores are derived from the

@@ -5,7 +5,19 @@
  * keeps it. Photos are stored privately and served through the
  * app only (see the scan page's privacy note); profile photos
  * are visible on the leaderboard.
+ *
+ * Contact: NEXT_PUBLIC_PRIVACY_EMAIL, when set to a valid
+ * address, is shown as the private contact for privacy
+ * questions (data requests should not need a public GitHub
+ * issue). It is a NEXT_PUBLIC_ value — public by design — so
+ * only set an address meant to be published. Unset/invalid:
+ * the GitHub issues link below is the contact, as before.
  */
+
+const PRIVACY_EMAIL = (() => {
+  const raw = (process.env.NEXT_PUBLIC_PRIVACY_EMAIL || '').trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) ? raw : null;
+})();
 
 export default function PrivacyPage() {
   return (
@@ -95,12 +107,26 @@ export default function PrivacyPage() {
         <h2 className="text-base font-semibold text-gray-900">Your choices</h2>
         <p>
           You can use EcoVate as a guest without signing in, pick a
-          leaderboard name or use none, and change or remove your
+          leaderboard name or use none, hide your name and score
+          from the leaderboard, and change or remove your
           profile photo from the menu in the top-right corner.
         </p>
         <h2 className="text-base font-semibold text-gray-900">Contact</h2>
+        {PRIVACY_EMAIL && (
+          <p>
+            For privacy questions or requests about your data, email{' '}
+            <a
+              href={`mailto:${PRIVACY_EMAIL}`}
+              className="text-green-700 hover:text-green-700 underline"
+            >
+              {PRIVACY_EMAIL}
+            </a>
+            .
+          </p>
+        )}
         <p>
-          Questions? Open an issue on the project&apos;s GitHub repository:{' '}
+          {PRIVACY_EMAIL ? 'Other questions? ' : 'Questions? '}
+          Open an issue on the project&apos;s GitHub repository:{' '}
           <a
             href="https://github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/issues"
             className="text-green-700 hover:text-green-700 underline"

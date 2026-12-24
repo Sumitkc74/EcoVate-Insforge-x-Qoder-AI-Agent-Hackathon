@@ -28,12 +28,12 @@
 // package; instead the container formats are rewritten in pure TS:
 // JPEG APP1/APP13/COM segments dropped, PNG ancillary chunks
 // dropped, WebP EXIF/XMP chunks dropped. Pixel data is copied
-// byte-for-byte — no re-encode, no quality loss. One caveat: the
-// EXIF orientation tag goes with the rest, so a small photo that
+// byte-for-byte — no re-encode, no quality loss. The one piece
+// of EXIF kept is the orientation tag, rewritten as a minimal
+// orientation-only EXIF block (see below): a small photo that
 // relied on it (the client downscaler returns photos already
-// <=1024px unchanged, EXIF and all) can display rotated. Baking
-// orientation in would need a real decode/re-encode (sharp as a
-// declared dependency) — see docs/security-notes.md.
+// <=1024px unchanged, EXIF and all) still displays upright,
+// while GPS/device/timestamp tags are dropped with the rest.
 // ---------------------------------------------------------------------
 
 export type DetectedImageType = 'image/jpeg' | 'image/png' | 'image/webp';
@@ -69,15 +69,59 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+// Minimal orientation-only EXIF: a TIFF block whose IFD0 holds
+// exactly one entry, Orientation (0x0112). Everything else the
+// original EXIF carried (GPS, device serials, timestamps,
+// thumbnails) is gone. Keeping just this tag means sanitized
+// photos still display upright without a decode/re-encode.
+export function minimalExifTiff(orientation: number): Uint8Array {
+  const tiff = new Uint8Array(26);
+  const view = new DataView(tiff.buffer);
+  tiff[0] = 0x49; tiff[1] = 0x49; // "II" little-endian
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true); // IFD0 at offset 8
+  view.setUint16(8, 1, true); // one entry
+  view.setUint16(10, 0x0112, true); // Orientation
+  view.setUint16(12, 3, true); // SHORT
+  view.setUint32(14, 1, true); // count 1
+  view.setUint16(18, orientation, true); // value
+  view.setUint32(22, 0, true); // no next IFD
+  return tiff;
+}
+
+function minimalExifApp1(orientation: number): Uint8Array {
+  const tiff = minimalExifTiff(orientation);
+  const payloadLength = 6 + tiff.length; // "Exif\0\0" + TIFF
+  const segment = new Uint8Array(4 + payloadLength);
+  segment[0] = 0xff; segment[1] = 0xe1;
+  const segLength = payloadLength + 2; // includes its own 2 bytes
+  segment[2] = (segLength >> 8) & 0xff; segment[3] = segLength & 0xff;
+  segment.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 4);
+  segment.set(tiff, 10);
+  return segment;
+}
+
+// Orientation from a raw EXIF payload (TIFF, optionally prefixed
+// with "Exif\0\0" as in JPEG APP1 / some WebP EXIF chunks).
+export function exifOrientationFromPayload(payload: Uint8Array): number | null {
+  const hasHeader = payload.length >= 6 &&
+    payload[0] === 0x45 && payload[1] === 0x78 && payload[2] === 0x69 &&
+    payload[3] === 0x66 && payload[4] === 0 && payload[5] === 0;
+  return parseTiffOrientation(hasHeader ? payload.subarray(6) : payload);
+}
+
 // JPEG: walk the marker segments up to SOS (start of scan); the
 // entropy-coded data after SOS is copied verbatim. APP1 carries
 // EXIF and XMP, APP13 carries Photoshop IRB (which can embed
-// EXIF/IPTC), COM is a free-text comment — all three are dropped.
+// EXIF/IPTC), COM is a free-text comment — all three are dropped,
+// except that an EXIF APP1 with an orientation tag is replaced
+// in place by a minimal orientation-only APP1 (first one wins).
 // Everything else (quantization/Huffman tables, frame headers,
 // JFIF APP0, restart markers) is kept as-is.
 export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
   if (detectImageType(bytes) !== 'image/jpeg') throw new Error('Not a JPEG photo');
   const parts: Uint8Array[] = [bytes.subarray(0, 2)]; // SOI
+  let orientationKept = false;
   let i = 2;
   while (i < bytes.length) {
     if (bytes[i] !== 0xff) throw new Error('Corrupt JPEG photo');
@@ -121,22 +165,60 @@ export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
       throw new Error('Corrupt JPEG photo');
     }
     const isMetadata = marker === 0xe1 || marker === 0xed || marker === 0xfe;
-    if (!isMetadata) parts.push(bytes.subarray(i, j + 1 + segLength));
+    if (!isMetadata) {
+      parts.push(bytes.subarray(i, j + 1 + segLength));
+    } else if (marker === 0xe1 && !orientationKept) {
+      // EXIF APP1: keep only the orientation, as a fresh minimal
+      // block — never copy any original EXIF bytes through. An
+      // XMP APP1 has no EXIF header and yields no orientation.
+      const orientation = exifOrientationFromPayload(bytes.subarray(j + 3, j + 1 + segLength));
+      if (orientation !== null && orientation !== 1) {
+        parts.push(minimalExifApp1(orientation));
+        orientationKept = true;
+      }
+    }
     i = j + 1 + segLength;
   }
   throw new Error('Corrupt JPEG photo'); // no SOS/EOI found
 }
 
 // PNG: keep only the chunks needed to render — IHDR, PLTE, tRNS,
-// IDAT, IEND. Everything else (eXIf, tEXt/iTXt/zTXt, tIME, iCCP,
-// gAMA, ...) is ancillary metadata and is dropped. CRCs stay valid
-// because kept chunks are copied byte-for-byte.
+// IDAT, IEND. Everything else (tEXt/iTXt/zTXt, tIME, iCCP, gAMA,
+// ...) is ancillary metadata and is dropped. An eXIf chunk is
+// replaced by a minimal orientation-only eXIf (fresh CRC) when
+// it carries a non-default orientation. Other kept chunks are
+// copied byte-for-byte, so their CRCs stay valid.
 const PNG_KEEP_CHUNKS = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND']);
+
+// PNG chunk CRC-32 (type + data), needed for the rewritten eXIf.
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length);
+  for (let k = 0; k < 4; k++) out[4 + k] = type.charCodeAt(k);
+  out.set(data, 8);
+  let crc = 0xffffffff;
+  for (let k = 4; k < 8 + data.length; k++) {
+    crc = CRC_TABLE[(crc ^ out[k]) & 0xff] ^ (crc >>> 8);
+  }
+  view.setUint32(8 + data.length, (crc ^ 0xffffffff) >>> 0);
+  return out;
+}
 export function stripPngMetadata(bytes: Uint8Array): Uint8Array {
   if (detectImageType(bytes) !== 'image/png') throw new Error('Not a PNG photo');
   const parts: Uint8Array[] = [bytes.subarray(0, 8)];
   let i = 8;
   let sawIend = false;
+  let orientationKept = false;
   while (i < bytes.length) {
     if (i + 8 > bytes.length) throw new Error('Corrupt PNG photo');
     const length =
@@ -144,7 +226,15 @@ export function stripPngMetadata(bytes: Uint8Array): Uint8Array {
     const type = String.fromCharCode(bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]);
     const chunkEnd = i + 8 + length + 4; // length + type + data + CRC
     if (chunkEnd > bytes.length) throw new Error('Corrupt PNG photo');
-    if (PNG_KEEP_CHUNKS.has(type)) parts.push(bytes.subarray(i, chunkEnd));
+    if (PNG_KEEP_CHUNKS.has(type)) {
+      parts.push(bytes.subarray(i, chunkEnd));
+    } else if (type === 'eXIf' && !orientationKept) {
+      const orientation = exifOrientationFromPayload(bytes.subarray(i + 8, i + 8 + length));
+      if (orientation !== null && orientation !== 1) {
+        parts.push(pngChunk('eXIf', minimalExifTiff(orientation)));
+        orientationKept = true;
+      }
+    }
     i = chunkEnd;
     if (type === 'IEND') {
       sawIend = true;
@@ -156,13 +246,15 @@ export function stripPngMetadata(bytes: Uint8Array): Uint8Array {
 }
 
 // WebP: RIFF container of FourCC chunks (padded to even sizes).
-// Drop the EXIF and XMP chunks, clear their VP8X feature flags so
-// decoders do not expect chunks that are no longer there, and
-// rewrite the RIFF size. ICCP is kept (colour profile, not
-// personal metadata).
+// Drop the XMP chunk and replace EXIF with a minimal
+// orientation-only EXIF chunk (or drop it when there is no
+// non-default orientation), clear the VP8X feature flags for
+// whichever chunks are gone, and rewrite the RIFF size. ICCP is
+// kept (colour profile, not personal metadata).
 export function stripWebpMetadata(bytes: Uint8Array): Uint8Array {
   if (detectImageType(bytes) !== 'image/webp') throw new Error('Not a WebP photo');
   const parts: Uint8Array[] = [];
+  let orientationKept = false;
   let i = 12;
   while (i < bytes.length) {
     if (i + 8 > bytes.length) throw new Error('Corrupt WebP photo');
@@ -171,14 +263,31 @@ export function stripWebpMetadata(bytes: Uint8Array): Uint8Array {
       bytes[i + 4] + (bytes[i + 5] << 8) + (bytes[i + 6] << 16) + bytes[i + 7] * 0x1000000;
     const chunkEnd = i + 8 + length + (length % 2);
     if (chunkEnd > bytes.length) throw new Error('Corrupt WebP photo');
-    if (type !== 'EXIF' && type !== 'XMP ') {
-      const chunk = bytes.slice(i, chunkEnd); // copy: VP8X flags may be edited
-      if (type === 'VP8X' && length >= 1) {
-        chunk[8] &= ~(0x08 | 0x04); // clear EXIF + XMP feature bits
+    if (type === 'EXIF' && !orientationKept) {
+      const orientation = exifOrientationFromPayload(bytes.subarray(i + 8, i + 8 + length));
+      if (orientation !== null && orientation !== 1) {
+        const tiff = minimalExifTiff(orientation);
+        const chunk = new Uint8Array(8 + tiff.length + (tiff.length % 2));
+        chunk.set([0x45, 0x58, 0x49, 0x46], 0); // "EXIF"
+        new DataView(chunk.buffer).setUint32(4, tiff.length, true);
+        chunk.set(tiff, 8);
+        parts.push(chunk);
+        orientationKept = true;
       }
+    } else if (type !== 'EXIF' && type !== 'XMP ') {
+      const chunk = bytes.slice(i, chunkEnd); // copy: VP8X flags may be edited
       parts.push(chunk);
     }
     i = chunkEnd;
+  }
+  // Clear VP8X feature bits for chunks that are no longer there:
+  // XMP (0x04) always, EXIF (0x08) unless the minimal
+  // orientation-only chunk was kept.
+  for (const part of parts) {
+    if (part.length >= 9 && String.fromCharCode(part[0], part[1], part[2], part[3]) === 'VP8X') {
+      part[8] &= ~0x04;
+      if (!orientationKept) part[8] &= ~0x08;
+    }
   }
   const body = concatBytes(parts);
   const out = new Uint8Array(12 + body.length);
@@ -211,13 +320,13 @@ export function stripImageMetadata(bytes: Uint8Array, type: DetectedImageType): 
 // providers and out of storage. Pixel data is copied
 // byte-for-byte; only metadata segments/chunks are dropped.
 //
-// Orientation caveat: the EXIF orientation tag is dropped with
-// the rest and pixels are not rotated, so a photo that relied
-// on it (the client downscaler returns photos already <=1024px
-// unchanged, EXIF and all) can reach the AI — or display —
-// rotated. Baking orientation in would need a decode/re-encode
-// step; until then this trades a possible rotated read for
-// never leaking location metadata.
+// Orientation: pixels are not rotated, but a non-default EXIF
+// orientation tag is preserved as a minimal orientation-only
+// block (JPEG APP1 / PNG eXIf / WebP EXIF), so viewers and
+// providers that honour it still show the photo upright. A
+// provider that ignores the tag can still read it rotated —
+// baking orientation into pixels would need a decode/re-encode
+// step — but location/device metadata never survives.
 // ---------------------------------------------------------------------
 
 export interface SanitizedImage {

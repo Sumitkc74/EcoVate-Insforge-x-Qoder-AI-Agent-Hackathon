@@ -120,9 +120,10 @@ All routes are under `src/app/api`. Unless noted, callers authenticate with a Su
 | `/api/verify/challenge` | POST | Issue the one-time handwritten code for a verification attempt |
 | `/api/verify` | POST | Verify a finished project photo (points mode with code, or feedback-only) |
 | `/api/actions` | POST | Log a chosen DIY idea so it can be resumed from dashboard/History |
-| `/api/dashboard` | GET, POST | Profile, impact stats, and recent activity |
+| `/api/dashboard` | GET, POST | Profile, analytics (RPC with row-paging fallback), server allowances, recent activity |
+| `/api/scan-corrections` | POST | Persist validated corrected weight/material split; recalculates footprint + points basis (preview-only until docs/analytics.sql runs) |
 | `/api/history` | GET, DELETE | Paged scans and actions; delete a scan or project |
-| `/api/leaderboard` | GET | Top 20 users by score (database RPC with fallback); only scores above 0 |
+| `/api/leaderboard` | GET | Top 20 by score; `?period=week\|month` for rolling 7/30-day boards from user_actions dates (RPC with fallback); only scores above 0 |
 | `/api/profile` | GET, PATCH | Own leaderboard display name and avatar |
 | `/api/supplies` | GET, POST | Supplies the user already owns, for idea filtering |
 | `/api/project-checklist` | GET, POST | Step checklist for a chosen project, synced across devices |

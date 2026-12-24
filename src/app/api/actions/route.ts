@@ -17,6 +17,7 @@ import {
   handleRouteError,
 } from '@/lib/auth/server-auth';
 import { diyPointsForScan } from '@/lib/emission-factors';
+import { correctionFromScanRow } from '@/lib/scan-corrections';
 
 export async function POST(request: NextRequest) {
   try {
@@ -105,12 +106,47 @@ export async function POST(request: NextRequest) {
       serverPackagingType =
         (scannedAction as { packaging_type?: string | null } | null)?.packaging_type || null;
     }
+    // Upcycle basis (not recycling): a validated stored
+    // correction overrides the assumed weight/split.
     const factorBasis = diyPointsForScan(
       (scan as { materials?: string[] | null }).materials,
       serverPackagingType || (typeof packagingType === 'string' ? packagingType : null),
+      correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
     );
     if (factorBasis.saving) {
       insertRow.estimated_co2_saved = Math.round(factorBasis.saving.central * 10000) / 10000;
+    }
+
+    // Double-count guard: re-selecting the same project for
+    // the same scan while that choice is still live returns
+    // the existing row instead of stacking another
+    // diy_selected (each carrying an estimated saving) that a
+    // total could count twice. A newer completion/failure for
+    // the scan ends the live choice, so re-choosing after one
+    // inserts normally.
+    if (typeof projectTitle === 'string' && projectTitle) {
+      const { data: prior } = await serverDb
+        .from('user_actions')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .in('action_type', ['diy_selected', 'diy_completed', 'diy_pending', 'diy_failed'])
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+      const priorRow = prior as { action_type?: string; project_title?: string | null } | null;
+      if (
+        priorRow?.action_type === 'diy_selected' &&
+        priorRow.project_title === projectTitle
+      ) {
+        return NextResponse.json({
+          success: true,
+          action: prior,
+          duplicate: true,
+          factorSavingKg: factorBasis.saving?.central ?? null,
+          pointsIfVerified: factorBasis.points,
+        });
+      }
     }
 
     let { data, error } = await serverDb.from('user_actions').insert([insertRow]).select().single();

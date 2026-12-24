@@ -12,9 +12,16 @@
  * route prefers this hash and falls back to the client's only
  * when the server cannot decode:
  *
- * - WebP has no pure-JS decoder here, so WebP submissions keep
- *   the client-advisory hash (exact-bytes SHA-256 still applies
- *   server-side either way).
+ * - WebP has no pure-JS decoder in the declared dependencies
+ *   (jpeg-js/pngjs only; sharp arrives transitively via Next
+ *   and is not imported, and the usual WebP decoders are WASM,
+ *   not pure JS), so WebP submissions keep the client-advisory
+ *   hash. Exact-bytes SHA-256 still applies server-side either
+ *   way, and the challenge code remains the fraud defence; a
+ *   modified client can only weaken the near-duplicate check
+ *   for its own WebP uploads. Closing this needs a dependency
+ *   decision (declared sharp, or a WASM WebP decoder) — see
+ *   docs/security-notes.md.
  * - Corrupt/truncated images, and images over the pixel cap
  *   below, return null rather than throwing into the verify
  *   flow; the upload/storage validation rejects truly broken

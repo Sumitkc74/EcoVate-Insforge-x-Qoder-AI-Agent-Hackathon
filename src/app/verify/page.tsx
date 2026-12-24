@@ -31,7 +31,7 @@ import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams } from '@/lib/diy-filters';
-import { diyPointsForFactorSaving, estimateAvoidedCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, estimateUpcycleCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
 import { dhashFromGrayscale } from '@/lib/verify/photo-hash';
 
 // Perceptual hash of the chosen photo, computed here because
@@ -288,7 +288,7 @@ function VerifyContent() {
         const found = ((result.diyIdeas || []) as DIYIdea[]).find((d) => d.title === projectTitle);
         if (found) setPhotoTips((found.photo_tips || []).filter((t) => typeof t === 'string' && t.trim() !== ''));
         setFactorSaving(
-          estimateAvoidedCo2e(
+          estimateUpcycleCo2e(
             result.research?.material_breakdown || [],
             result.research?.estimated_weight_kg,
           ),

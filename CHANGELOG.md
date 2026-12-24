@@ -5,6 +5,26 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Landing: sample text no longer shows literal `\u2014` escapes,
+  the sample recyclability score uses the same 0–100% scale as
+  results/history, and the guest/Google buttons open the matching
+  login mode (`/login?mode=guest` / `?mode=google`).
+- Keyboard/accessibility: arrow/Home/End keys on landing and
+  results tabs (roving tabindex), visible focus ring, reduced
+  motion honoured, recyclability bar exposed as a meter.
+- DIY safety warnings (text) on the results selection and the
+  project page, matched to the idea's actual hazards.
+- Recycle tab: contamination and mixed-material guidance, plus
+  King County and Portland rule panels curated from the official
+  guides (source + checked date shown, name match only).
+- Tests/ops: e2e for mocked results, barcode failure, login
+  modes, keyboard tabs, and a11y basics; lint added to CI;
+  coverage snapshot published to `docs/coverage.md`;
+  `supabase/migrations/` consolidates all SQL with a drift-check
+  script; cache-hit and provider-cost fields in AI metrics;
+  uptime, backup-restore (dry), load-test (dry), and limitations
+  docs (`docs/ops-monitoring.md`, `docs/limitations.md`).
+
 - Landing page: the example scan is now three switchable samples
   (bottle, cardboard box, aluminium can). Still static examples —
   no AI is run.

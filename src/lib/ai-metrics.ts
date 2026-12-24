@@ -26,6 +26,12 @@ export interface AiMetricRow {
   latency_ms?: number | null;
   unavailable?: boolean | null;
   created_at?: string | null;
+  // Optional, log-line / caller supplied: a served-from-cache
+  // result and the estimated provider cost of the call in USD.
+  // Neither is a DB column yet (see docs/ops-monitoring.md), so
+  // DB rows simply omit them and the summary reports what it saw.
+  cache_hit?: boolean | null;
+  cost_usd?: number | null;
 }
 
 const DB_RETRY_AFTER_MS = 10 * 60 * 1000;
@@ -43,7 +49,7 @@ export function aiMetricRow(
   route: string,
   outcome: string,
   extra: Record<string, unknown> = {},
-): Required<Omit<AiMetricRow, 'created_at'>> {
+): Required<Omit<AiMetricRow, 'created_at' | 'cache_hit' | 'cost_usd'>> {
   const latency = Number(extra.latencyMs);
   return {
     route: clean(route) || 'unknown',
@@ -99,12 +105,22 @@ export interface AiMetricSummary {
   byRoute: Record<string, { total: number; outcomes: Record<string, number>; unavailable: number }>;
   byProvider: Record<string, number>;
   latencyMs: { n: number; avg: number | null; p50: number | null; p95: number | null };
+  // Cache: hits are rows flagged cache_hit or outcome 'cache_hit';
+  // rate is hits / total (null when there are no rows).
+  cache: { hits: number; rate: number | null };
+  // Estimated provider spend from rows that carried a cost.
+  // Rows without a cost are counted in `uncosted`, never assumed 0.
+  costUsd: { total: number; costed: number; uncosted: number; byProvider: Record<string, number> };
 }
 
 export function summarizeAiMetrics(rows: AiMetricRow[]): AiMetricSummary {
   const byRoute: AiMetricSummary['byRoute'] = {};
   const byProvider: Record<string, number> = {};
   const latencies: number[] = [];
+  let cacheHits = 0;
+  let costTotal = 0;
+  let costed = 0;
+  const costByProvider: Record<string, number> = {};
   for (const row of rows) {
     const route = byRoute[row.route] ?? { total: 0, outcomes: {}, unavailable: 0 };
     route.total += 1;
@@ -114,6 +130,13 @@ export function summarizeAiMetrics(rows: AiMetricRow[]): AiMetricSummary {
     if (row.provider) byProvider[row.provider] = (byProvider[row.provider] || 0) + 1;
     if (typeof row.latency_ms === 'number' && Number.isFinite(row.latency_ms)) {
       latencies.push(row.latency_ms);
+    }
+    if (row.cache_hit === true || row.outcome === 'cache_hit') cacheHits += 1;
+    if (typeof row.cost_usd === 'number' && Number.isFinite(row.cost_usd) && row.cost_usd >= 0) {
+      costed += 1;
+      costTotal += row.cost_usd;
+      const key = row.provider || 'unknown';
+      costByProvider[key] = Math.round(((costByProvider[key] || 0) + row.cost_usd) * 1e6) / 1e6;
     }
   }
   latencies.sort((a, b) => a - b);
@@ -129,5 +152,46 @@ export function summarizeAiMetrics(rows: AiMetricRow[]): AiMetricSummary {
       p50: percentile(latencies, 50),
       p95: percentile(latencies, 95),
     },
+    cache: {
+      hits: cacheHits,
+      rate: rows.length ? Math.round((cacheHits / rows.length) * 1000) / 1000 : null,
+    },
+    costUsd: {
+      total: Math.round(costTotal * 1e6) / 1e6,
+      costed,
+      uncosted: rows.length - costed,
+      byProvider: costByProvider,
+    },
   };
+}
+
+/**
+ * Estimated USD cost of one provider call from token counts and a
+ * caller-supplied price. Prices are NOT hard-coded here: provider
+ * pricing changes, so the caller passes the current per-1k-token
+ * rates it verified. Returns null when inputs are unusable, so a
+ * missing price is never recorded as a free call.
+ */
+export function estimateProviderCostUsd(input: {
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  inputUsdPer1k?: number | null;
+  outputUsdPer1k?: number | null;
+}): number | null {
+  const parts: [number | null | undefined, number | null | undefined][] = [
+    [input.inputTokens, input.inputUsdPer1k],
+    [input.outputTokens, input.outputUsdPer1k],
+  ];
+  let total = 0;
+  let any = false;
+  for (const [tokens, rate] of parts) {
+    if (tokens == null && rate == null) continue;
+    if (
+      typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0 ||
+      typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0
+    ) return null;
+    total += (tokens / 1000) * rate;
+    any = true;
+  }
+  return any ? Math.round(total * 1e6) / 1e6 : null;
 }

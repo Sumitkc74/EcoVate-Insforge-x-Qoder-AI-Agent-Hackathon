@@ -1,6 +1,6 @@
 # Security notes
 
-Last reviewed: December 22, 2026. This is a code/schema review of
+Last reviewed: December 24, 2026. This is a code/schema review of
 this repository — it records what the code does and the gaps found.
 It is **not** a live audit: the running Supabase project's actual
 policies, bucket settings, and GitHub repo settings cannot be
@@ -36,12 +36,14 @@ Exists (added Dec 22, 2026, `src/lib/data/storage.ts`):
 
 Gaps / caveats:
 
-- EXIF orientation is stripped with the rest. The client
-  downscaler returns photos already ≤1024px unchanged (EXIF
-  intact), so a small photo that relied on the orientation tag
-  can now display rotated. Fixing that properly needs a real
-  decode/re-encode with orientation baked in (sharp as a declared
-  dependency).
+- EXIF orientation is preserved (Dec 24, 2026): stripping
+  replaces the original EXIF with a minimal orientation-only
+  block (JPEG APP1 / PNG eXIf / WebP EXIF, fresh-written, no
+  original bytes copied), so a small photo that relied on the
+  tag still displays upright. Pixels are not rotated, so a
+  viewer/provider that ignores the tag can still read it
+  rotated; baking orientation in would need a decode/re-encode
+  (sharp as a declared dependency).
 - Stripping is container-level, not a re-encode: a malformed but
   parseable image body is stored as-is. The `/api/image` proxy
   serves it with an image `Content-Type` only, which bounds the
@@ -182,3 +184,59 @@ Input guard (added Dec 22, 2026, `src/lib/prompt-guard.ts`):
   settings, and/or add a scheduled `npm audit` workflow. Note
   the transitive sharp (via Next) is exactly the kind of
   dependency that only scanning would flag.
+
+## Quota, rate limits, and owner tokens (Dec 24, 2026)
+
+- Feedback-only verification (`feedbackOnly=true`) claims its
+  own `usage_attempts` kind, `verify_feedback` (30/day signed
+  in, 10/day guests), plus the shared guest pool, global AI
+  budget, and per-minute velocity limit. It never spends a
+  points-verification attempt. Until `docs/security-privacy.sql`
+  widens the kind CHECK, that cap is enforced in memory per
+  instance and a `[migration-missing]` warning is logged.
+- `GET /api/barcode` is rate limited per IP (30/minute) and per
+  instance (300/minute), in-memory soft brake
+  (`src/lib/rate-limit.ts`); it is unauthenticated and proxies
+  Open Food Facts.
+- Owner-only routes accept separate secrets per scope:
+  `BACKUP_TOKEN` (exports, alert test), `METRICS_TOKEN`
+  (`/api/metrics`), `BENCHMARK_TOKEN`
+  (`/api/benchmark/material`). A scope falls back to
+  `BACKUP_TOKEN` only while its own variable is unset; once
+  set, the backup token no longer opens that scope. Headers:
+  `X-Backup-Token` still works everywhere for compatibility;
+  `X-Metrics-Token` / `X-Benchmark-Token` are preferred.
+- No silent degrade: optional-migration fallbacks log
+  `[migration-missing]` warnings (once per instance per hour),
+  and owner-only `GET /api/metrics` lists each optional
+  object's status (`ok` / `missing` / `error`) with the SQL
+  file that creates it.
+
+## Leaderboard opt-out and duplicate photos (Dec 24, 2026)
+
+- `users.leaderboard_opt_out` (set via `PATCH /api/profile`,
+  echoed only when actually stored; `null` until the column
+  exists) removes the person from every leaderboard path: both
+  RPCs filter in SQL (`docs/leaderboard.sql`), the JS fallback
+  filters in `rankLeaderboard`, and the route re-checks the
+  users table after either RPC so an older deployed function
+  cannot leak an opted-out user. Any merged duplicate row
+  opting out hides the person. The board is cached 60s.
+- The duplicate-photo guard compares against **all** awarded
+  rows, paged 500 at a time (was newest 200), and
+  `docs/security-privacy.sql` adds a partial unique index on
+  `(user_id, verify_photo_hash)` for awarded rows as the
+  exact-hash race backstop (skipped with a NOTICE if historical
+  duplicates exist). Near-duplicate dHash matching stays
+  app-level.
+- WebP server dHash remains unavailable: no pure-JS WebP
+  decoder is in the declared dependencies (sharp is transitive
+  via Next and not imported; common WebP decoders are WASM).
+  WebP verify uploads keep the client-advisory dHash; the
+  server-side exact-bytes SHA-256 and the challenge code still
+  apply. Closing this needs a declared-dependency decision.
+- Privacy contact: `NEXT_PUBLIC_PRIVACY_EMAIL`, when set to a
+  valid address, is shown on `/privacy` for data requests
+  instead of forcing a public GitHub issue. It is public by
+  design (NEXT_PUBLIC_), so only publish an address meant for
+  that.

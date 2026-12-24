@@ -120,3 +120,29 @@ export function getRecyclingGuidance(materials: string[], packagingType?: string
   }
   return entries;
 }
+
+// Contamination and mixed-material guidance for the Recycle tab.
+// General wording only (no city rule is stated): what makes an
+// otherwise recyclable item a problem, and what to do when parts
+// cannot be separated. Local programs still decide.
+export const CONTAMINATION_GUIDANCE: string[] = [
+  'Empty it first: leftover food and liquid can spoil a whole load of paper and cardboard. A quick rinse and letting it dry is enough for most containers — it does not need to be spotless.',
+  'Greasy or food-soiled paper and cardboard usually cannot be recycled. If your program takes food scraps, soiled paper often belongs there instead; otherwise it is garbage.',
+  'Never bag recyclables unless your program says to: bags jam sorting equipment and bagged loads are often thrown away unopened.',
+  'Small loose parts (caps, lids, straws, cutlery) fall through sorting screens. Leave caps on bottles if your program allows it, and keep other small pieces out.',
+  'If packaging held chemicals, fuel, or medicine, do not recycle or reuse it — follow your local household hazardous waste guidance.',
+];
+
+export const MIXED_MATERIAL_GUIDANCE: string[] = [
+  'Separate what comes apart easily — for example a plastic cap, a paper sleeve, or a metal lid — and recycle each part by its own material where your program accepts it.',
+  'If layers are bonded together (lined cartons, foil-lined wrappers, plastic-coated paper), the item is judged as a whole: recycle it only if your program lists that exact item.',
+  'Labels usually do not need to come off bottles, jars, and cans unless your program says otherwise.',
+  'When you cannot tell what it is made of, check your local program list instead of guessing — a wrong item in the bin does more harm than the same item in the garbage.',
+];
+
+/** Both lists, with the mixed-material list only when relevant. */
+export function contaminationGuidance(materialCount: number): string[] {
+  return materialCount > 1
+    ? [...CONTAMINATION_GUIDANCE, ...MIXED_MATERIAL_GUIDANCE]
+    : CONTAMINATION_GUIDANCE;
+}

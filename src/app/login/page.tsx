@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { signInWithGoogle } from '@/lib/auth/auth';
 import { saveAnonSession, readApiJson } from '@/lib/auth/client-auth';
@@ -22,6 +22,19 @@ export default function LoginPage() {
   // guest — requires confirming 18 or older first.
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [guestResetAt, setGuestResetAt] = useState<string | null>(null);
+  // Landing links here with ?mode=guest or ?mode=google so the two
+  // buttons do not land on an identical screen: the chosen path is
+  // named at the top and keyboard focus starts at the age check,
+  // which both paths need first.
+  const [mode, setMode] = useState<'guest' | 'google' | null>(null);
+  const ageRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const value = new URLSearchParams(window.location.search).get('mode');
+    if (value === 'guest' || value === 'google') {
+      setMode(value);
+      ageRef.current?.focus();
+    }
+  }, []);
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
@@ -125,9 +138,16 @@ export default function LoginPage() {
           </div>
         </div>
 
+        {mode && (
+          <p className="mb-4 text-sm text-gray-700" role="status">
+            {mode === 'guest'
+              ? 'Continuing as a guest: confirm your age, then use the green button below.'
+              : 'Signing in with Google: confirm your age, then use the Google button below.'}
+          </p>
+        )}
         {/* Error Message */}
         {error && (
-          <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+          <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg" role="alert">
             <p className="text-sm text-red-600">{error}</p>
           </div>
         )}
@@ -135,6 +155,7 @@ export default function LoginPage() {
         {/* Age confirmation, required before either sign-in path */}
         <label className="flex items-start gap-2 mb-4 text-sm text-gray-700">
           <input
+            ref={ageRef}
             type="checkbox"
             checked={ageConfirmed}
             onChange={(e) => setAgeConfirmed(e.target.checked)}

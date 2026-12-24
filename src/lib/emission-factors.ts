@@ -54,6 +54,30 @@
  * value here supports more than two significant figures.
  */
 
+/** Publisher pages for the factor sets above (see methodology doc). */
+export const EMISSION_FACTOR_REFERENCES = [
+  {
+    label: 'US EPA Waste Reduction Model (WARM) v16 documentation (Dec 2023)',
+    url: 'https://www.epa.gov/system/files/documents/2023-12/warm-background_v16_dec.pdf',
+    covers: 'Recycling vs landfill factors',
+  },
+  {
+    label: 'US EPA Waste Reduction Model versions',
+    url: 'https://www.epa.gov/waste-reduction-model/versions-waste-reduction-model',
+    covers: 'WARM version history',
+  },
+  {
+    label: 'UK DESNZ/DEFRA greenhouse gas reporting conversion factors',
+    url: 'https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026',
+    covers: 'Production (material use) factors — publisher page for the current edition',
+  },
+  {
+    label: 'Circular Ecology Inventory of Carbon & Energy (ICE) database',
+    url: 'https://circularecology.com/embodied-carbon-footprint-database.html',
+    covers: 'Production range cross-checks (educational-use terms apply)',
+  },
+] as const;
+
 export interface EmissionFactor {
   /** Canonical material name, matching the research agent / recycling guidance keys. */
   material: string;
@@ -220,6 +244,50 @@ export function estimateAvoidedCo2e(
   return estimateWithFactor(breakdown, weightKg, (factor) => factor.avoidedVsLandfill);
 }
 
+/** Recycling route, named explicitly: avoided vs landfill (WARM). */
+export function estimateRecyclingCo2e(
+  breakdown: { material: string; percentage: number }[],
+  weightKg: number | null | undefined,
+): AvoidedEstimate | null {
+  return estimateAvoidedCo2e(breakdown, weightKg);
+}
+
+/**
+ * Upcycle (DIY reuse) route — a different quantity from
+ * recycling, and not a published factor. Reuse does not earn
+ * WARM's recycling credit (that credit is virgin production
+ * displaced by reprocessing). What reuse can avoid is (a)
+ * landfilling the item now, and (b) some production of a new
+ * item the project replaces — but displacement is unknown for
+ * any one project (a planter may replace a bought planter, or
+ * nothing). So this is a disclosed scenario range, per kg:
+ *   low     = landfill factor only (no displaced purchase);
+ *   central = landfill + 50% of the production central factor
+ *             (half-displacement assumption, stated wherever
+ *             the figure is shown — not a measurement);
+ *   high    = landfill + full production high factor
+ *             (full displacement of an equivalent new item).
+ * Added project materials are not counted (unknown), and the
+ * item may still be landfilled later, so even the low end is
+ * diversion/delay, not permanent avoidance. A scan counts
+ * toward ONE route only: recycling potential and upcycle
+ * potential for the same item must never be added together
+ * (see countVerifiedImpactOnce in lib/analytics.ts).
+ */
+export const UPCYCLE_DISPLACEMENT_CENTRAL = 0.5;
+export function estimateUpcycleCo2e(
+  breakdown: { material: string; percentage: number }[],
+  weightKg: number | null | undefined,
+): AvoidedEstimate | null {
+  return estimateWithFactor(breakdown, weightKg, (factor) => ({
+    low: factor.landfillKgCo2ePerKg,
+    central:
+      factor.landfillKgCo2ePerKg +
+      UPCYCLE_DISPLACEMENT_CENTRAL * factor.productionKgCo2ePerKg.central,
+    high: factor.landfillKgCo2ePerKg + factor.productionKgCo2ePerKg.high,
+  }));
+}
+
 /**
  * Production footprint of this item: sum over materials of
  * weight x share x production factor, same basis and same
@@ -290,20 +358,21 @@ export function formatCo2eRange(range: Co2eRange): string {
  * that invented the idea also set its reward (and a client
  * could inflate the stored number). Now the saving term comes
  * from this table: the scan's detected materials, the assumed
- * weight for its packaging type, and the avoided-vs-landfill
- * central factor — the same basis as the Impact tab's
- * recycling potential. The AI idea's own estimate is display
+ * (or user-corrected) weight, and the UPCYCLE central scenario
+ * (landfill + half-displaced production — see
+ * estimateUpcycleCo2e), deliberately separate from the Impact
+ * tab's recycling potential. The AI idea's own estimate is display
  * only and never an input here.
  *
- * The scan row stores materials but no weight or breakdown
- * (those are recomputed deterministically at read time, as
- * /api/diy-ideas already does), so the weight table below
- * mirrors `estimateWeight` in src/lib/agents/research-agent.ts
- * and the breakdown is its equal-weight split. Keep the two
- * weight tables in sync: if they drift, the points basis and
- * the displayed potential drift apart.
+ * The weight table below is the ONE source for assumed
+ * packaging weights: the research agent imports it, so the
+ * displayed potential and the points basis cannot drift.
+ * A user-corrected weight/proportions stored on the scan
+ * (see lib/scan-corrections.ts) overrides the assumed basis
+ * where callers pass it in.
  */
-const ASSUMED_WEIGHT_KG_BY_PACKAGING: Record<string, number> = {
+/** Assumed packaging weight (kg) by type — the single source. */
+export const ASSUMED_WEIGHT_KG_BY_PACKAGING: Record<string, number> = {
   bottle: 0.05,
   box: 0.1,
   bag: 0.02,
@@ -317,9 +386,8 @@ const ASSUMED_WEIGHT_KG_BY_PACKAGING: Record<string, number> = {
 /**
  * Assumed packaging weight (kg) by type, or null when there is
  * no packaging type to assume from. An unlisted type gets the
- * research agent's 50 g default, matching the displayed
- * potential; a missing type gets no weight, and therefore no
- * factor saving and base points only.
+ * 50 g default; a missing type gets no weight, and therefore
+ * no factor saving and base points only.
  */
 export function assumedWeightKg(packagingType: string | null | undefined): number | null {
   const key = (packagingType ?? '').trim().toLowerCase();
@@ -358,11 +426,35 @@ export function equalShareBreakdown(
  * award base points and show no saving figure, rather than
  * falling back to the AI idea's number.
  */
+export interface CorrectedBasis {
+  weightKg: number;
+  breakdown: { material: string; percentage: number }[];
+}
+
+/**
+ * Upcycle-basis saving for a scan (the DIY route — see
+ * estimateUpcycleCo2e; this is NOT the recycling figure).
+ * With a validated user correction, that weight/split is the
+ * basis; otherwise the assumed weight + equal split. The
+ * name is kept for existing callers (/api/verify, /api/actions).
+ */
 export function factorSavingForScan(
   materials: string[] | null | undefined,
   packagingType: string | null | undefined,
+  corrected?: CorrectedBasis | null,
 ): AvoidedEstimate | null {
-  return estimateAvoidedCo2e(equalShareBreakdown(materials), assumedWeightKg(packagingType));
+  if (corrected) return estimateUpcycleCo2e(corrected.breakdown, corrected.weightKg);
+  return estimateUpcycleCo2e(equalShareBreakdown(materials), assumedWeightKg(packagingType));
+}
+
+/** Recycling-basis potential for a scan (display only; never points). */
+export function recyclingPotentialForScan(
+  materials: string[] | null | undefined,
+  packagingType: string | null | undefined,
+  corrected?: CorrectedBasis | null,
+): AvoidedEstimate | null {
+  if (corrected) return estimateRecyclingCo2e(corrected.breakdown, corrected.weightKg);
+  return estimateRecyclingCo2e(equalShareBreakdown(materials), assumedWeightKg(packagingType));
 }
 
 /** Points every verified DIY project earns, factor saving or not. */
@@ -394,7 +486,8 @@ export function diyPointsForFactorSaving(savingKg: number | null | undefined): n
 export function diyPointsForScan(
   materials: string[] | null | undefined,
   packagingType: string | null | undefined,
+  corrected?: CorrectedBasis | null,
 ): { saving: AvoidedEstimate | null; points: number } {
-  const saving = factorSavingForScan(materials, packagingType);
+  const saving = factorSavingForScan(materials, packagingType, corrected);
   return { saving, points: diyPointsForFactorSaving(saving?.central) };
 }

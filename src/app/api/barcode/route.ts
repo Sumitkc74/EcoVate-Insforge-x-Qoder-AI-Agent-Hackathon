@@ -12,15 +12,36 @@
  * Open Food Facts does not know come back blank. Nothing is
  * saved and no scan is started here; the scan page shows the
  * hints for the user to check and edit.
+ *
+ * Rate limited: this route is unauthenticated and proxies a
+ * third party, so one source gets 30 lookups/minute and one
+ * instance serves at most 300/minute (in-memory soft brake —
+ * see lib/rate-limit.ts). Repeat lookups are also edge-cached
+ * below, so normal use never approaches either bound.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { mapOpenFoodFactsProduct, normalizeBarcode } from '@/lib/barcode';
+import { SlidingWindowRateLimiter, clientIpFromHeaders } from '@/lib/rate-limit';
+
+const perIpLimiter = new SlidingWindowRateLimiter(30, 60_000);
+const globalLimiter = new SlidingWindowRateLimiter(300, 60_000);
 
 const OFF_FIELDS =
   'product_name,product_name_en,brands,packaging,packaging_tags,packaging_text_en,packagings';
 
 export async function GET(request: NextRequest) {
+  // Count every request, valid code or not: probing with junk
+  // codes must not be cheaper than real lookups.
+  const perIp = perIpLimiter.check(clientIpFromHeaders(request.headers));
+  const global = perIp.allowed ? globalLimiter.check('barcode') : perIp;
+  if (!perIp.allowed || !global.allowed) {
+    const retryAfter = Math.max(perIp.retryAfterSeconds, global.retryAfterSeconds);
+    return NextResponse.json(
+      { success: false, error: 'Too many barcode lookups. Wait a minute and try again, or enter the details yourself.' },
+      { status: 429, headers: { 'Retry-After': String(retryAfter), 'Cache-Control': 'no-store' } },
+    );
+  }
   const code = normalizeBarcode(request.nextUrl.searchParams.get('code') ?? '');
   if (!code) {
     return NextResponse.json(

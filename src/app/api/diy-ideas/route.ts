@@ -27,6 +27,7 @@ import { sanitizeImageBytes } from '@/lib/image-metadata';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
+import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
 import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips, type DiyInFlightMap } from '@/lib/diy-inflight';
@@ -339,13 +340,18 @@ async function getDiyIdeas(
     // so the recomputed figures match the ones the scan computed.
     // A failed recompute just means the return trip falls back to
     // the old behaviour (empty breakdown, generic estimate note).
-    const { result: research } = await runResearchAgent(scan.materials || [], packagingType);
+    const corrected = correctionFromScanRow(scan);
+    const { result: research } = await runResearchAgent(scan.materials || [], packagingType, {
+      corrected,
+    });
     const researchJson = research
       ? {
           carbon_footprint_kg: research.carbon_footprint_kg,
           recyclability_score: research.recyclability_score,
           material_breakdown: research.material_breakdown,
           estimated_weight_kg: research.estimated_weight_kg,
+          corrected_weight_kg: corrected?.weightKg ?? null,
+          corrected_material_breakdown: corrected?.breakdown ?? null,
         }
       : null;
 

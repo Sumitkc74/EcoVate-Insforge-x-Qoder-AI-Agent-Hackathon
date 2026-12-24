@@ -15,6 +15,8 @@ export interface LeaderboardUser {
   avatar: string;
   sustainability_score: number;
   created_at: string;
+  /** Hidden from the board at the user's request (users.leaderboard_opt_out). */
+  leaderboard_opt_out?: boolean;
 }
 
 // A guest row is an @anon.ecovate.local email (never null — see
@@ -65,15 +67,28 @@ function createdAtMicros(value: string): bigint | null {
 // when signing in to a new backend), so rows merge by email,
 // scores sum, and the newest row's id/name/avatar is kept — so
 // the "You" highlight still matches the signed-in account.
-export function rankLeaderboard(users: LeaderboardUser[]): LeaderboardUser[] {
+export function rankLeaderboard(
+  users: LeaderboardUser[],
+  // Period boards: tie-break by latest scoring action instead
+  // of account creation (identity pick still uses created_at).
+  tieDateByUserId?: ReadonlyMap<string, string>,
+): LeaderboardUser[] {
   const merged = new Map<string, LeaderboardUser>();
+  const tieDates = new Map<string, string>();
   for (const user of users) {
     const key = user.email ? user.email.trim().toLowerCase() : `id:${user.id}`;
+    const tieDate = tieDateByUserId?.get(user.id);
+    if (tieDate && compareCreatedAt(tieDate, tieDates.get(key) ?? '') > 0) {
+      tieDates.set(key, tieDate);
+    }
     const existing = merged.get(key);
     if (!existing) {
       merged.set(key, { ...user });
     } else {
       existing.sustainability_score += user.sustainability_score || 0;
+      // Opt-out is per person, not per row: if any merged row
+      // opted out, the person stays off the board.
+      existing.leaderboard_opt_out = Boolean(existing.leaderboard_opt_out || user.leaderboard_opt_out);
       const cmp = compareCreatedAt(user.created_at, existing.created_at);
       // Equal timestamps: smallest id wins, matching the SQL
       // DISTINCT ON ... created_at DESC, id ASC identity pick.
@@ -90,14 +105,19 @@ export function rankLeaderboard(users: LeaderboardUser[]): LeaderboardUser[] {
   // ORDER BY points DESC, newest_at DESC, id ASC, so exact ties
   // (including at rank 20) order the same on both paths. Only
   // scores above 0 make the board; unnamed guests stay off too.
+  const tieOf = (u: LeaderboardUser) => {
+    const key = u.email ? u.email.trim().toLowerCase() : `id:${u.id}`;
+    return tieDates.get(key) ?? u.created_at;
+  };
   return [...merged.values()]
     .sort((a, b) =>
       (b.sustainability_score - a.sustainability_score) ||
-      compareCreatedAt(b.created_at, a.created_at) ||
+      compareCreatedAt(tieOf(b), tieOf(a)) ||
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )
     .filter((u) => (u.sustainability_score || 0) > 0)
     .filter((u) => !isUnnamedGuest(u))
+    .filter((u) => !u.leaderboard_opt_out)
     .slice(0, 20);
 }
 
@@ -119,6 +139,9 @@ export function mapLeaderboardRpcRow(row: unknown): LeaderboardUser | null {
     avatar: typeof r.avatar === 'string' ? r.avatar : '',
     sustainability_score: score,
     created_at: typeof r.created_at === 'string' ? r.created_at : '',
+    // Older RPC versions do not return the column; the route
+    // re-checks opt-outs against the users table either way.
+    leaderboard_opt_out: r.leaderboard_opt_out === true,
   };
 }
 
@@ -140,6 +163,7 @@ export function leaderboardFromRpc(
   return rows
     .filter((u) => u.sustainability_score > 0)
     .filter((u) => !isUnnamedGuest(u))
+    .filter((u) => !u.leaderboard_opt_out)
     .slice(0, 20);
 }
 
@@ -164,4 +188,75 @@ export function leaderboardRpcFallbackReason(
     if (!mapLeaderboardRpcRow(data[i])) return `rpc_malformed_row index=${i}`;
   }
   return null;
+}
+
+// --- Weekly / monthly boards -------------------------------------
+// Period boards sum impact_score from user_actions rows whose
+// created_at falls in the rolling window (last 7 / 30 days),
+// with the same per-scan double-count guard as analytics: a
+// second diy_completed for one scan never adds points twice.
+// Identity merging / unnamed-guest / tie rules are unchanged
+// (rankLeaderboard); for period boards the tie-break date is
+// the user's latest scoring action in the window.
+
+export type LeaderboardPeriod = 'all' | 'week' | 'month';
+
+export function parseLeaderboardPeriod(value: string | null | undefined): LeaderboardPeriod {
+  return value === 'week' || value === 'month' ? value : 'all';
+}
+
+/** Window start (ISO) for a period board, or null for all-time. */
+export function leaderboardPeriodStart(
+  period: LeaderboardPeriod,
+  now: number = Date.now(),
+): string | null {
+  if (period === 'all') return null;
+  const days = period === 'week' ? 7 : 30;
+  return new Date(now - days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export interface PeriodAction {
+  id?: string;
+  user_id: string;
+  scan_id: string | null;
+  action_type: string;
+  impact_score: number | null;
+  created_at: string;
+}
+
+/**
+ * Points per user in the window + each user's latest scoring
+ * action date (the period tie-breaker). Actions before `since`
+ * are ignored, except that an earlier completion of a scan
+ * still claims that scan: a duplicate completion inside the
+ * window for a scan completed before it earns nothing again.
+ * Callers therefore pass completions from before the window
+ * too (the route fetches all completions + in-window rows).
+ */
+export function periodPointsByUser(
+  actions: readonly PeriodAction[],
+  sinceIso: string,
+): Map<string, { points: number; latestAt: string }> {
+  const countedScans = new Set<string>();
+  const byUser = new Map<string, { points: number; latestAt: string }>();
+  const sorted = [...actions].sort(
+    (a, b) =>
+      compareCreatedAt(a.created_at, b.created_at) ||
+      ((a.id ?? '') < (b.id ?? '') ? -1 : (a.id ?? '') > (b.id ?? '') ? 1 : 0),
+  );
+  for (const action of sorted) {
+    const isCompletion = action.action_type === 'diy_completed';
+    if (isCompletion && action.scan_id) {
+      if (countedScans.has(action.scan_id)) continue;
+      countedScans.add(action.scan_id);
+    }
+    if (compareCreatedAt(action.created_at, sinceIso) < 0) continue;
+    const entry = byUser.get(action.user_id) ?? { points: 0, latestAt: action.created_at };
+    entry.points += action.impact_score || 0;
+    if (compareCreatedAt(action.created_at, entry.latestAt) > 0) {
+      entry.latestAt = action.created_at;
+    }
+    byUser.set(action.user_id, entry);
+  }
+  return byUser;
 }

@@ -69,8 +69,14 @@ interface DashboardStats {
   totalScans: number;
   completedProjects: number;
   totalImpact: number;
-  estimatedWaterSaved: number;
-  estimatedPlasticDiverted: number;
+  // Deprecated unsourced per-scan multipliers: now null.
+  estimatedWaterSaved: number | null;
+  estimatedPlasticDiverted: number | null;
+  // Estimated saving attached to verified completions only,
+  // deduped per scan (server analytics; see lib/analytics.ts).
+  verifiedEstimatedCo2Kg?: number;
+  materialBreakdown?: { material: string; scans: number; sharePercent: number }[];
+  analyticsIncomplete?: boolean;
 }
 
 // Rows from GET /api/history (the same rows History shows). Only
@@ -83,6 +89,8 @@ interface HistoryScan {
   materials: string[] | null;
   carbon_footprint: number | null;
   recyclability_score: number | null;
+  corrected_weight_kg?: number | null;
+  corrected_material_breakdown?: { material: string; percentage: number }[] | null;
   created_at: string;
 }
 
@@ -218,7 +226,7 @@ export default function DashboardPage() {
   const [endError, setEndError] = useState<string | null>(null);
   // This guest's own daily use, from the dashboard API (guests
   // only): scans and verifications are separate caps of 2 each.
-  const [guestUsage, setGuestUsage] = useState<{ scans: number; verifications: number } | null>(null);
+  const [guestUsage, setGuestUsage] = useState<{ scans: number; verifications: number; scanCap?: number; verifyCap?: number } | null>(null);
   const [guestPoolExhausted, setGuestPoolExhausted] = useState(false);
   // DIY idea refreshes used today, from the dashboard API (both
   // guests and signed-in users): 10/day for guests, 30/day
@@ -240,6 +248,12 @@ export default function DashboardPage() {
   // which only the verify page showed before.
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [verifyUsage, setVerifyUsage] = useState<{ used: number; cap: number } | null>(null);
+  // Signed-in scan allowance from server usage_attempts (not
+  // scans saved today, which deletes/retries move).
+  const [scanUsage, setScanUsage] = useState<{ used: number; cap: number } | null>(null);
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<'all' | 'week' | 'month'>('all');
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
   // History rows for analytics, badges, and export, paged from the
   // existing /api/history (50 a page, up to 200 of each). Null
   // until loaded; analytics then falls back to the dashboard's
@@ -248,6 +262,8 @@ export default function DashboardPage() {
     scans: HistoryScan[];
     actions: HistoryAction[];
     truncated: boolean;
+    totalScans: number;
+    totalActions: number;
   } | null>(null);
   const [activityView, setActivityView] = useState<'week' | 'month'>('week');
   // Leaderboard opt-out. There is no server field for this yet, so
@@ -314,6 +330,7 @@ export default function DashboardPage() {
           if (data.refreshUsage) setRefreshUsage(data.refreshUsage);
           if (data.stats) setStats(data.stats);
           if (data.verifyUsage) setVerifyUsage(data.verifyUsage);
+          if (data.scanUsage) setScanUsage(data.scanUsage);
           if (data.profile) {
             setUser(prev => prev ? { ...prev, sustainability_score: data.profile.sustainability_score || 0 } : null);
           }
@@ -379,10 +396,14 @@ export default function DashboardPage() {
             [...new Map(rows.map((row) => [row.id, row])).values()].sort(
               (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
             );
+          const dedupedScans = dedupe(scans);
+          const dedupedActions = dedupe(actions);
           setHistoryData({
-            scans: dedupe(scans),
-            actions: dedupe(actions),
-            truncated: totalScans > scans.length || totalActions > actions.length,
+            scans: dedupedScans,
+            actions: dedupedActions,
+            truncated: totalScans > dedupedScans.length || totalActions > dedupedActions.length,
+            totalScans,
+            totalActions,
           });
         } catch {
           // Analytics falls back to the dashboard's recent rows.
@@ -490,78 +511,168 @@ export default function DashboardPage() {
   const buckets = activityBuckets(analyticsScans, analyticsActions, activityView, now);
   const bucketMax = Math.max(1, ...buckets.map((bucket) => Math.max(bucket.scans, bucket.completed)));
   const badges = badgesFor(stats, analyticsScans, analyticsActions, user?.sustainability_score || 0);
-  const scansToday = analyticsScans.filter((row) =>
-    inWindow(row.created_at, new Date().setHours(0, 0, 0, 0), now + DAY_MS),
-  ).length;
 
-  const exportHistory = (format: 'csv' | 'json') => {
-    const stamp = new Date().toISOString().slice(0, 10);
-    if (format === 'json') {
-      downloadFile(
-        `ecovate-history-${stamp}.json`,
-        JSON.stringify(
-          {
-            exportedAt: new Date().toISOString(),
-            score: user?.sustainability_score || 0,
-            stats,
-            scans: analyticsScans.map((scan) => ({
-              id: scan.id,
-              product_name: scan.product_name,
-              materials: scan.materials,
-              carbon_footprint: scan.carbon_footprint,
-              recyclability_score: scan.recyclability_score,
-              created_at: scan.created_at,
-            })),
-            actions: analyticsActions.map((action) => ({
-              id: action.id,
-              scan_id: action.scan_id,
-              action_type: action.action_type,
-              project_title: action.project_title ?? null,
-              packaging_type: action.packaging_type ?? null,
-              impact_score: action.impact_score,
-              estimated_co2_saved: action.estimated_co2_saved ?? null,
-              created_at: action.created_at,
-            })),
-          },
-          null,
-          2,
-        ),
-        'application/json',
+  // Full export: page through ALL of /api/history (50 a page)
+  // until the server totals are reached — the analytics rows
+  // above are capped at 200 and must never silently become
+  // "your history". If any page fails or rows are missing,
+  // the download is labelled incomplete in the UI note and in
+  // the JSON metadata, with exported/total counts.
+  const exportHistory = async (format: 'csv' | 'json') => {
+    if (exporting) return;
+    setExporting(true);
+    setExportNote(null);
+    try {
+      const pageSize = 50;
+      const fetchPage = async (scanOffset: number, actionOffset: number) => {
+        const response = await authedFetch(
+          `/api/history?limit=${pageSize}&scanOffset=${scanOffset}&actionOffset=${actionOffset}`,
+        );
+        const data = await readApiJson(response);
+        if (!response.ok || !data.success) throw new Error('history unavailable');
+        return data;
+      };
+      const first = await fetchPage(0, 0);
+      const totalScans = typeof first.totalScans === 'number' ? first.totalScans : 0;
+      const totalActions = typeof first.totalActions === 'number' ? first.totalActions : 0;
+      const scans: HistoryScan[] = Array.isArray(first.scans) ? [...first.scans] : [];
+      const actions: HistoryAction[] = Array.isArray(first.actions) ? [...first.actions] : [];
+      let failedPages = 0;
+      const jobs: Promise<void>[] = [];
+      for (let offset = pageSize; offset < totalScans; offset += pageSize) {
+        jobs.push(
+          fetchPage(offset, 0)
+            .then((data) => { if (Array.isArray(data.scans)) scans.push(...data.scans); })
+            .catch(() => { failedPages += 1; }),
+        );
+      }
+      for (let offset = pageSize; offset < totalActions; offset += pageSize) {
+        jobs.push(
+          fetchPage(0, offset)
+            .then((data) => { if (Array.isArray(data.actions)) actions.push(...data.actions); })
+            .catch(() => { failedPages += 1; }),
+        );
+      }
+      await Promise.all(jobs);
+      const dedupe = <T extends { id: string; created_at: string }>(rows: T[]): T[] =>
+        [...new Map(rows.map((row) => [row.id, row])).values()].sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        );
+      const exportScans = dedupe(scans);
+      const exportActions = dedupe(actions);
+      const complete =
+        failedPages === 0 &&
+        exportScans.length >= totalScans &&
+        exportActions.length >= totalActions;
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (format === 'json') {
+        downloadFile(
+          `ecovate-history-${stamp}.json`,
+          JSON.stringify(
+            {
+              exportedAt: new Date().toISOString(),
+              complete,
+              exportedScans: exportScans.length,
+              totalScans,
+              exportedActions: exportActions.length,
+              totalActions,
+              score: user?.sustainability_score || 0,
+              stats,
+              scans: exportScans.map((scan) => ({
+                id: scan.id,
+                product_name: scan.product_name,
+                materials: scan.materials,
+                carbon_footprint: scan.carbon_footprint,
+                recyclability_score: scan.recyclability_score,
+                corrected_weight_kg: scan.corrected_weight_kg ?? null,
+                corrected_material_breakdown: scan.corrected_material_breakdown ?? null,
+                created_at: scan.created_at,
+              })),
+              actions: exportActions.map((action) => ({
+                id: action.id,
+                scan_id: action.scan_id,
+                action_type: action.action_type,
+                project_title: action.project_title ?? null,
+                packaging_type: action.packaging_type ?? null,
+                impact_score: action.impact_score,
+                // Estimated saving; verified only when
+                // action_type is diy_completed.
+                estimated_co2_saved: action.estimated_co2_saved ?? null,
+                created_at: action.created_at,
+              })),
+            },
+            null,
+            2,
+          ),
+          'application/json',
+        );
+      } else {
+        const lines = [
+          'date,type,name,materials,action,points,recyclability_score,carbon_footprint,estimated_co2_saved',
+          ...exportScans.map((scan) =>
+            [
+              scan.created_at,
+              'scan',
+              scan.product_name,
+              (scan.materials ?? []).join('; '),
+              '',
+              '',
+              scan.recyclability_score,
+              scan.carbon_footprint,
+              '',
+            ]
+              .map(csvCell)
+              .join(','),
+          ),
+          ...exportActions.map((action) =>
+            [
+              action.created_at,
+              'action',
+              action.project_title ?? '',
+              action.packaging_type ?? '',
+              action.action_type,
+              action.impact_score,
+              '',
+              '',
+              action.estimated_co2_saved ?? '',
+            ]
+              .map(csvCell)
+              .join(','),
+          ),
+        ];
+        downloadFile(`ecovate-history-${stamp}.csv`, lines.join('\n'), 'text/csv');
+      }
+      setExportNote(
+        complete
+          ? `Exported all ${exportScans.length} scans and ${exportActions.length} actions.`
+          : `Incomplete export: ${exportScans.length} of ${totalScans} scans and ${exportActions.length} of ${totalActions} actions — some pages could not be loaded. Try again.`,
       );
-      return;
+    } catch {
+      setExportNote('Export failed — your history could not be loaded. Nothing was downloaded.');
+    } finally {
+      setExporting(false);
     }
-    const lines = [
-      'date,type,name,materials,action,points,recyclability_score,carbon_footprint',
-      ...analyticsScans.map((scan) =>
-        [
-          scan.created_at,
-          'scan',
-          scan.product_name,
-          (scan.materials ?? []).join('; '),
-          '',
-          '',
-          scan.recyclability_score,
-          scan.carbon_footprint,
-        ]
-          .map(csvCell)
-          .join(','),
-      ),
-      ...analyticsActions.map((action) =>
-        [
-          action.created_at,
-          'action',
-          action.project_title ?? '',
-          action.packaging_type ?? '',
-          action.action_type,
-          action.impact_score,
-          '',
-          '',
-        ]
-          .map(csvCell)
-          .join(','),
-      ),
-    ];
-    downloadFile(`ecovate-history-${stamp}.csv`, lines.join('\n'), 'text/csv');
+  };
+
+  // Weekly/monthly boards come from user_actions dates on the
+  // server (?period=week|month, rolling 7/30 days).
+  const changeLeaderboardPeriod = async (period: 'all' | 'week' | 'month') => {
+    setLeaderboardPeriod(period);
+    setLeaderboard(null);
+    setLeaderboardError(false);
+    try {
+      const response = await fetch(
+        period === 'all' ? '/api/leaderboard' : `/api/leaderboard?period=${period}`,
+      );
+      const data = await readApiJson(response);
+      if (response.ok && data.success && Array.isArray(data.leaderboard)) {
+        setLeaderboard(data.leaderboard);
+      } else {
+        setLeaderboardError(true);
+      }
+    } catch {
+      setLeaderboardError(true);
+    }
   };
 
   const handleOptOut = async (next: boolean) => {
@@ -723,8 +834,8 @@ export default function DashboardPage() {
               {guestPoolExhausted
                 ? 'Guest logins are exhausted for the day — sign in with Google to continue.'
                 : guestUsage
-                  ? `Guest — ${guestUsage.scans}/2 scans · ${guestUsage.verifications}/2 verifications${refreshUsage ? ` · ${refreshUsage.used}/${refreshUsage.cap} idea refreshes` : ''} used today`
-                  : 'Guest — 2 scans and 2 verifications a day, in this browser only.'}
+                  ? `Guest — ${guestUsage.scans}/${guestUsage.scanCap ?? 2} scans · ${guestUsage.verifications}/${guestUsage.verifyCap ?? 2} verifications${refreshUsage ? ` · ${refreshUsage.used}/${refreshUsage.cap} idea refreshes` : ''} used today`
+                  : 'Guest — daily scans and verifications in this browser only.'}
             </p>
           )}
           {user && !user.isAnonymous && refreshUsage && (
@@ -785,29 +896,27 @@ export default function DashboardPage() {
           <p className="text-white text-sm mt-2">points earned</p>
         </div>
 
-        {/* What is left today. Guests: their own 2 scans and 2
-            verifications. Signed in: verifications and idea
-            refreshes from the API; scans have no usage count in
-            the API, so saved scans today are shown against the
-            30/day cap instead of inventing an attempt count. */}
-        {(guestUsage || verifyUsage || refreshUsage) && (
+        {/* What is left today — every number and cap from the
+            server's usage counts (usage_attempts), never derived
+            from rows in this browser. */}
+        {(guestUsage || verifyUsage || refreshUsage || scanUsage) && (
           <div className="bg-white rounded-2xl shadow-lg p-6">
             <h2 className="text-lg font-semibold text-gray-900 mb-3">Left today</h2>
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="bg-green-50 rounded-xl p-3">
                 <p className="text-2xl font-bold text-green-700">
                   {user?.isAnonymous && guestUsage
-                    ? Math.max(0, 2 - guestUsage.scans)
-                    : `${scansToday}/30`}
+                    ? Math.max(0, (guestUsage.scanCap ?? 2) - guestUsage.scans)
+                    : scanUsage
+                      ? Math.max(0, scanUsage.cap - scanUsage.used)
+                      : '\u2014'}
                 </p>
-                <p className="text-xs text-gray-600">
-                  {user?.isAnonymous ? 'scans left' : 'scans saved today (cap 30)'}
-                </p>
+                <p className="text-xs text-gray-600">scans left</p>
               </div>
               <div className="bg-green-50 rounded-xl p-3">
                 <p className="text-2xl font-bold text-green-700">
                   {user?.isAnonymous && guestUsage
-                    ? Math.max(0, 2 - guestUsage.verifications)
+                    ? Math.max(0, (guestUsage.verifyCap ?? 2) - guestUsage.verifications)
                     : verifyUsage
                       ? Math.max(0, verifyUsage.cap - verifyUsage.used)
                       : '\u2014'}
@@ -880,9 +989,56 @@ export default function DashboardPage() {
             </p>
           )}
           {historyData?.truncated && (
-            <p className="text-xs text-gray-500 mt-1">
-              Based on your latest 200 scans and 200 actions.
+            <p className="text-xs text-amber-700 mt-1">
+              Incomplete: chart and badges use your latest {historyData.scans.length} of{' '}
+              {historyData.totalScans} scans and {historyData.actions.length} of{' '}
+              {historyData.totalActions} actions. Export below includes everything.
             </p>
+          )}
+          {!historyData && (
+            <p className="text-xs text-amber-700 mt-1">
+              Incomplete: full history could not be loaded, so this uses only recent rows.
+            </p>
+          )}
+          {stats?.analyticsIncomplete && (
+            <p className="text-xs text-amber-700 mt-1">
+              Totals below are incomplete — analytics could not be loaded.
+            </p>
+          )}
+          {stats && typeof stats.verifiedEstimatedCo2Kg === 'number' && (
+            <p className="text-sm text-gray-500 mt-3">
+              Verified completions: {stats.completedProjects} project
+              {stats.completedProjects === 1 ? '' : 's'} finished and photo-verified, with an{' '}
+              <span className="font-semibold text-green-700">
+                estimated saving of approx. {stats.verifiedEstimatedCo2Kg} kg CO₂e
+              </span>
+              . The completion is verified; the saving is an estimate from published
+              factors, counted once per scan. Recycling potential is not added to it.
+            </p>
+          )}
+          {stats?.materialBreakdown && stats.materialBreakdown.length > 0 && (
+            <>
+              <h3 className="text-base font-semibold text-gray-900 mt-6 mb-3">Materials in your scans</h3>
+              <div className="space-y-2">
+                {stats.materialBreakdown.map((entry) => (
+                  <div key={entry.material} className="flex items-center gap-3 text-sm">
+                    <span className="w-28 shrink-0 text-gray-700">{entry.material}</span>
+                    <span className="flex-1 h-2 bg-gray-200 rounded-full overflow-hidden">
+                      <span
+                        className="block h-full bg-green-700 rounded-full"
+                        style={{ width: `${Math.min(100, entry.sharePercent)}%` }}
+                      />
+                    </span>
+                    <span className="w-24 shrink-0 text-right text-gray-500">
+                      {entry.scans} scan{entry.scans === 1 ? '' : 's'} · {entry.sharePercent}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                A scan with several materials counts once under each, so shares can add to more than 100%.
+              </p>
+            </>
           )}
 
           <h3 className="text-base font-semibold text-gray-900 mt-6 mb-3">Badges</h3>
@@ -902,16 +1058,18 @@ export default function DashboardPage() {
 
           <h3 className="text-base font-semibold text-gray-900 mt-6 mb-1">Export your history</h3>
           <p className="text-sm text-gray-500 mb-3">
-            Downloads your scans and actions. Photos are not included.
+            Downloads all your scans and actions (every page, not just the latest 200). Photos are not included.
           </p>
           <div className="flex gap-2">
-            <button type="button" onClick={() => exportHistory('csv')} className={secondaryButtonClass}>
+            <button type="button" onClick={() => void exportHistory('csv')} disabled={exporting} className={secondaryButtonClass}>
               Export CSV
             </button>
-            <button type="button" onClick={() => exportHistory('json')} className={secondaryButtonClass}>
+            <button type="button" onClick={() => void exportHistory('json')} disabled={exporting} className={secondaryButtonClass}>
               Export JSON
             </button>
           </div>
+          {exporting && <p className="text-xs text-gray-500 mt-2">Preparing export…</p>}
+          {exportNote && <p className="text-xs text-gray-500 mt-2">{exportNote}</p>}
         </div>
 
         {/* Continue where you left off */}
@@ -996,7 +1154,37 @@ export default function DashboardPage() {
 
         {/* Leaderboard */}
         <div className="bg-white rounded-2xl shadow-lg p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Leaderboard</h2>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-gray-900">Leaderboard</h2>
+            <div className="flex gap-2" role="group" aria-label="Leaderboard period">
+              {(
+                [
+                  ['all', 'All time'],
+                  ['week', 'This week'],
+                  ['month', 'This month'],
+                ] as const
+              ).map(([period, label]) => (
+                <button
+                  key={period}
+                  type="button"
+                  aria-pressed={leaderboardPeriod === period}
+                  onClick={() => void changeLeaderboardPeriod(period)}
+                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                    leaderboardPeriod === period
+                      ? 'bg-green-700 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {leaderboardPeriod !== 'all' && (
+            <p className="text-xs text-gray-500 -mt-2 mb-3">
+              Points earned in the last {leaderboardPeriod === 'week' ? '7' : '30'} days.
+            </p>
+          )}
           {/* Only for users not on the board yet: someone already
               listed (myEntry) does not need the rule explained. The
               leaderboard must have loaded first, or the note would
@@ -1031,7 +1219,7 @@ export default function DashboardPage() {
           ) : leaderboard === null ? (
             <p className="text-sm text-gray-500">Loading leaderboard…</p>
           ) : leaderboard.length === 0 ? (
-            <p className="text-sm text-gray-500">No scores yet — complete a DIY project to be first.</p>
+            <p className="text-sm text-gray-500">{leaderboardPeriod === 'all' ? 'No scores yet — complete a DIY project to be first.' : 'No points earned in this period yet.'}</p>
           ) : (
             <div>
               {/* Five rows fit in view (5 x 48px rows + gaps); more

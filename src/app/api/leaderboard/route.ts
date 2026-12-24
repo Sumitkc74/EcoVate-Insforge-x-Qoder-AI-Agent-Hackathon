@@ -7,6 +7,11 @@
  * projects is not on the board at all. (That also keeps test and
  * guest accounts with no points off the public board.)
  *
+ * Anyone who opted out (users.leaderboard_opt_out, set via
+ * PATCH /api/profile) never appears, on either the RPC or the
+ * fallback path; until that column exists the board behaves as
+ * before and a migration warning is logged.
+ *
  * Guests appear only with a custom name: an unnamed guest is
  * just "Guest" on a public board, so a guest with no name set
  * stays off it even with points. Google users (a real email) are
@@ -23,8 +28,19 @@ import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
 import { imageUrlForDisplay } from '@/lib/data/storage';
 import { fetchAllRows } from '@/lib/pagination';
-import { leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard, type LeaderboardUser } from '@/lib/leaderboard';
+import {
+  leaderboardFromRpc,
+  leaderboardPeriodStart,
+  leaderboardRpcFallbackReason,
+  parseLeaderboardPeriod,
+  periodPointsByUser,
+  rankLeaderboard,
+  type LeaderboardPeriod,
+  type LeaderboardUser,
+  type PeriodAction,
+} from '@/lib/leaderboard';
 import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
+import { isMissingObjectError, warnMissingMigration } from '@/lib/migration-status';
 
 // The board changes only when someone completes a DIY project, so
 // a 60-second cache is plenty — without it every dashboard load
@@ -33,10 +49,19 @@ import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
 // safe to cache in memory and at the edge. A fresh completion shows
 // up within a minute.
 const CACHE_TTL_MS = 60_000;
-let cachedBoard: { at: number; body: { success: true; leaderboard: unknown[] } } | null = null;
+// One cache slot per period (all / week / month).
+const cachedBoards = new Map<
+  LeaderboardPeriod,
+  { at: number; body: { success: true; period: LeaderboardPeriod; leaderboard: unknown[] } }
+>();
 
 export async function GET(request: NextRequest) {
   try {
+    // ?period=week|month: rolling 7/30-day board from
+    // user_actions dates; anything else is the all-time board.
+    const period = parseLeaderboardPeriod(request.nextUrl.searchParams.get('period'));
+    const since = leaderboardPeriodStart(period);
+    const cachedBoard = cachedBoards.get(period);
     if (cachedBoard && Date.now() - cachedBoard.at < CACHE_TTL_MS) {
       return NextResponse.json(cachedBoard.body, {
         headers: { 'Cache-Control': 's-maxage=60, stale-while-revalidate=30' },
@@ -62,56 +87,121 @@ export async function GET(request: NextRequest) {
     // option: a grouped sum 500'd live and a plain sum() returned
     // no sum.)
     let rankedUsers: LeaderboardUser[] | null = null;
-    const rpc = await serverDb.rpc('leaderboard_top20');
+    const rpc = since
+      ? await serverDb.rpc('leaderboard_period_top20', { p_since: since })
+      : await serverDb.rpc('leaderboard_top20');
     rankedUsers = leaderboardFromRpc(rpc.data, rpc.error);
 
     if (rankedUsers) {
       // Explicit cache-miss path log (no PII) so Vercel logs prove
       // the database path served this miss, not the fallback.
-      console.info('[leaderboard] path=rpc');
+      console.info(`[leaderboard] path=rpc period=${period}`);
     } else {
       // Log-only signal (no PII, nothing in the response) so
       // Vercel logs show whether the DB path is actually active
       // or every cache miss is paging the full tables.
       console.warn(
-        '[leaderboard] path=fallback leaderboard_top20 RPC fallback:',
+        `[leaderboard] path=fallback period=${period} RPC fallback:`,
         leaderboardRpcFallbackReason(rpc.data, rpc.error) ?? 'unknown',
       );
+      type FallbackUser = {
+        id: string; email: string | null; name: string; avatar: string;
+        created_at: string; leaderboard_opt_out?: boolean;
+      };
+      const fetchUsers = (withOptOut: boolean) =>
+        withOptOut
+          ? fetchAllRows<FallbackUser>((from, to) =>
+              serverDb
+                .from('users')
+                .select('id, email, name, avatar, created_at, leaderboard_opt_out')
+                .order('id')
+                .range(from, to),
+            )
+          : fetchAllRows<FallbackUser>((from, to) =>
+              serverDb
+                .from('users')
+                .select('id, email, name, avatar, created_at')
+                .order('id')
+                .range(from, to),
+            );
       const [allUsers, allActions] = await Promise.all([
-        fetchAllRows<{ id: string; email: string | null; name: string; avatar: string; created_at: string }>(
-          (from, to) =>
-            serverDb
-              .from('users')
-              .select('id, email, name, avatar, created_at')
-              .order('id')
-              .range(from, to),
-        ),
-        fetchAllRows<{ user_id: string; impact_score: number }>((from, to) =>
+        fetchUsers(true).catch(async (err) => {
+          if (!isMissingObjectError(err)) throw err;
+          // Column not added yet: same board as before opt-out
+          // existed, but say so in the logs.
+          warnMissingMigration(
+            'users.leaderboard_opt_out',
+            `leaderboard fallback cannot honour opt-outs (${String((err as { message?: unknown })?.message || err)}); run docs/leaderboard.sql`,
+          );
+          return fetchUsers(false);
+        }),
+        // Dates + scan/action columns feed the period boards
+        // and the completion guard (fallback path only).
+        fetchAllRows<PeriodAction>((from, to) =>
           serverDb
             .from('user_actions')
-            .select('user_id, impact_score')
+            .select('id, user_id, scan_id, action_type, impact_score, created_at')
             .order('id')
             .range(from, to),
         ),
       ]);
 
-      const pointsByUser = new Map<string, number>();
-      for (const action of allActions) {
-        pointsByUser.set(action.user_id, (pointsByUser.get(action.user_id) || 0) + (action.impact_score || 0));
+      if (since) {
+        const periodPoints = periodPointsByUser(allActions, since);
+        rankedUsers = rankLeaderboard(
+          allUsers.map((user) => ({
+            ...user,
+            sustainability_score: periodPoints.get(user.id)?.points || 0,
+          })),
+          new Map([...periodPoints].map(([id, v]) => [id, v.latestAt])),
+        );
+      } else {
+        const pointsByUser = new Map<string, number>();
+        for (const action of allActions) {
+          pointsByUser.set(action.user_id, (pointsByUser.get(action.user_id) || 0) + (action.impact_score || 0));
+        }
+        rankedUsers = rankLeaderboard(
+          allUsers.map((user) => ({
+            ...user,
+            sustainability_score: pointsByUser.get(user.id) || 0,
+          })),
+        );
       }
+    }
 
-      rankedUsers = rankLeaderboard(
-        allUsers.map((user) => ({
-          ...user,
-          sustainability_score: pointsByUser.get(user.id) || 0,
-        })),
-      );
+    // Opt-out re-check against the users table: the current RPC
+    // filters in SQL, but an older deployed function (created
+    // before the column) returns opted-out users — this keeps
+    // the promise either way. Matched by id and by email (merged
+    // duplicate rows). A missing column warns and leaves the
+    // board as computed; any other error also leaves it, logged.
+    if (rankedUsers.length > 0) {
+      const { data: optedOut, error: optOutError } = await serverDb
+        .from('users')
+        .select('id, email')
+        .eq('leaderboard_opt_out', true);
+      if (optOutError) {
+        warnMissingMigration(
+          'users.leaderboard_opt_out',
+          `opt-out re-check skipped (${optOutError.message}); run docs/leaderboard.sql`,
+        );
+      } else if (Array.isArray(optedOut) && optedOut.length > 0) {
+        const outIds = new Set((optedOut as { id: string }[]).map((u) => u.id));
+        const outEmails = new Set(
+          (optedOut as { email: string | null }[])
+            .map((u) => (u.email || '').trim().toLowerCase())
+            .filter(Boolean),
+        );
+        rankedUsers = rankedUsers.filter(
+          (u) => !outIds.has(u.id) && !(u.email && outEmails.has(u.email.trim().toLowerCase())),
+        );
+      }
     }
 
     // Avatars are rewritten to the proxy at read time, so a stored
     // public URL never leaks through the board either.
     const board = await Promise.all(
-      rankedUsers.map(async ({ email: _email, ...user }, index) => ({
+      rankedUsers.map(async ({ email: _email, leaderboard_opt_out: _optOut, ...user }, index) => ({
         rank: index + 1,
         ...user,
         avatar: await imageUrlForDisplay(user.avatar || null),
@@ -120,9 +210,10 @@ export async function GET(request: NextRequest) {
 
     const body = {
       success: true as const,
+      period,
       leaderboard: board,
     };
-    cachedBoard = { at: Date.now(), body };
+    cachedBoards.set(period, { at: Date.now(), body });
     return NextResponse.json(body, {
       headers: { 'Cache-Control': 's-maxage=60, stale-while-revalidate=30' },
     });

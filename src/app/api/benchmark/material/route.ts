@@ -7,8 +7,9 @@
  * eval can run against the deployment, where the provider keys
  * live, instead of needing keys on a laptop.
  *
- * Auth: X-Backup-Token, same as /api/metrics and /api/backup
- * (backupTokenMatches; unset BACKUP_TOKEN refuses everyone).
+ * Auth: owner token, benchmark scope — X-Benchmark-Token (or
+ * the legacy X-Backup-Token header) must equal BENCHMARK_TOKEN,
+ * or BACKUP_TOKEN while BENCHMARK_TOKEN is unset.
  * No token, no access — there is no public path here.
  *
  * Body: { image: "data:image/jpeg;base64,...",
@@ -29,7 +30,7 @@
  * materials is then [] (the coarse scorer reads that as trash).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { backupTokenMatches } from '@/lib/backup/backup-auth';
+import { ownerTokenMatches } from '@/lib/backup/backup-auth';
 import { serverDb } from '@/lib/data/supabase';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
@@ -181,7 +182,7 @@ async function guessWithGroq(dataUrl: string): Promise<Guess | null> {
 }
 
 export async function POST(request: NextRequest) {
-  if (!backupTokenMatches(request.headers.get('x-backup-token'))) {
+  if (!ownerTokenMatches('benchmark', request.headers.get('x-benchmark-token') ?? request.headers.get('x-backup-token'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   let body: { image?: unknown; provider?: unknown };

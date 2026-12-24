@@ -22,7 +22,8 @@ import { type DIYIdea } from '@/lib/data/supabase';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams, supplyGroups, withEffectiveRequirements } from '@/lib/diy-filters';
-import { diyPointsForFactorSaving, estimateAvoidedCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
+import { diySafetyWarnings } from '@/lib/diy-safety';
+import { diyPointsForFactorSaving, estimateUpcycleCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 
@@ -150,7 +151,7 @@ function ProjectContent() {
         setProductName(result.scan?.product_name || '');
         setPackagingType(result.packagingType || 'packaging');
         setFactorSaving(
-          estimateAvoidedCo2e(
+          estimateUpcycleCo2e(
             result.research?.material_breakdown || [],
             result.research?.estimated_weight_kg,
           ),
@@ -328,14 +329,14 @@ function ProjectContent() {
                 )}
                 <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">
                   {factorSaving
-                    ? `Potential saving ${formatCo2eRange(factorSaving)}`
+                    ? `Estimated upcycle saving ${formatCo2eRange(factorSaving)}`
                     : 'No published factor for this material'}
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2">
                 {factorSaving
-                  ? `From published emission factors for this item\u2019s materials and assumed weight. Finishing earns ${diyPointsForFactorSaving(factorSaving.central)} points if verified \u2014 the AI idea\u2019s own estimate is not used for points.`
-                  : `No saving figure is shown rather than a guessed one. Finishing earns the base ${diyPointsForFactorSaving(null)} points if verified \u2014 the AI idea\u2019s own estimate is not used for points.`}
+                  ? `Upcycle estimate (landfill diversion + half-displacement scenario), separate from recycling. Finishing earns ${diyPointsForFactorSaving(factorSaving.central)} points if the completion is verified \u2014 the saving stays an estimate, and the AI idea\u2019s own estimate is not used for points.`
+                  : `No saving figure is shown rather than a guessed one. Finishing earns the base ${diyPointsForFactorSaving(null)} points if the completion is verified \u2014 the saving stays an estimate, and the AI idea\u2019s own estimate is not used for points.`}
               </p>
             </div>
 
@@ -369,6 +370,17 @@ function ProjectContent() {
                   <span className="font-medium">Holds:</span> {supplyGroups(idea).heldItems.join(', ')}
                 </p>
               )}
+            </div>
+
+            {/* Safety warnings: text, before the steps, so the
+                hazard is read before the instruction that has it. */}
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl shadow-lg p-6" role="note" aria-label="Safety warnings">
+              <h2 className="font-semibold text-gray-900 mb-2">Safety warnings</h2>
+              <ul className="list-disc pl-5 space-y-1">
+                {diySafetyWarnings([idea.title, idea.steps, idea.materials_needed]).map((warning) => (
+                  <li key={warning} className="text-sm text-gray-700">{warning}</li>
+                ))}
+              </ul>
             </div>
 
             {/* Steps checklist */}

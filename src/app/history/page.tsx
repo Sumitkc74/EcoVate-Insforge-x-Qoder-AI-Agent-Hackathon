@@ -1003,7 +1003,7 @@ export default function HistoryPage() {
                               ? 'bg-amber-100 text-amber-700'
                               : 'bg-green-100 text-green-700'
                           }`}>
-                            {isFailed ? 'Failed' : isSelected ? 'DIY Incomplete' : 'Approved'}
+                            {isFailed ? 'Failed' : isSelected ? 'DIY Incomplete' : 'Verified completion'}
                           </span>
                         </div>
                         <p className="text-sm text-gray-500">
@@ -1031,6 +1031,12 @@ export default function HistoryPage() {
                         )}
                         {!isFailed && !isSelected && action.feedback && (
                           <p className="text-xs text-gray-500 mt-1">{action.feedback}</p>
+                        )}
+                        {!isFailed && !isSelected && action.estimated_co2_saved != null && (
+                          <p className="text-xs text-gray-500 mt-1">
+                            Estimated saving approx. {action.estimated_co2_saved} kg CO₂e — the
+                            completion is verified, the saving is an estimate.
+                          </p>
                         )}
                       </div>
                       {!isSelected && !isFailed && action.impact_score > 0 && (

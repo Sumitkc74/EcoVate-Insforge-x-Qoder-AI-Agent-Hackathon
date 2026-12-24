@@ -13,7 +13,7 @@
  * heuristic (below), not an emission factor.
  */
 
-import { emissionFactorFor, estimateProductionCo2e } from '../emission-factors';
+import { assumedWeightKg, emissionFactorFor, estimateProductionCo2e, type CorrectedBasis } from '../emission-factors';
 
 export interface ResearchResult {
   // Null when the item could not be scored at all (no materials
@@ -88,22 +88,14 @@ function recyclabilityFor(material: string): number | null {
   return substringKey === undefined ? null : RECYCLABILITY_HEURISTIC[substringKey];
 }
 
-// Estimate packaging weight based on type. Mirrored in
-// src/lib/emission-factors.ts (assumedWeightKg) for DIY points;
-// keep the two in sync.
+// Assumed packaging weight comes from the single table in
+// lib/emission-factors.ts (assumedWeightKg) — the same basis
+// DIY points use, so display and points cannot drift. An
+// unknown/blank type keeps the historical 50 g display default
+// here (the scan always has a type by this point); the points
+// path treats a missing type as no basis instead.
 function estimateWeight(packagingType: string): number {
-  const weights: Record<string, number> = {
-    'bottle': 0.05,
-    'box': 0.1,
-    'bag': 0.02,
-    'jar': 0.08,
-    'can': 0.03,
-    'wrapper': 0.01,
-    'container': 0.06,
-    'carton': 0.08,
-  };
-
-  return weights[packagingType.toLowerCase()] || 0.05;
+  return assumedWeightKg(packagingType) ?? 0.05;
 }
 
 export async function runResearchAgent(
@@ -114,18 +106,23 @@ export async function runResearchAgent(
   // the table produces for that default are not this item's
   // figures, so they are dropped (below) and the results page
   // says the score is unknown.
-  options?: { materialUnknown?: boolean },
+  options?: { materialUnknown?: boolean; corrected?: CorrectedBasis | null },
 ): Promise<{ result: ResearchResult | null; error: Error | null }> {
   try {
-    const estimatedWeight = estimateWeight(packagingType);
+    const estimatedWeight = options?.corrected?.weightKg ?? estimateWeight(packagingType);
 
     // Calculate material breakdown. The shares must sum to 100:
     // Math.round(100 / n) each gave 33/33/33 = 99 for three
     // materials. Floor shares, and give the remainder to the first.
     const shareBase = Math.floor(100 / detectedMaterials.length);
     const shareRemainder = 100 - shareBase * detectedMaterials.length;
+    const correctedShare = new Map(
+      (options?.corrected?.breakdown ?? []).map((b) => [b.material.trim().toLowerCase(), b.percentage]),
+    );
     const materialBreakdown = detectedMaterials.map((material, index) => {
-      const percentage = shareBase + (index === 0 ? shareRemainder : 0);
+      const percentage =
+        correctedShare.get(material.trim().toLowerCase()) ??
+        shareBase + (index === 0 ? shareRemainder : 0);
       return {
         material,
         percentage,

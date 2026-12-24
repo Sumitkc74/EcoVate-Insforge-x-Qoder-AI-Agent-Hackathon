@@ -24,7 +24,7 @@ const SAMPLES = [
     name: 'Plastic drinks bottle',
     blurb: 'Sample photo result, shown so you can see what a scan looks like.',
     materials: 'PET plastic bottle \u00b7 PP plastic cap \u00b7 paper label',
-    score: 8,
+    score: 80,
     scoreNote: 'Widely recyclable once rinsed, cap back on.',
     diyTitle: 'Self-watering planter',
     diy: 'cut the bottle in half, invert the top into the base, and let the cap end wick water to the soil. About 20 minutes, easy.',
@@ -37,7 +37,7 @@ const SAMPLES = [
     name: 'Cardboard delivery box',
     blurb: 'Sample photo result, shown so you can see what a scan looks like.',
     materials: 'Corrugated cardboard \u00b7 paper tape',
-    score: 9,
+    score: 90,
     scoreNote: 'Recyclable dry and flattened. Remove plastic tape first.',
     diyTitle: 'Desk organiser',
     diy: 'cut the flaps into dividers and slot them inside the box for pens, cables, and notebooks. About 15 minutes, easy.',
@@ -50,7 +50,7 @@ const SAMPLES = [
     name: 'Aluminium drinks can',
     blurb: 'Sample photo result, shown so you can see what a scan looks like.',
     materials: 'Aluminium can body \u00b7 aluminium lid',
-    score: 9,
+    score: 90,
     scoreNote: 'Widely recyclable. Rinse it and leave the tab on.',
     diyTitle: 'Pencil holder',
     diy: 'rinse the can, smooth the rim, and wrap it in scrap paper or fabric. About 10 minutes, easy. Mind the sharp edge.',
@@ -118,14 +118,14 @@ export default function HomePage() {
             </p>
             <div className="flex flex-col sm:flex-row gap-3 mb-4">
               <a
-                href="/login"
-                className="flex items-center justify-center space-x-3 bg-green-700 hover:bg-green-800 text-white font-medium py-3 px-6 rounded-xl transition-all duration-200 hover:shadow-md"
+                href="/login?mode=guest"
+                className="flex items-center justify-center space-x-3 bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2 hover:bg-green-800 text-white font-medium py-3 px-6 rounded-xl transition-all duration-200 hover:shadow-md"
               >
                 <span>Try it as a guest — no account needed</span>
               </a>
               <a
-                href="/login"
-                className="flex items-center justify-center space-x-3 bg-white border-2 border-gray-200 hover:border-gray-300 text-gray-700 font-medium py-3 px-6 rounded-xl transition-all duration-200 hover:shadow-md"
+                href="/login?mode=google"
+                className="flex items-center justify-center space-x-3 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2 border-2 border-gray-200 hover:border-gray-300 text-gray-700 font-medium py-3 px-6 rounded-xl transition-all duration-200 hover:shadow-md"
               >
                 <span>Sign in with Google</span>
               </a>
@@ -139,13 +139,13 @@ export default function HomePage() {
             </p>
           </div>
 
-          {/* Static sample demo \u2014 example content only, no AI calls.
+          {/* Static sample demo — example content only, no AI calls.
               The tabs just switch between three written examples. */}
           <section aria-labelledby="sample-heading" className="bg-white rounded-3xl shadow-2xl p-8">
             <div className="flex items-center justify-between mb-4">
               <h2 id="sample-heading" className="font-semibold text-gray-900">Example scan</h2>
               <span className="text-xs font-medium text-green-700 bg-green-100 rounded-lg px-2 py-1">
-                Sample \u2014 no AI was run
+                Sample — no AI was run
               </span>
             </div>
             <div role="tablist" aria-label="Example scans" className="flex flex-wrap gap-2 mb-6">
@@ -157,7 +157,21 @@ export default function HomePage() {
                   id={`sample-tab-${item.id}`}
                   aria-selected={sampleId === item.id}
                   aria-controls="sample-panel"
+                  tabIndex={sampleId === item.id ? 0 : -1}
                   onClick={() => setSampleId(item.id)}
+                  onKeyDown={(event) => {
+                    const ids = SAMPLES.map((s) => s.id);
+                    const i = ids.indexOf(item.id);
+                    let next: number | null = null;
+                    if (event.key === 'ArrowRight') next = (i + 1) % ids.length;
+                    if (event.key === 'ArrowLeft') next = (i - 1 + ids.length) % ids.length;
+                    if (event.key === 'Home') next = 0;
+                    if (event.key === 'End') next = ids.length - 1;
+                    if (next === null) return;
+                    event.preventDefault();
+                    setSampleId(ids[next]);
+                    document.getElementById(`sample-tab-${ids[next]}`)?.focus();
+                  }}
                   className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
                     sampleId === item.id
                       ? 'bg-green-700 text-white'
@@ -187,16 +201,16 @@ export default function HomePage() {
                   <p className="text-sm text-gray-600">{sample.materials}</p>
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-gray-900 mb-1">Recyclability score: {sample.score} / 10</h3>
+                  <h3 className="text-sm font-semibold text-gray-900 mb-1">Recyclability score: {sample.score}%</h3>
                   <div className="h-2 bg-gray-200 rounded-full" aria-hidden="true">
-                    <div className="h-2 bg-green-700 rounded-full" style={{ width: `${sample.score * 10}%` }} />
+                    <div className="h-2 bg-green-700 rounded-full" style={{ width: `${sample.score}%` }} />
                   </div>
                   <p className="text-sm text-gray-600 mt-1">{sample.scoreNote}</p>
                 </div>
                 <div>
                   <h3 className="text-sm font-semibold text-gray-900 mb-1">DIY idea</h3>
                   <p className="text-sm text-gray-600">
-                    <span className="font-medium text-gray-900">{sample.diyTitle}</span> \u2014 {sample.diy}
+                    <span className="font-medium text-gray-900">{sample.diyTitle}</span> — {sample.diy}
                   </p>
                 </div>
               </div>

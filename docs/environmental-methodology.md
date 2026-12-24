@@ -13,20 +13,32 @@ where they are weak. The factor table itself lives in
   equal-weight split across detected materials. Displayed as a
   range allowing roughly ±30% either way. It is not a
   measurement of the item in hand.
-- **Potential (DIY / recycling)** — what could be avoided if
-  the item is recycled instead of landfilled, or if a DIY
-  project made from it is finished. Both use the same
-  factor-based figure (below): assumed weight × material
-  share × avoided-vs-landfill factor, shown as its low–high
-  range. It depends on the item, not on which DIY idea was
-  picked, so every idea for one scan shows the same figure.
-  Potential is not saved yet.
-- **Verified (after completion)** — the same factor-based
-  range, once a completion photo has passed verification
-  (project match at 85%+ confidence plus the challenge
-  code). Verification proves the project was made; it does
-  not measure emissions, so the figure stays an estimate
-  even then. Points are awarded from this basis (below).
+- **Potential (recycling)** — what could be avoided if the
+  item is recycled instead of landfilled: assumed (or
+  user-corrected) weight × material share × WARM
+  avoided-vs-landfill factor, shown as its low–high range.
+  Potential is not saved yet; it counts only if the item is
+  actually recycled.
+- **Estimated (upcycle / DIY)** — a *separate* quantity, not
+  the recycling figure. Reuse does not earn WARM's recycling
+  credit (virgin production displaced by reprocessing). The
+  upcycle estimate is a disclosed scenario per kg: low =
+  landfill factor only (diversion/delay, no displaced
+  purchase), central = landfill + 50% of the production
+  factor (half-displacement assumption), high = landfill +
+  full production factor. Added project materials are not
+  counted, and the item may still be landfilled later. It
+  depends on the item, not on which DIY idea was picked.
+  Recycling and upcycle potentials are alternatives for one
+  item and are **never added together**; totals count a scan
+  once (first verified completion per scan only).
+- **Verified completion, estimated saving** — once a
+  completion photo has passed verification (project match at
+  85%+ confidence plus the challenge code), the *completion*
+  is verified. Verification does not measure emissions, so
+  the attached upcycle figure stays an estimate even then,
+  and is labelled that way everywhere it is totalled.
+  Points are awarded from the upcycle central basis (below).
 
 ## Recycling-vs-landfill factors
 
@@ -132,19 +144,27 @@ null rather than unsourced numbers.
 ## DIY points
 
 A verified DIY project earns
-`round(10 + min(factor central saving, 1 kg) × 20)` points —
-base 10, plus 20 per kg of the factor-based central saving
-above, with the saving counted toward points capped at 1 kg
+`round(10 + min(upcycle central saving, 1 kg) × 20)` points —
+base 10, plus 20 per kg of the upcycle central scenario
+above (not the recycling figure), with the saving counted
+toward points capped at 1 kg
 (30 points maximum). Realistic savings for one package are
 tens to a few hundred grams, so typical awards are 10–17
 points; the cap only binds on an unusual material/weight
 pairing and bounds what a wrong packaging type could mint.
 
-The basis is recomputed server-side at verification from the
-scan's stored materials and packaging type (assumed weight
-and equal-weight split as above); the scan row stores no
-weight or breakdown, so both are re-derived deterministically,
-exactly as the results page re-derives them. When no factor
+The basis is recomputed server-side from the scan's stored
+materials and packaging type (assumed weight from the single
+table in `src/lib/emission-factors.ts` and equal-weight
+split), or from the user's validated correction when one is
+stored (`corrected_weight_kg` /
+`corrected_material_breakdown`, POST /api/scan-corrections:
+1 g–5 kg, shares only for detected materials, normalised to
+100; until docs/analytics.sql runs the API reports
+persisted:false and the page labels it preview-only).
+Known gap: /api/verify still recomputes from the assumed
+basis, so a corrected preview can differ from the final
+award until verify reads the correction. When no factor
 covers the material, or there is no packaging type to assume
 a weight from, there is no saving figure and the project
 earns the base 10 only. A scan whose material was never
@@ -178,6 +198,26 @@ score is shown. It describes the material in general, not
 whether a given city's program accepts the item — the UI
 says so.
 
+## Factor publication references
+
+- US EPA Waste Reduction Model (WARM) v16 documentation
+  (Dec 2023) — recycling vs landfill factors:
+  https://www.epa.gov/system/files/documents/2023-12/warm-background_v16_dec.pdf
+- US EPA Waste Reduction Model versions:
+  https://www.epa.gov/waste-reduction-model/versions-waste-reduction-model
+- UK DESNZ/DEFRA greenhouse gas reporting conversion
+  factors (production/material-use factors; publisher page
+  for the current edition):
+  https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026
+- Circular Ecology Inventory of Carbon & Energy (ICE)
+  database (production range cross-checks; educational-use
+  terms apply):
+  https://circularecology.com/embodied-carbon-footprint-database.html
+
+The same list is exported as `EMISSION_FACTOR_REFERENCES`
+from `src/lib/emission-factors.ts` and linked on the Impact
+tab.
+
 ## Known weaknesses
 
 - The production footprint assumes primary material at the
@@ -195,10 +235,10 @@ says so.
   which is why awards dropped when the basis changed. The
   AI field remains in stored ideas; removing it from the
   generation prompt is a separate cleanup.
-- The assumed-weight table now exists in two places (the
-  research agent and `src/lib/emission-factors.ts`, which
-  prices points). They must stay in sync or the displayed
-  potential and the points basis drift apart.
+- The upcycle central figure rests on a half-displacement
+  assumption with no published factor behind it; the range
+  (no displacement to full) is the honest statement, and
+  added project materials are uncounted.
 - Recycling only avoids these emissions if the material is
   actually collected, sorted and reprocessed; contamination
   and local acceptance decide that, not the scan.

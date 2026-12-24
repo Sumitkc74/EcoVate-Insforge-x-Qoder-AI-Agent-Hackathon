@@ -1,11 +1,15 @@
 /**
  * GET /api/metrics?hours=24 — owner-only ai_metric summary.
  *
- * Same X-Backup-Token auth as /api/alerts/test and /api/backup
- * (backupTokenMatches; unset BACKUP_TOKEN refuses everyone).
+ * Owner-token auth, metrics scope: X-Metrics-Token (or the
+ * legacy X-Backup-Token header) must equal METRICS_TOKEN, or
+ * BACKUP_TOKEN while METRICS_TOKEN is unset. No applicable
+ * token set refuses everyone.
  * Aggregates only: counts by route/outcome/provider, latency
  * percentiles, verify outcome counts, and provider circuit
- * state. No user ids, emails, photos, or codes.
+ * state, plus optional-migration status (which one-time SQL
+ * objects exist yet — a missing one means a fallback is active,
+ * never silently). No user ids, emails, photos, or codes.
  *
  * Source order: public.ai_metrics (every metric, once
  * docs/ops-persistence.sql has run); before that, alert_events
@@ -13,17 +17,18 @@
  * is never mistaken for all traffic.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { backupTokenMatches } from '@/lib/backup/backup-auth';
+import { ownerTokenMatches } from '@/lib/backup/backup-auth';
 import { serverDb } from '@/lib/data/supabase';
 import { summarizeAiMetrics, type AiMetricRow } from '@/lib/ai-metrics';
 import { circuitSnapshot, refreshProviderCircuit } from '@/lib/vision/provider-circuit';
+import { migrationStatus } from '@/lib/migration-status';
 
 export const runtime = 'edge';
 
 const MAX_ROWS = 20000;
 
 export async function GET(request: NextRequest) {
-  if (!backupTokenMatches(request.headers.get('x-backup-token'))) {
+  if (!ownerTokenMatches('metrics', request.headers.get('x-metrics-token') ?? request.headers.get('x-backup-token'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const hoursRaw = Number(request.nextUrl.searchParams.get('hours') || '24');
@@ -91,7 +96,12 @@ export async function GET(request: NextRequest) {
     }
   } catch { /* columns not added yet */ }
 
-  await Promise.all([refreshProviderCircuit('gemini'), refreshProviderCircuit('groq')]);
+  const [migrations] = await Promise.all([
+    migrationStatus(),
+    refreshProviderCircuit('gemini'),
+    refreshProviderCircuit('groq'),
+  ]);
+  const missingMigrations = migrations.filter((m) => m.status === 'missing').map((m) => m.id);
 
   return NextResponse.json(
     {
@@ -110,6 +120,10 @@ export async function GET(request: NextRequest) {
         ? { verifyNote: 'verify_outcome column not present yet. Run docs/ops-persistence.sql.' }
         : {}),
       providerCircuit: circuitSnapshot(),
+      migrations,
+      ...(missingMigrations.length > 0
+        ? { migrationWarning: `Optional migrations missing (${missingMigrations.join(', ')}); related fallbacks are active. See each entry's sql file.` }
+        : {}),
     },
     { headers: { 'Cache-Control': 'no-store' } },
   );
