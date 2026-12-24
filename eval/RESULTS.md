@@ -17,7 +17,19 @@ No accuracy number exists yet — do not quote one.
   Groq `qwen/qwen3.8-27b` — record the actual models used
   (`GEMINI_MODEL` / `GROQ_VISION_MODEL` may override).
 
-## Run it (keys in env only, never on the command line)
+## Run it on the deployment (preferred; keys stay in Vercel)
+
+POST /api/benchmark/material is token-gated (X-Backup-Token,
+same as backup/metrics) and hard-capped at 40 calls/day.
+The runner sends the 20 stratified fixtures to each provider,
+writes predictions and scores them:
+
+```
+ECOVATE_BACKUP_TOKEN=... ECOVATE_BENCHMARK_CONFIRM=spend \
+  node scripts/run-deployed-benchmark.mjs --live
+```
+
+## Or locally (provider keys in env only, never on the command line)
 
 ```
 ECOVATE_PROVIDER_COMPARE_CONFIRM=spend node scripts/provider-compare.mjs \

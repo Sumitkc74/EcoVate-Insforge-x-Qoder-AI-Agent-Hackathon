@@ -1,0 +1,257 @@
+/**
+ * POST /api/benchmark/material — owner-only material benchmark.
+ *
+ * Runs ONE image through the same material identification the
+ * app uses (Gemini prompt/vocabulary from /api/material-guess,
+ * Groq via guessMaterialAndPackagingWithGroq) so the TrashNet
+ * eval can run against the deployment, where the provider keys
+ * live, instead of needing keys on a laptop.
+ *
+ * Auth: X-Backup-Token, same as /api/metrics and /api/backup
+ * (backupTokenMatches; unset BACKUP_TOKEN refuses everyone).
+ * No token, no access — there is no public path here.
+ *
+ * Body: { image: "data:image/jpeg;base64,...",
+ *         provider?: "gemini" | "groq" | "auto" }  (default auto)
+ * Explicit provider = that provider only, no fallback, so a
+ * per-provider benchmark measures one model. Auto = Gemini
+ * first, Groq fallback, like the app.
+ *
+ * Hard caps: one image per request, image size capped like the
+ * scan route, and BENCHMARK_DAILY_CAP calls per rolling 24h
+ * claimed in ai_metrics before any AI runs (in-memory fallback
+ * per instance when the table is unreachable). The image is
+ * EXIF-stripped before any provider sees it, fail closed.
+ *
+ * Returns { provider, model, material, materials,
+ * packaging_type, latency_ms, daily_cap: { limit, used } }.
+ * material is null when the model answers "unknown";
+ * materials is then [] (the coarse scorer reads that as trash).
+ */
+import { NextRequest, NextResponse } from 'next/server';
+import { backupTokenMatches } from '@/lib/backup/backup-auth';
+import { serverDb } from '@/lib/data/supabase';
+import { sanitizeImageDataUrl } from '@/lib/image-metadata';
+import { GEMINI_MODEL } from '@/lib/gemini-model';
+import { UNTRUSTED_TEXT_RULE } from '@/lib/prompt-guard';
+import { guessMaterialAndPackagingWithGroq } from '@/lib/vision/groq-vision';
+import {
+  isGeminiBackedOff,
+  noteGeminiQuotaHit,
+  clearGeminiBackoff,
+} from '@/lib/vision/gemini-backoff';
+import {
+  BENCHMARK_DAILY_CAP,
+  BENCHMARK_WINDOW_MS,
+  benchmarkOverCap,
+  claimBenchmarkInMemory,
+} from '@/lib/benchmark-cap';
+import { recordAiMetric } from '@/lib/alerts';
+
+// Two provider attempts must fit the 60s function limit.
+export const maxDuration = 60;
+
+// Same vocabulary as /api/material-guess so benchmark numbers
+// describe the shipped guess, not a benchmark-only prompt.
+const MATERIALS = [
+  'glass',
+  'PET plastic',
+  'HDPE plastic',
+  'aluminum',
+  'steel',
+  'cardboard',
+  'paper',
+  'mixed plastic',
+] as const;
+const PACKAGING_TYPES = [
+  'bottle',
+  'jar',
+  'can',
+  'box',
+  'bag',
+  'carton',
+  'wrapper',
+  'container',
+] as const;
+// Same ceiling as the scan route's image.
+const MAX_IMAGE_CHARS = 3_000_000;
+
+type Provider = 'gemini' | 'groq';
+type Guess = { material: string | null; packaging: string | null };
+
+const groqModel = () => process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
+
+/**
+ * Claim one of today's benchmark calls. Returns calls used in
+ * the window including this one, or null when over the cap.
+ * The claim row lands before counting, so concurrent requests
+ * see each other; a rejected claim stays logged (the attempt
+ * was made), matching claimAttemptWithId.
+ */
+async function claimBenchmarkCall(provider: string): Promise<number | null> {
+  const since = new Date(Date.now() - BENCHMARK_WINDOW_MS).toISOString();
+  try {
+    const { error } = await serverDb
+      .from('ai_metrics')
+      .insert([{ route: 'benchmark', outcome: 'claim', provider }]);
+    if (error) throw error;
+    const { data, error: countError } = await serverDb
+      .from('ai_metrics')
+      .select('id')
+      .eq('route', 'benchmark')
+      .eq('outcome', 'claim')
+      .gte('created_at', since)
+      .limit(BENCHMARK_DAILY_CAP + 1);
+    if (countError) throw countError;
+    const used = (data || []).length;
+    return benchmarkOverCap(used) ? null : used;
+  } catch {
+    // Table missing/unreachable: cap this instance in memory.
+    return claimBenchmarkInMemory() ? -1 : null;
+  }
+}
+
+async function guessWithGemini(dataUrl: string): Promise<Guess | null> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || isGeminiBackedOff()) return null;
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  const [, mimeType, base64] = match;
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `${UNTRUSTED_TEXT_RULE} Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: ${MATERIALS.join(', ')}. Also guess the packaging type, choosing only from: ${PACKAGING_TYPES.join(', ')}. Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If the image is blurry or indistinct so a field cannot be identified reliably, use "unknown" for it instead of guessing from shape or colour alone.`,
+                },
+                { inlineData: { mimeType, data: base64 } },
+              ],
+            },
+          ],
+          generationConfig: { temperature: 0, maxOutputTokens: 256 },
+        }),
+        signal: AbortSignal.timeout(25000),
+      },
+    );
+    if (response.status === 429) {
+      noteGeminiQuotaHit();
+      return null;
+    }
+    if (!response.ok) return null;
+    clearGeminiBackoff();
+    const json = await response.json();
+    const raw: string =
+      json?.candidates?.[0]?.content?.parts
+        ?.map((p: { text?: string }) => p.text || '')
+        .join(' ')
+        .trim() || '';
+    const objectMatch = raw.match(/\{[\s\S]*\}/);
+    if (!objectMatch) return null;
+    const parsed = JSON.parse(objectMatch[0]) as {
+      material?: unknown;
+      packaging_type?: unknown;
+    };
+    const material =
+      typeof parsed.material === 'string'
+        ? MATERIALS.find((m) => m.toLowerCase() === (parsed.material as string).toLowerCase()) || null
+        : null;
+    const packaging =
+      typeof parsed.packaging_type === 'string'
+        ? PACKAGING_TYPES.find(
+            (p) => p.toLowerCase() === (parsed.packaging_type as string).toLowerCase(),
+          ) || null
+        : null;
+    // A parsed answer with material "unknown" is still an
+    // answer (scored as no material), not a provider failure.
+    return { material, packaging };
+  } catch {
+    return null;
+  }
+}
+
+async function guessWithGroq(dataUrl: string): Promise<Guess | null> {
+  const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
+  return guess ? { material: guess.material, packaging: guess.packaging } : null;
+}
+
+export async function POST(request: NextRequest) {
+  if (!backupTokenMatches(request.headers.get('x-backup-token'))) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  let body: { image?: unknown; provider?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+  }
+  const requested = body.provider === undefined ? 'auto' : body.provider;
+  if (requested !== 'auto' && requested !== 'gemini' && requested !== 'groq') {
+    return NextResponse.json(
+      { error: 'provider must be "gemini", "groq" or "auto"' },
+      { status: 400 },
+    );
+  }
+  const rawDataUrl = typeof body.image === 'string' ? body.image : '';
+  if (!/^data:([^;]+);base64,(.+)$/.test(rawDataUrl)) {
+    return NextResponse.json({ error: 'No image supplied' }, { status: 400 });
+  }
+  if (rawDataUrl.length > MAX_IMAGE_CHARS) {
+    return NextResponse.json({ error: 'Image too large' }, { status: 413 });
+  }
+  // Strip EXIF/metadata before any provider, fail closed —
+  // same rule as scan/material-guess.
+  const dataUrl = sanitizeImageDataUrl(rawDataUrl);
+  if (!dataUrl) {
+    return NextResponse.json(
+      { error: 'Photo could not be read. Use a JPEG, PNG or WebP photo.' },
+      { status: 400 },
+    );
+  }
+
+  const used = await claimBenchmarkCall(requested);
+  if (used === null) {
+    return NextResponse.json(
+      { error: `Benchmark daily cap reached (${BENCHMARK_DAILY_CAP}/day). Try again tomorrow.` },
+      { status: 429 },
+    );
+  }
+
+  const started = Date.now();
+  let provider: Provider | null = null;
+  let guess: Guess | null = null;
+  if (requested === 'gemini' || requested === 'auto') {
+    guess = await guessWithGemini(dataUrl);
+    if (guess) provider = 'gemini';
+  }
+  if (!guess && (requested === 'groq' || requested === 'auto')) {
+    guess = await guessWithGroq(dataUrl);
+    if (guess) provider = 'groq';
+  }
+  const latencyMs = Date.now() - started;
+  if (!guess || !provider) {
+    recordAiMetric('benchmark', 'error', { latencyMs, provider: requested, unavailable: true });
+    return NextResponse.json(
+      { error: 'Benchmark provider unavailable', provider: requested, latency_ms: latencyMs },
+      { status: 503 },
+    );
+  }
+  recordAiMetric('benchmark', 'ok', { latencyMs, provider });
+  return NextResponse.json(
+    {
+      provider,
+      model: provider === 'gemini' ? GEMINI_MODEL : groqModel(),
+      material: guess.material,
+      materials: guess.material ? [guess.material] : [],
+      packaging_type: guess.packaging,
+      latency_ms: latencyMs,
+      daily_cap: { limit: BENCHMARK_DAILY_CAP, used: used > 0 ? used : null },
+    },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
+}

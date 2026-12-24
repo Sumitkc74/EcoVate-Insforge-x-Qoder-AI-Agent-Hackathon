@@ -558,3 +558,38 @@ console.log(`\n${passed} passed`);
     && resultsPage.includes('isSeattlePlace(recycleCity)'));
   console.log(`\n${passed} passed total`);
 }
+
+// === Deployed benchmark route (token-gated, capped) ===
+{
+  const { BENCHMARK_DAILY_CAP, benchmarkOverCap, claimBenchmarkInMemory, resetBenchmarkMemory } =
+    await import('../src/lib/benchmark-cap.ts');
+  check('benchmark cap is 40/day, over only past it',
+    BENCHMARK_DAILY_CAP === 40 && !benchmarkOverCap(40) && benchmarkOverCap(41));
+  resetBenchmarkMemory();
+  let allowed = 0;
+  for (let i = 0; i < 45; i += 1) if (claimBenchmarkInMemory(1_000_000 + i)) allowed += 1;
+  check('benchmark in-memory fallback allows exactly the cap', allowed === 40);
+  check('benchmark in-memory window expires after 24h',
+    claimBenchmarkInMemory(1_000_000 + 24 * 60 * 60 * 1000 + 100));
+  resetBenchmarkMemory();
+
+  const route = readFileSync(new URL('../src/app/api/benchmark/material/route.ts', import.meta.url), 'utf8');
+  check('benchmark route requires backup token before anything',
+    route.indexOf('backupTokenMatches') < route.indexOf('request.json()')
+    && route.includes("status: 401"));
+  check('benchmark route sanitizes before AI and claims cap before AI',
+    route.indexOf('sanitizeImageDataUrl(rawDataUrl)') < route.indexOf('claimBenchmarkCall(requested)')
+    && route.indexOf('claimBenchmarkCall(requested)') < route.indexOf('guessWithGemini(dataUrl)'));
+  check('benchmark route single image, size capped, provider validated',
+    route.includes('MAX_IMAGE_CHARS') && route.includes('status: 413')
+    && route.includes('provider must be'));
+  check('benchmark route returns provider/model/material/latency, no keys',
+    route.includes('latency_ms: latencyMs') && route.includes('daily_cap')
+    && !route.includes('apiKey,') && !route.includes('BACKUP_TOKEN,'));
+  const script = readFileSync(new URL('../scripts/run-deployed-benchmark.mjs', import.meta.url), 'utf8');
+  check('deployed benchmark script dry-run default, token env only, never printed',
+    script.includes("flag('--live')") && script.includes('ECOVATE_BACKUP_TOKEN')
+    && script.includes('ECOVATE_BENCHMARK_CONFIRM')
+    && !script.includes('console.log(process.env.ECOVATE_BACKUP_TOKEN)'));
+  console.log(`\n${passed} passed total`);
+}
