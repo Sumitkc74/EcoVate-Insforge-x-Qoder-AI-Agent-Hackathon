@@ -26,6 +26,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { runCoordinatorAgent } from '@/lib/agents';
 import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
+import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import {
   assertServiceKey,
   requireUser,
@@ -156,7 +157,12 @@ export async function POST(request: NextRequest) {
       if (!dlError && blob) {
         const contentType = blob.type || 'image/jpeg';
         const buffer = Buffer.from(await blob.arrayBuffer());
-        base64Image = `data:${contentType};base64,${buffer.toString('base64')}`;
+        // Stored photos were stripped at upload, but legacy
+        // rows may predate that: sanitize before the AI sees
+        // it, fail closed to the unreadable-photo path below.
+        base64Image = sanitizeImageDataUrl(
+          `data:${contentType};base64,${buffer.toString('base64')}`,
+        );
       }
     } catch (e) {
       console.error('Scan retry: could not read stored photo:', e);

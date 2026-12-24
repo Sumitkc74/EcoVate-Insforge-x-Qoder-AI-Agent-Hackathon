@@ -232,6 +232,8 @@ The database and the stored photos are backed up weekly, encrypted with age. Two
 
 Captured from the live demo on 29 November 2026. The scan screen shows the 18+ and photo-consent checkboxes (see `docs/screenshots/scan-consent.png` above).
 
+> Note: these screenshots predate the latest interface changes (landing-page sample tabs, dashboard activity/badges/export, results weight correction, extra verify photos) and should be retaken from the live demo before they are relied on as current.
+
 **Welcome**
 
 ![Welcome screen](docs/screenshots/home.jpg)

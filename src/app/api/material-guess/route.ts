@@ -4,6 +4,7 @@ import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/v
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { UNTRUSTED_TEXT_RULE } from '@/lib/prompt-guard';
+import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { serverDb } from '@/lib/data/supabase';
 import {
   requireUser,
@@ -148,12 +149,24 @@ async function handleGuess(
     );
   }
 
-  const dataUrl = body.image || '';
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) {
+  const rawDataUrl = body.image || '';
+  if (!/^data:([^;]+);base64,(.+)$/.test(rawDataUrl)) {
     return NextResponse.json({ error: 'No image supplied' }, { status: 400 });
   }
-  const [, mimeType, base64] = match;
+  // Strip EXIF/metadata before the photo reaches Gemini or Groq,
+  // same as the scan route: GPS/device data must not leave for an
+  // AI provider. Fail closed — an image that cannot be stripped
+  // (unsupported type, corrupt container) is rejected here, before
+  // any attempt is claimed, rather than sent unstripped. The
+  // sniffed type replaces the client-declared one.
+  const dataUrl = sanitizeImageDataUrl(rawDataUrl);
+  if (!dataUrl) {
+    return NextResponse.json(
+      { error: 'Photo could not be read. Use a JPEG, PNG or WebP photo.' },
+      { status: 400 },
+    );
+  }
+  const [, mimeType, base64] = dataUrl.match(/^data:([^;]+);base64,(.+)$/)!;
 
   // The scan page may attach the on-device shape detector's best
   // guess: a hypothesis for the vision model to confirm or correct

@@ -33,9 +33,25 @@
  * Materials with no published WARM factor (bioplastic, lined
  * cartons / Tetra Pak composites) deliberately have no entry:
  * the estimate excludes them and says so, rather than inventing
- * a factor. The production footprint on the Impact tab still
- * comes from the research agent's table; only its displayed
- * uncertainty range (+/-30%) comes from here.
+ * a factor.
+ *
+ * Production factors (productionKgCo2ePerKg) are a separate
+ * quantity: approximate cradle-to-gate emissions of making
+ * 1 kg of the material, used for the Impact tab's production
+ * footprint. Central values are the UK DESNZ/DEFRA greenhouse
+ * gas conversion factors' "material use" primary-material
+ * factors (kg CO2e per tonne, divided by 1000, rounded to two
+ * significant figures; plastic factors include forming,
+ * aluminium cans/foil excludes it). Low/high span the same
+ * table's recycled-feedstock factor and the Inventory of
+ * Carbon & Energy (ICE, University of Bath / Circular Ecology)
+ * general/virgin values where those disagree — recycled
+ * content is unknown for a scanned item, so the range is wide
+ * where that matters (aluminium especially: primary smelting
+ * dominates, recycled feedstock is an order of magnitude
+ * lower). Like the WARM ranges, this is an illustrative span
+ * of published variants, not a confidence interval, and no
+ * value here supports more than two significant figures.
  */
 
 export interface EmissionFactor {
@@ -47,6 +63,13 @@ export interface EmissionFactor {
   landfillKgCo2ePerKg: number;
   /** Avoided kg CO2e per kg when recycled instead of landfilled: low / central / high. */
   avoidedVsLandfill: { low: number; central: number; high: number };
+  /**
+   * Cradle-to-gate production kg CO2e per kg of material:
+   * low / central / high (see header for sources). Central is
+   * the primary-material factor; the range covers recycled
+   * feedstock through virgin-production variants.
+   */
+  productionKgCo2ePerKg: { low: number; central: number; high: number };
   /** One-line basis, shown in docs; not rendered per item. */
   basis: string;
 }
@@ -57,12 +80,30 @@ export interface EmissionFactor {
 // (v15: -1.15), HDPE -0.76/+0.02 (v15: -0.89), mixed plastics
 // -0.93/+0.02, mixed paper -3.55/+0.07, corrugated containers
 // -3.14/+0.18.
+//
+// Production factors (kg CO2e/kg, low/central/high): DESNZ/
+// DEFRA material-use primary factors as central (PET 3.86,
+// HDPE 3.09, average plastics 3.17, steel cans 2.86, glass
+// 1.40, paper 1.34, board 1.20, aluminium cans/foil excl.
+// forming 9.11), low from the same table's recycled-feedstock
+// factor (PET 2.21, HDPE 1.77, average plastics 1.57, glass
+// 0.82, paper 1.05, board 1.10) or ICE general values where
+// lower (steel general 1.46, aluminium general/world-average
+// 6.67), high from ICE virgin values where above central
+// (aluminium virgin primary 13.1, paper 1.49, average rigid
+// plastics 3.35, mixed paper/board 1.29). Rounded to two
+// significant figures. Aluminium's low end deliberately does
+// not use the recycled-feedstock factor (~1.0): a can's
+// recycled content is unknown but rarely near 100%, and the
+// ICE general value already averages typical recycled
+// content; the methodology doc says so.
 export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
   'pet plastic': {
     material: 'PET plastic',
     recyclingKgCo2ePerKg: -1.1,
     landfillKgCo2ePerKg: 0.02,
     avoidedVsLandfill: { low: 0.8, central: 1.2, high: 1.5 },
+    productionKgCo2ePerKg: { low: 2.2, central: 3.9, high: 3.9 },
     basis: 'EPA WARM v16 PET; range spans v15/v16 and +/-30%.',
   },
   'hdpe plastic': {
@@ -70,6 +111,7 @@ export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
     recyclingKgCo2ePerKg: -0.84,
     landfillKgCo2ePerKg: 0.02,
     avoidedVsLandfill: { low: 0.6, central: 0.86, high: 1.1 },
+    productionKgCo2ePerKg: { low: 1.8, central: 3.1, high: 3.1 },
     basis: 'EPA WARM v16 HDPE; range spans v15/v16 and +/-30%.',
   },
   glass: {
@@ -77,6 +119,7 @@ export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
     recyclingKgCo2ePerKg: -0.31,
     landfillKgCo2ePerKg: 0.02,
     avoidedVsLandfill: { low: 0.23, central: 0.33, high: 0.43 },
+    productionKgCo2ePerKg: { low: 0.82, central: 1.4, high: 1.4 },
     basis: 'EPA WARM v16 glass, +/-30%. Small per kg: glass is heavy and melts at high temperature either way.',
   },
   aluminum: {
@@ -84,6 +127,7 @@ export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
     recyclingKgCo2ePerKg: -10,
     landfillKgCo2ePerKg: 0.02,
     avoidedVsLandfill: { low: 7.9, central: 10, high: 13 },
+    productionKgCo2ePerKg: { low: 6.7, central: 9.1, high: 13 },
     basis: 'EPA WARM v16 aluminium cans; low end is the aluminium-ingot factor, high end +30%. Largest saving per kg of any packaging material.',
   },
   steel: {
@@ -91,6 +135,7 @@ export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
     recyclingKgCo2ePerKg: -2.0,
     landfillKgCo2ePerKg: 0.02,
     avoidedVsLandfill: { low: 1.4, central: 2.0, high: 2.6 },
+    productionKgCo2ePerKg: { low: 1.5, central: 2.9, high: 2.9 },
     basis: 'EPA WARM v16 steel cans, +/-30%.',
   },
   paper: {
@@ -98,6 +143,7 @@ export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
     recyclingKgCo2ePerKg: -3.9,
     landfillKgCo2ePerKg: 0.08,
     avoidedVsLandfill: { low: 0.6, central: 4.0, high: 5.2 },
+    productionKgCo2ePerKg: { low: 1.0, central: 1.3, high: 1.5 },
     basis: 'EPA WARM v16 mixed paper. The central value includes a forest-carbon storage credit; the low end excludes most of it, as other accounting does.',
   },
   cardboard: {
@@ -105,6 +151,7 @@ export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
     recyclingKgCo2ePerKg: -3.5,
     landfillKgCo2ePerKg: 0.2,
     avoidedVsLandfill: { low: 0.3, central: 3.7, high: 4.8 },
+    productionKgCo2ePerKg: { low: 1.1, central: 1.2, high: 1.3 },
     basis: 'EPA WARM v16 corrugated containers. As with paper, the central value includes a forest-carbon storage credit the low end excludes.',
   },
   'mixed plastic': {
@@ -112,6 +159,7 @@ export const EMISSION_FACTORS: Record<string, EmissionFactor> = {
     recyclingKgCo2ePerKg: -1.0,
     landfillKgCo2ePerKg: 0.02,
     avoidedVsLandfill: { low: 0.7, central: 1.0, high: 1.3 },
+    productionKgCo2ePerKg: { low: 1.6, central: 3.2, high: 3.4 },
     basis: 'EPA WARM v16 mixed plastics, +/-30%. Only applies if the material is actually accepted for recycling.',
   },
 };
@@ -169,6 +217,30 @@ export function estimateAvoidedCo2e(
   breakdown: { material: string; percentage: number }[],
   weightKg: number | null | undefined,
 ): AvoidedEstimate | null {
+  return estimateWithFactor(breakdown, weightKg, (factor) => factor.avoidedVsLandfill);
+}
+
+/**
+ * Production footprint of this item: sum over materials of
+ * weight x share x production factor, same basis and same
+ * exclusion rule as estimateAvoidedCo2e — a material with no
+ * published factor (bioplastic, lined carton, anything
+ * unrecognised) contributes nothing and is reported in
+ * unknownMaterials with knownSharePercent below 100, never a
+ * stand-in factor. Null when no share has a factor.
+ */
+export function estimateProductionCo2e(
+  breakdown: { material: string; percentage: number }[],
+  weightKg: number | null | undefined,
+): AvoidedEstimate | null {
+  return estimateWithFactor(breakdown, weightKg, (factor) => factor.productionKgCo2ePerKg);
+}
+
+function estimateWithFactor(
+  breakdown: { material: string; percentage: number }[],
+  weightKg: number | null | undefined,
+  pick: (factor: EmissionFactor) => Co2eRange,
+): AvoidedEstimate | null {
   if (weightKg == null || !Number.isFinite(weightKg) || weightKg <= 0) return null;
   if (!breakdown || breakdown.length === 0) return null;
   let low = 0;
@@ -184,9 +256,10 @@ export function estimateAvoidedCo2e(
       continue;
     }
     knownSharePercent += share * 100;
-    low += weightKg * share * factor.avoidedVsLandfill.low;
-    central += weightKg * share * factor.avoidedVsLandfill.central;
-    high += weightKg * share * factor.avoidedVsLandfill.high;
+    const range = pick(factor);
+    low += weightKg * share * range.low;
+    central += weightKg * share * range.central;
+    high += weightKg * share * range.high;
   }
   if (knownSharePercent <= 0) return null;
   return { low, central, high, knownSharePercent: Math.round(knownSharePercent), unknownMaterials };

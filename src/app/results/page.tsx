@@ -17,7 +17,7 @@ import { signInWithGoogle } from '@/lib/auth/auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
 import { getRecyclingGuidance, recyclabilityExplanation, RECYCLING_LOCAL_RULES_NOTE, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
 import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/local-recycling';
-import { diyPointsForFactorSaving, estimateAvoidedCo2e, formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, estimateAvoidedCo2e, estimateProductionCo2e, formatCo2eRange, uncertaintyRange } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -249,6 +249,14 @@ function ResultsContent() {
   const recyclingPotential = scanData
     ? estimateAvoidedCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
     : null;
+  // Same factor basis for the production footprint, only to
+  // surface its known share: a material with no published
+  // factor contributes nothing to the figure, and the Impact
+  // tab says what share of the packaging it covers (mirrors
+  // the potential-saving note below).
+  const productionEstimate = scanData
+    ? estimateProductionCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    : null;
   // A DIY project's potential saving and points use this same
   // factor basis (materials + assumed weight), recomputed
   // server-side at verification — the AI idea's own CO2
@@ -257,6 +265,55 @@ function ResultsContent() {
   // figure: it depends on the item, not the idea. No factor
   // means no figure and the base 10 points.
   const diyPointsIfVerified = diyPointsForFactorSaving(recyclingPotential?.central);
+  // Weight/material corrections (Impact tab): the scan assumes a
+  // weight from the packaging type and an equal material split.
+  // The user can correct both and see the saving recomputed here.
+  // Preview only: nothing is saved, and verification points still
+  // come from the saved scan, recomputed server-side — a corrected
+  // preview must never look like it changed the award basis.
+  const [correctedWeightG, setCorrectedWeightG] = useState<string | null>(null);
+  const [correctedShares, setCorrectedShares] = useState<string[] | null>(null);
+  useEffect(() => {
+    // A different scan starts from its own assumed figures again.
+    setCorrectedWeightG(null);
+    setCorrectedShares(null);
+  }, [scanId, scanData?.product_name]);
+  const breakdown = scanData?.material_breakdown ?? [];
+  const assumedWeightG =
+    scanData?.estimated_weight_kg != null ? Math.round(scanData.estimated_weight_kg * 1000) : null;
+  const weightGText = correctedWeightG ?? (assumedWeightG != null ? String(assumedWeightG) : '');
+  const shareTexts = breakdown.map(
+    (item, i) => correctedShares?.[i] ?? String(item.percentage),
+  );
+  const parsedWeightG = Number(weightGText);
+  const weightValid =
+    weightGText.trim() !== '' && Number.isFinite(parsedWeightG) && parsedWeightG >= 1 && parsedWeightG <= 5000;
+  const parsedShares = shareTexts.map((text) => Number(text));
+  const sharesValid = parsedShares.every(
+    (share) => Number.isFinite(share) && share >= 0 && share <= 100,
+  );
+  const shareSum = parsedShares.reduce((sum, share) => sum + (Number.isFinite(share) ? share : 0), 0);
+  const correctedBreakdown =
+    sharesValid && shareSum > 0
+      ? breakdown.map((item, i) => ({
+          material: item.material,
+          percentage: (parsedShares[i] / shareSum) * 100,
+        }))
+      : null;
+  const correctedPotential =
+    correctedBreakdown && weightValid
+      ? estimateAvoidedCo2e(correctedBreakdown, parsedWeightG / 1000)
+      : null;
+  const correctedFootprintKg =
+    scanData?.carbon_footprint_kg != null && assumedWeightG != null && assumedWeightG > 0 && weightValid
+      ? scanData.carbon_footprint_kg * (parsedWeightG / assumedWeightG)
+      : null;
+  const correctionsChanged =
+    correctedWeightG !== null || correctedShares !== null;
+  const resetCorrections = () => {
+    setCorrectedWeightG(null);
+    setCorrectedShares(null);
+  };
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -689,7 +746,7 @@ function ResultsContent() {
                     <h2 className="font-semibold text-gray-900">Estimated Carbon Footprint</h2>
                     <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : formatCo2eRange(uncertaintyRange(scanData.carbon_footprint_kg))}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. The range allows roughly 30% either way; it is an estimate from the scan, not a measurement.` : 'Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.'}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. The range allows roughly 30% either way; it is an estimate from the scan, not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}` : `Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}`}</p>
                 </div>
 
                 {/* Potential saving (recycling): factor-based, and
@@ -763,6 +820,107 @@ function ResultsContent() {
                     ))}
                   </div>
                 </div>
+                )}
+
+                {/* Correct the assumptions: weight and material
+                    split are estimates, so let the user fix them
+                    and see the figures recomputed. Preview only —
+                    the saved scan, and the points basis at
+                    verification, do not change. */}
+                {breakdown.length > 0 && (
+                  <div className="bg-gray-50 rounded-xl p-4">
+                    <h2 className="font-semibold text-gray-900 mb-1">Correct the weight or split</h2>
+                    <p className="text-sm text-gray-600 mb-4">
+                      Know the real weight, or that one material is most of the item? Change the
+                      numbers and the saving updates. This is a preview only \u2014 your saved scan
+                      and its points do not change.
+                    </p>
+                    <label className="block text-sm font-medium text-gray-700 mb-3">
+                      Weight (grams)
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={1}
+                        max={5000}
+                        value={weightGText}
+                        onChange={(e) => setCorrectedWeightG(e.target.value)}
+                        className="mt-1 block w-32 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                      />
+                    </label>
+                    {!weightValid && (
+                      <p className="text-sm text-red-600 mb-3">Enter a weight between 1 and 5000 grams.</p>
+                    )}
+                    <div className="space-y-2 mb-3">
+                      {breakdown.map((item, i) => (
+                        <label key={i} className="flex items-center gap-3 text-sm text-gray-700">
+                          <span className="w-24 shrink-0">{item.material}</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            max={100}
+                            value={shareTexts[i]}
+                            onChange={(e) => {
+                              const next = [...shareTexts];
+                              next[i] = e.target.value;
+                              setCorrectedShares(next);
+                            }}
+                            className="w-20 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                            aria-label={`${item.material} share in percent`}
+                          />
+                          <span>%</span>
+                          {correctedBreakdown && (
+                            <span className="text-xs text-gray-500">
+                              counted as {Math.round(correctedBreakdown[i].percentage)}%
+                            </span>
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                    {!sharesValid || shareSum <= 0 ? (
+                      <p className="text-sm text-red-600 mb-3">
+                        Each share must be 0\u2013100, and at least one must be above 0.
+                      </p>
+                    ) : Math.round(shareSum) !== 100 ? (
+                      <p className="text-sm text-gray-600 mb-3">
+                        Shares add to {Math.round(shareSum)}% \u2014 they are scaled to 100% for the
+                        calculation.
+                      </p>
+                    ) : null}
+                    <div className="space-y-1 text-sm text-gray-600">
+                      <p>
+                        Potential saving with your numbers:{' '}
+                        <span className="font-semibold text-green-700">
+                          {correctedPotential ? formatCo2eRange(correctedPotential) : 'Unavailable'}
+                        </span>
+                        {recyclingPotential && (
+                          <> (scan estimate: {formatCo2eRange(recyclingPotential)})</>
+                        )}
+                      </p>
+                      {correctedFootprintKg != null && (
+                        <p>
+                          Footprint at this weight:{' '}
+                          <span className="font-semibold text-gray-900">
+                            {formatCo2eRange(uncertaintyRange(correctedFootprintKg))}
+                          </span>
+                        </p>
+                      )}
+                      <p>
+                        Points preview at this saving: {diyPointsForFactorSaving(correctedPotential?.central)}{' '}
+                        (scan basis: {diyPointsIfVerified}). Points are set from the saved scan when
+                        your project is verified.
+                      </p>
+                    </div>
+                    {correctionsChanged && (
+                      <button
+                        type="button"
+                        onClick={resetCorrections}
+                        className="mt-3 inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-gray-300 hover:bg-gray-50 transition-colors"
+                      >
+                        Reset to scan estimates
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}

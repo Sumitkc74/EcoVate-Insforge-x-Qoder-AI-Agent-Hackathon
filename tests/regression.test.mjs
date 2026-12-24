@@ -401,3 +401,124 @@ console.log(`\n${passed} passed`);
     && Math.abs(partial.saving.central - 0.0132) < 1e-9 && partial.points === 10);
   console.log(`\n${passed} passed total`);
 }
+
+// === Slice A: production factors, server dHash, sanitize-before-AI ===
+// (Appended section; other slices append their own — keep separate.)
+{
+  const { emissionFactorFor, estimateProductionCo2e } =
+    await import('../src/lib/emission-factors.ts');
+  const { runResearchAgent } = await import('../src/lib/agents/research-agent.ts');
+  const { sanitizeImageBytes, sanitizeImageDataUrl, jpegExifOrientation } =
+    await import('../src/lib/image-metadata.ts');
+  const { serverDhash } = await import('../src/lib/verify/server-photo-hash.ts');
+  const jpeg = (await import('jpeg-js')).default;
+  const { PNG } = await import('pngjs');
+
+  // Production factors: documented centrals, ranges ordered,
+  // no factor invented for bioplastic / tetra pak.
+  check('sliceA PET production central 3.9', emissionFactorFor('PET plastic')?.productionKgCo2ePerKg.central === 3.9);
+  check('sliceA aluminium production range spans variants', (() => {
+    const p = emissionFactorFor('aluminum')?.productionKgCo2ePerKg;
+    return p !== undefined && p.low < p.central && p.central < p.high;
+  })());
+  check('sliceA bioplastic/tetra no production factor',
+    emissionFactorFor('bioplastic') === null && emissionFactorFor('tetra pak') === null);
+  const prodBottle = estimateProductionCo2e([{ material: 'PET plastic', percentage: 100 }], 0.05);
+  check('sliceA PET bottle production 0.195kg central',
+    prodBottle !== null && Math.abs(prodBottle.central - 0.195) < 1e-9 && prodBottle.knownSharePercent === 100);
+  const prodPartial = estimateProductionCo2e(
+    [{ material: 'glass', percentage: 50 }, { material: 'bioplastic', percentage: 50 }], 0.08);
+  check('sliceA production unknown share excluded, not stand-in',
+    prodPartial !== null && prodPartial.knownSharePercent === 50
+    && Math.abs(prodPartial.central - 0.056) < 1e-9
+    && prodPartial.unknownMaterials[0] === 'bioplastic');
+  check('sliceA production no known material, no figure',
+    estimateProductionCo2e([{ material: 'bioplastic', percentage: 100 }], 0.05) === null);
+
+  // Research agent on documented factors; water/energy null.
+  const pet = (await runResearchAgent(['PET plastic'], 'bottle')).result;
+  check('sliceA research PET footprint from factor table',
+    pet !== null && Math.abs(pet.carbon_footprint_kg - 0.195) < 1e-9
+    && pet.material_breakdown[0].carbon_intensity === 3.9
+    && pet.carbon_footprint_known_share_percent === 100);
+  check('sliceA research water/energy null, not invented',
+    pet !== null && pet.water_usage_liters === null && pet.energy_consumption_mj === null);
+  const bio = (await runResearchAgent(['bioplastic'], 'wrapper')).result;
+  check('sliceA research bioplastic no footprint, heuristic score kept',
+    bio !== null && bio.carbon_footprint_kg === null && bio.recyclability_score === 30
+    && bio.material_breakdown[0].carbon_intensity === undefined);
+  const unknownMat = (await runResearchAgent(['unobtanium'], 'box')).result;
+  check('sliceA research unknown material no stand-in figures',
+    unknownMat !== null && unknownMat.carbon_footprint_kg === null && unknownMat.recyclability_score === null);
+  const carton = (await runResearchAgent(['mixed plastic'], 'carton', { materialUnknown: true })).result;
+  check('sliceA research unknown carton keeps score, no footprint',
+    carton !== null && carton.recyclability_score === 60 && carton.carbon_footprint_kg === null);
+
+  // Fixtures: 90x80 horizontal gradient, dark left -> bright right.
+  const W = 90; const H = 80;
+  const rgba = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = Math.round((x / (W - 1)) * 255);
+    const o = (y * W + x) * 4;
+    rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255;
+  }
+  const png = new PNG({ width: W, height: H });
+  png.data = Buffer.from(rgba);
+  const pngBytes = PNG.sync.write(png);
+  const jpegBytes = jpeg.encode({ data: rgba, width: W, height: H }, 90).data;
+
+  // Server dHash: increasing gradient -> all zero bits, both decoders.
+  check('sliceA server dhash PNG gradient', serverDhash(pngBytes) === '0000000000000000');
+  check('sliceA server dhash JPEG gradient', serverDhash(jpegBytes) === '0000000000000000');
+  check('sliceA server dhash WebP unsupported null',
+    serverDhash(Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8Lxxxx', 'binary')) === null);
+  check('sliceA server dhash corrupt null', serverDhash(Buffer.from([0xff, 0xd8, 0xff, 0x00])) === null);
+
+  // EXIF orientation 3 (180) flips the gradient for the hash,
+  // matching the browser canvas; sanitize strips the APP1.
+  const exifPayload = Buffer.from([
+    0x45, 0x78, 0x69, 0x66, 0x00, 0x00, // Exif\0\0
+    0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, // II, 42, IFD at 8
+    0x01, 0x00, // 1 entry
+    0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, // orientation=3
+    0x00, 0x00, 0x00, 0x00,
+  ]);
+  const app1 = Buffer.concat([
+    Buffer.from([0xff, 0xe1, (exifPayload.length + 2) >> 8, (exifPayload.length + 2) & 0xff]),
+    exifPayload,
+  ]);
+  const jpegExif = Buffer.concat([jpegBytes.subarray(0, 2), app1, jpegBytes.subarray(2)]);
+  check('sliceA EXIF orientation parsed', jpegExifOrientation(jpegExif) === 3);
+  check('sliceA server dhash applies orientation', serverDhash(jpegExif) === 'ffffffffffffffff');
+  const sanitized = sanitizeImageBytes(jpegExif);
+  check('sliceA sanitize strips EXIF APP1',
+    sanitized !== null && sanitized.type === 'image/jpeg'
+    && !Buffer.from(sanitized.bytes).includes('Exif')
+    && jpegExifOrientation(sanitized.bytes) === null);
+  check('sliceA sanitize data url sniffs real type',
+    (sanitizeImageDataUrl(`data:image/png;base64,${jpegExif.toString('base64')}`) ?? '')
+      .startsWith('data:image/jpeg;base64,'));
+  check('sliceA sanitize fails closed on garbage',
+    sanitizeImageBytes(Buffer.from('not an image')) === null
+    && sanitizeImageDataUrl('data:image/jpeg;base64,AAAA') === null
+    && sanitizeImageDataUrl('https://example.com/x.jpg') === null);
+  console.log(`\n${passed} passed total`);
+}
+
+// === Follow-up: sanitize material-guess + diy-ideas, known share ===
+{
+  const guessRoute = readFileSync(new URL('../src/app/api/material-guess/route.ts', import.meta.url), 'utf8');
+  check('followup material-guess sanitizes before AI, fail closed',
+    guessRoute.includes('sanitizeImageDataUrl(rawDataUrl)')
+    && guessRoute.includes('Photo could not be read')
+    && !guessRoute.includes('guessMaterialAndPackagingWithGroq(rawDataUrl'));
+  const diyRoute = readFileSync(new URL('../src/app/api/diy-ideas/route.ts', import.meta.url), 'utf8');
+  check('followup diy-ideas sanitizes stored photo before vision, fail closed',
+    diyRoute.includes('sanitizeImageBytes(buffer)')
+    && diyRoute.includes('base64 ? await runVisionAgent(base64) : { result: null }'));
+  const resultsPage = readFileSync(new URL('../src/app/results/page.tsx', import.meta.url), 'utf8');
+  check('followup results surfaces production known share',
+    resultsPage.includes('estimateProductionCo2e(scanData.material_breakdown')
+    && resultsPage.includes('productionEstimate.knownSharePercent < 100'));
+  console.log(`\n${passed} passed total`);
+}

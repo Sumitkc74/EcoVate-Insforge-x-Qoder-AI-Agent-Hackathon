@@ -35,6 +35,7 @@
 
 import { serverStorage } from './supabase';
 import { findExistingNames } from '../pagination';
+import { detectImageType, stripImageMetadata } from '../image-metadata';
 
 const BUCKET_NAME = 'user-uploads';
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -56,193 +57,18 @@ const ALLOWED_IMAGE_TYPES: Record<string, string> = {
 };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
-// ---------------------------------------------------------------------
-// Content validation + metadata stripping (pure, unit-testable).
-//
-// The declared MIME type is client-supplied, so it proves nothing:
-// a renamed file (or a polyglot) would be stored and later served
-// from /api/image with an image Content-Type. The magic bytes are
-// checked against the declared type and a mismatch is rejected.
-//
-// Metadata is stripped before storage: EXIF can carry GPS
-// coordinates, device serials and timestamps, and none of it is
-// needed to display the photo. sharp is NOT a direct dependency
-// (it only arrives transitively as Next's optional image
-// optimizer), so importing it here would rely on an undeclared
-// package; instead the container formats are rewritten in pure TS:
-// JPEG APP1/APP13/COM segments dropped, PNG ancillary chunks
-// dropped, WebP EXIF/XMP chunks dropped. Pixel data is copied
-// byte-for-byte — no re-encode, no quality loss. One caveat: the
-// EXIF orientation tag goes with the rest, so a small photo that
-// relied on it (the client downscaler returns photos already
-// <=1024px unchanged, EXIF and all) can display rotated. Baking
-// orientation in would need a real decode/re-encode (sharp as a
-// declared dependency) — see docs/security-notes.md.
-// ---------------------------------------------------------------------
-
-export type DetectedImageType = 'image/jpeg' | 'image/png' | 'image/webp';
-
-// Sniff the real type from the leading bytes, or null when the
-// bytes are none of the accepted formats (including empty input).
-export function detectImageType(bytes: Uint8Array): DetectedImageType | null {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  const pngSig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (bytes.length >= pngSig.length && pngSig.every((b, i) => bytes[i] === b)) {
-    return 'image/png';
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && // RIFF
-    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50 // WEBP
-  ) {
-    return 'image/webp';
-  }
-  return null;
-}
-
-function concatBytes(parts: Uint8Array[]): Uint8Array {
-  const total = parts.reduce((n, p) => n + p.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
-}
-
-// JPEG: walk the marker segments up to SOS (start of scan); the
-// entropy-coded data after SOS is copied verbatim. APP1 carries
-// EXIF and XMP, APP13 carries Photoshop IRB (which can embed
-// EXIF/IPTC), COM is a free-text comment — all three are dropped.
-// Everything else (quantization/Huffman tables, frame headers,
-// JFIF APP0, restart markers) is kept as-is.
-export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
-  if (detectImageType(bytes) !== 'image/jpeg') throw new Error('Not a JPEG photo');
-  const parts: Uint8Array[] = [bytes.subarray(0, 2)]; // SOI
-  let i = 2;
-  while (i < bytes.length) {
-    if (bytes[i] !== 0xff) throw new Error('Corrupt JPEG photo');
-    // Skip 0xFF padding bytes before the marker code.
-    let j = i + 1;
-    while (j < bytes.length && bytes[j] === 0xff) j++;
-    if (j >= bytes.length) throw new Error('Corrupt JPEG photo');
-    const marker = bytes[j];
-    if (marker === 0xda) {
-      // SOS: header + entropy data, copied untouched — but only up
-      // to EOI. In entropy data a 0xFF is always stuffed (FF00) or
-      // a restart marker, so the first FFD9 really is the end;
-      // anything after it is trailing junk (a polyglot payload)
-      // and is dropped. No EOI (truncated file): keep the rest.
-      if (j + 3 > bytes.length) throw new Error('Corrupt JPEG photo');
-      const sosHeaderEnd = j + 1 + ((bytes[j + 1] << 8) | bytes[j + 2]);
-      let end = bytes.length;
-      for (let k = sosHeaderEnd; k + 1 < bytes.length; k++) {
-        if (bytes[k] === 0xff && bytes[k + 1] === 0xd9) {
-          end = k + 2;
-          break;
-        }
-      }
-      parts.push(bytes.subarray(i, end));
-      return concatBytes(parts);
-    }
-    if (marker === 0xd9) {
-      // EOI with no scan data — keep it and stop.
-      parts.push(bytes.subarray(i, j + 1));
-      return concatBytes(parts);
-    }
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
-      // Standalone markers carry no length field.
-      parts.push(bytes.subarray(i, j + 1));
-      i = j + 1;
-      continue;
-    }
-    if (j + 3 > bytes.length) throw new Error('Corrupt JPEG photo');
-    const segLength = (bytes[j + 1] << 8) | bytes[j + 2]; // includes its own 2 bytes
-    if (segLength < 2 || j + 1 + segLength > bytes.length) {
-      throw new Error('Corrupt JPEG photo');
-    }
-    const isMetadata = marker === 0xe1 || marker === 0xed || marker === 0xfe;
-    if (!isMetadata) parts.push(bytes.subarray(i, j + 1 + segLength));
-    i = j + 1 + segLength;
-  }
-  throw new Error('Corrupt JPEG photo'); // no SOS/EOI found
-}
-
-// PNG: keep only the chunks needed to render — IHDR, PLTE, tRNS,
-// IDAT, IEND. Everything else (eXIf, tEXt/iTXt/zTXt, tIME, iCCP,
-// gAMA, ...) is ancillary metadata and is dropped. CRCs stay valid
-// because kept chunks are copied byte-for-byte.
-const PNG_KEEP_CHUNKS = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND']);
-export function stripPngMetadata(bytes: Uint8Array): Uint8Array {
-  if (detectImageType(bytes) !== 'image/png') throw new Error('Not a PNG photo');
-  const parts: Uint8Array[] = [bytes.subarray(0, 8)];
-  let i = 8;
-  let sawIend = false;
-  while (i < bytes.length) {
-    if (i + 8 > bytes.length) throw new Error('Corrupt PNG photo');
-    const length =
-      bytes[i] * 0x1000000 + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3];
-    const type = String.fromCharCode(bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]);
-    const chunkEnd = i + 8 + length + 4; // length + type + data + CRC
-    if (chunkEnd > bytes.length) throw new Error('Corrupt PNG photo');
-    if (PNG_KEEP_CHUNKS.has(type)) parts.push(bytes.subarray(i, chunkEnd));
-    i = chunkEnd;
-    if (type === 'IEND') {
-      sawIend = true;
-      break; // anything after IEND is trailing junk, not image data
-    }
-  }
-  if (!sawIend) throw new Error('Corrupt PNG photo');
-  return concatBytes(parts);
-}
-
-// WebP: RIFF container of FourCC chunks (padded to even sizes).
-// Drop the EXIF and XMP chunks, clear their VP8X feature flags so
-// decoders do not expect chunks that are no longer there, and
-// rewrite the RIFF size. ICCP is kept (colour profile, not
-// personal metadata).
-export function stripWebpMetadata(bytes: Uint8Array): Uint8Array {
-  if (detectImageType(bytes) !== 'image/webp') throw new Error('Not a WebP photo');
-  const parts: Uint8Array[] = [];
-  let i = 12;
-  while (i < bytes.length) {
-    if (i + 8 > bytes.length) throw new Error('Corrupt WebP photo');
-    const type = String.fromCharCode(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]);
-    const length =
-      bytes[i + 4] + (bytes[i + 5] << 8) + (bytes[i + 6] << 16) + bytes[i + 7] * 0x1000000;
-    const chunkEnd = i + 8 + length + (length % 2);
-    if (chunkEnd > bytes.length) throw new Error('Corrupt WebP photo');
-    if (type !== 'EXIF' && type !== 'XMP ') {
-      const chunk = bytes.slice(i, chunkEnd); // copy: VP8X flags may be edited
-      if (type === 'VP8X' && length >= 1) {
-        chunk[8] &= ~(0x08 | 0x04); // clear EXIF + XMP feature bits
-      }
-      parts.push(chunk);
-    }
-    i = chunkEnd;
-  }
-  const body = concatBytes(parts);
-  const out = new Uint8Array(12 + body.length);
-  out.set(bytes.subarray(0, 12)); // "RIFF" + size + "WEBP"
-  const riffSize = 4 + body.length; // "WEBP" + chunks
-  out[4] = riffSize & 0xff;
-  out[5] = (riffSize >> 8) & 0xff;
-  out[6] = (riffSize >> 16) & 0xff;
-  out[7] = (riffSize >> 24) & 0xff;
-  out.set(body, 12);
-  return out;
-}
-
-// Strip metadata for a detected type. Throws on corrupt input so
-// the upload is rejected rather than stored unstripped.
-export function stripImageMetadata(bytes: Uint8Array, type: DetectedImageType): Uint8Array {
-  if (type === 'image/jpeg') return stripJpegMetadata(bytes);
-  if (type === 'image/png') return stripPngMetadata(bytes);
-  return stripWebpMetadata(bytes);
-}
+// Content validation + metadata stripping live in
+// src/lib/image-metadata.ts (pure; shared with the scan/verify
+// routes' sanitize-before-AI step). Re-exported here so
+// existing storage callers keep their import path.
+export {
+  detectImageType,
+  stripJpegMetadata,
+  stripPngMetadata,
+  stripWebpMetadata,
+  stripImageMetadata,
+  type DetectedImageType,
+} from '../image-metadata';
 
 // Extract the storage key from any form a stored image URL takes:
 // the Supabase permanent public URL

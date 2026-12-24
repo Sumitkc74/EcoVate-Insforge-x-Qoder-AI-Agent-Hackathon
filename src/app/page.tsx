@@ -14,9 +14,56 @@ import { useRouter } from 'next/navigation';
 import { auth } from '@/lib/data/supabase';
 import { readAnonSession } from '@/lib/auth/client-auth';
 
+
+// Static example scans for the landing demo. Example content only:
+// no AI was run, nothing is uploaded, and the scores are illustrative.
+const SAMPLES = [
+  {
+    id: 'bottle',
+    tab: 'Bottle',
+    name: 'Plastic drinks bottle',
+    blurb: 'Sample photo result, shown so you can see what a scan looks like.',
+    materials: 'PET plastic bottle \u00b7 PP plastic cap \u00b7 paper label',
+    score: 8,
+    scoreNote: 'Widely recyclable once rinsed, cap back on.',
+    diyTitle: 'Self-watering planter',
+    diy: 'cut the bottle in half, invert the top into the base, and let the cap end wick water to the soil. About 20 minutes, easy.',
+    icon: 'M10 2h4v4l2 3v33a4 4 0 01-4 4 4 4 0 01-4-4V9l2-3V2z',
+    iconLines: 'M8 20h8M8 32h8',
+  },
+  {
+    id: 'box',
+    tab: 'Cardboard box',
+    name: 'Cardboard delivery box',
+    blurb: 'Sample photo result, shown so you can see what a scan looks like.',
+    materials: 'Corrugated cardboard \u00b7 paper tape',
+    score: 9,
+    scoreNote: 'Recyclable dry and flattened. Remove plastic tape first.',
+    diyTitle: 'Desk organiser',
+    diy: 'cut the flaps into dividers and slot them inside the box for pens, cables, and notebooks. About 15 minutes, easy.',
+    icon: 'M4 14l8-6 8 6v22a4 4 0 01-4 4H8a4 4 0 01-4-4V14z',
+    iconLines: 'M4 14h16M12 8v12',
+  },
+  {
+    id: 'can',
+    tab: 'Aluminium can',
+    name: 'Aluminium drinks can',
+    blurb: 'Sample photo result, shown so you can see what a scan looks like.',
+    materials: 'Aluminium can body \u00b7 aluminium lid',
+    score: 9,
+    scoreNote: 'Widely recyclable. Rinse it and leave the tab on.',
+    diyTitle: 'Pencil holder',
+    diy: 'rinse the can, smooth the rim, and wrap it in scrap paper or fabric. About 10 minutes, easy. Mind the sharp edge.',
+    icon: 'M7 6h10v34a4 4 0 01-4 4h-2a4 4 0 01-4-4V6z',
+    iconLines: 'M7 14h10M7 34h10',
+  },
+] as const;
+
 export default function HomePage() {
   const router = useRouter();
   const [checking, setChecking] = useState(true);
+  const [sampleId, setSampleId] = useState<(typeof SAMPLES)[number]['id']>('bottle');
+  const sample = SAMPLES.find((item) => item.id === sampleId) ?? SAMPLES[0];
 
   useEffect(() => {
     let cancelled = false;
@@ -92,45 +139,66 @@ export default function HomePage() {
             </p>
           </div>
 
-          {/* Static sample demo — example content only, no AI calls */}
+          {/* Static sample demo \u2014 example content only, no AI calls.
+              The tabs just switch between three written examples. */}
           <section aria-labelledby="sample-heading" className="bg-white rounded-3xl shadow-2xl p-8">
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center justify-between mb-4">
               <h2 id="sample-heading" className="font-semibold text-gray-900">Example scan</h2>
               <span className="text-xs font-medium text-green-700 bg-green-100 rounded-lg px-2 py-1">
-                Sample — no AI was run
+                Sample \u2014 no AI was run
               </span>
             </div>
-            <div className="flex items-start space-x-4 mb-6">
-              <div className="w-16 h-24 bg-green-50 rounded-2xl flex items-center justify-center flex-shrink-0" aria-hidden="true">
-                <svg className="w-8 h-16 text-green-700" fill="none" stroke="currentColor" viewBox="0 0 24 48">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 2h4v4l2 3v33a4 4 0 01-4 4 4 4 0 01-4-4V9l2-3V2z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 20h8M8 32h8" />
-                </svg>
-              </div>
-              <div>
-                <p className="font-semibold text-gray-900">Plastic drinks bottle</p>
-                <p className="text-sm text-gray-600">Sample photo result, shown so you can see what a scan looks like.</p>
-              </div>
+            <div role="tablist" aria-label="Example scans" className="flex flex-wrap gap-2 mb-6">
+              {SAMPLES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  id={`sample-tab-${item.id}`}
+                  aria-selected={sampleId === item.id}
+                  aria-controls="sample-panel"
+                  onClick={() => setSampleId(item.id)}
+                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                    sampleId === item.id
+                      ? 'bg-green-700 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
+                >
+                  {item.tab}
+                </button>
+              ))}
             </div>
-            <div className="space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 mb-1">Materials</h3>
-                <p className="text-sm text-gray-600">PET plastic bottle · PP plastic cap · paper label</p>
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 mb-1">Recyclability score: 8 / 10</h3>
-                <div className="h-2 bg-gray-200 rounded-full" aria-hidden="true">
-                  <div className="h-2 w-4/5 bg-green-700 rounded-full" />
+            <div role="tabpanel" id="sample-panel" aria-labelledby={`sample-tab-${sample.id}`}>
+              <div className="flex items-start space-x-4 mb-6">
+                <div className="w-16 h-24 bg-green-50 rounded-2xl flex items-center justify-center flex-shrink-0" aria-hidden="true">
+                  <svg className="w-8 h-16 text-green-700" fill="none" stroke="currentColor" viewBox="0 0 24 48">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={sample.icon} />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={sample.iconLines} />
+                  </svg>
                 </div>
-                <p className="text-sm text-gray-600 mt-1">Widely recyclable once rinsed, cap back on.</p>
+                <div>
+                  <p className="font-semibold text-gray-900">{sample.name}</p>
+                  <p className="text-sm text-gray-600">{sample.blurb}</p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 mb-1">DIY idea</h3>
-                <p className="text-sm text-gray-600">
-                  <span className="font-medium text-gray-900">Self-watering planter</span> — cut the
-                  bottle in half, invert the top into the base, and let the cap end wick water to
-                  the soil. About 20 minutes, easy.
-                </p>
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900 mb-1">Materials</h3>
+                  <p className="text-sm text-gray-600">{sample.materials}</p>
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900 mb-1">Recyclability score: {sample.score} / 10</h3>
+                  <div className="h-2 bg-gray-200 rounded-full" aria-hidden="true">
+                    <div className="h-2 bg-green-700 rounded-full" style={{ width: `${sample.score * 10}%` }} />
+                  </div>
+                  <p className="text-sm text-gray-600 mt-1">{sample.scoreNote}</p>
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900 mb-1">DIY idea</h3>
+                  <p className="text-sm text-gray-600">
+                    <span className="font-medium text-gray-900">{sample.diyTitle}</span> \u2014 {sample.diy}
+                  </p>
+                </div>
               </div>
             </div>
           </section>

@@ -23,6 +23,7 @@ import { recordAiMetric } from '@/lib/alerts';
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage, type DIYIdea } from '@/lib/data/supabase';
 import { storageKeyFromUrl } from '@/lib/data/storage';
+import { sanitizeImageBytes } from '@/lib/image-metadata';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
@@ -293,10 +294,21 @@ async function getDiyIdeas(
           ? await serverStorage.from('user-uploads').download(key)
           : { data: null, error: new Error('No storage key') };
         if (!dlError && blob) {
-          const contentType = blob.type || 'image/jpeg';
           const buffer = Buffer.from(await blob.arrayBuffer());
-          const base64 = `data:${contentType};base64,${buffer.toString('base64')}`;
-          const { result } = await runVisionAgent(base64);
+          // Strip EXIF/metadata before the stored photo reaches
+          // the vision providers, same as the scan route: photos
+          // stored before upload-stripping can still carry GPS/
+          // device data. Fail closed — if the bytes cannot be
+          // stripped, skip the vision re-read and keep the
+          // 'container' default rather than send the original.
+          const sanitized = sanitizeImageBytes(buffer);
+          if (!sanitized) {
+            console.error('DIY ideas: stored photo could not be sanitized, using container');
+          }
+          const base64 = sanitized
+            ? `data:${sanitized.type};base64,${Buffer.from(sanitized.bytes).toString('base64')}`
+            : null;
+          const { result } = base64 ? await runVisionAgent(base64) : { result: null };
           if (result?.packaging_type) {
             packagingType = result.packaging_type;
             // Store it on the 'scanned' action so the next open reads

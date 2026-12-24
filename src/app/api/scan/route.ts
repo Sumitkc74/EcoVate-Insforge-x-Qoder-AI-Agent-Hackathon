@@ -16,6 +16,7 @@ import { runResearchAgent } from '@/lib/agents/research-agent';
 import { serverDb } from '@/lib/data/supabase';
 import { uploadImage, imageUrlForDisplay } from '@/lib/data/storage';
 import { checkDetailsAgainstPhoto, DETAIL_MISMATCH_CONFIDENCE } from '@/lib/vision/detail-check';
+import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { acquireLock } from '@/lib/inflight-lock';
 import {
   assertServiceKey,
@@ -178,6 +179,25 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       return NextResponse.json(
         { error: 'Photo too large. Use a smaller photo.' },
         { status: 413 },
+      );
+    }
+
+    // Strip EXIF/metadata before the photo reaches any AI
+    // provider (vision coordinator, detail recheck) or storage:
+    // GPS/device data in the original must not leave for
+    // Gemini/Groq. Fail closed — an image that cannot be
+    // stripped (unsupported type, corrupt container) is
+    // rejected here rather than sent unstripped. The dedupe
+    // hash below stays on the submitted bytes so re-scanning
+    // the identical photo still dedupes. Caveat: the EXIF
+    // orientation tag goes with the metadata and pixels are
+    // not rotated, so a small photo that relied on it can be
+    // read rotated (see lib/image-metadata.ts).
+    const sanitizedImage = sanitizeImageDataUrl(base64Image);
+    if (!sanitizedImage) {
+      return NextResponse.json(
+        { error: 'Photo could not be read. Use a JPEG, PNG or WebP photo.' },
+        { status: 400 },
       );
     }
 
@@ -369,15 +389,15 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     }
     console.log('Starting Coordinator Agent...');
     const scanStartedAt = Date.now();
-    const coordinatorPromise = runCoordinatorAgent(base64Image, manual, deadlineMs, (step) => sendStep(step)).then((r) => {
+    const coordinatorPromise = runCoordinatorAgent(sanitizedImage, manual, deadlineMs, (step) => sendStep(step)).then((r) => {
       recordAiMetric('scan', r.success ? 'ok' : 'error', { latencyMs: Date.now() - scanStartedAt, source: r.data?.scan_source ?? null });
       return r;
     });
-    const uploadPromise = uploadScanImage(base64Image, userId);
+    const uploadPromise = uploadScanImage(sanitizedImage, userId);
     const profilePromise = ensureUserProfile(user);
     const detailPromise: Promise<Awaited<ReturnType<typeof checkDetailsAgainstPhoto>> | null> =
       manual.product_name && manual.packaging_type
-        ? checkDetailsAgainstPhoto(base64Image, {
+        ? checkDetailsAgainstPhoto(sanitizedImage, {
             productName: manual.product_name,
             packagingType: manual.packaging_type,
             materials: manualMaterials,

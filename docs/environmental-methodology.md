@@ -8,7 +8,7 @@ where they are weak. The factor table itself lives in
 
 - **Estimated (scan)** — the Impact tab's carbon footprint.
   Production emissions for the scanned packaging, from the
-  research agent's per-material table, an assumed weight by
+  documented production factors below, an assumed weight by
   packaging type (bottle 50 g, can 30 g, box 100 g, …), and an
   equal-weight split across detected materials. Displayed as a
   range allowing roughly ±30% either way. It is not a
@@ -84,6 +84,51 @@ over materials. With assumed weights of tens of grams, most
 single items land in the tens-of-grams CO2e range, which is
 why the UI shows grams below a kilogram.
 
+## Production factors
+
+Approximate cradle-to-gate kg CO2e per kg of material, used
+for the scan footprint above. Central values are the UK
+DESNZ/DEFRA greenhouse-gas conversion factors' "material use"
+primary-material factors (published per tonne, divided by
+1000, rounded to two significant figures; plastic factors
+include forming, aluminium cans/foil excludes it). Low/high
+span the same table's recycled-feedstock factor and the
+Inventory of Carbon & Energy (ICE) general/virgin values
+where those disagree. Recycled content is unknown for a
+scanned item, so the range is the honest statement; it is not
+a statistical confidence interval.
+
+| Material | Production (low–central–high) |
+| --- | ---: |
+| Aluminium (cans/foil) | 6.7 – 9.1 – 13 |
+| PET plastic | 2.2 – 3.9 – 3.9 |
+| Mixed plastic (average plastics) | 1.6 – 3.2 – 3.4 |
+| HDPE plastic | 1.8 – 3.1 – 3.1 |
+| Steel (cans) | 1.5 – 2.9 – 2.9 |
+| Glass | 0.82 – 1.4 – 1.4 |
+| Paper | 1.0 – 1.3 – 1.5 |
+| Cardboard (board) | 1.1 – 1.2 – 1.3 |
+
+Where high equals central, no published variant checked sits
+above the primary-material factor; the spread is one-sided
+because recycled feedstock only lowers it. Aluminium's low
+end is the ICE general/world-average value (typical recycled
+content already averaged in), not the recycled-feedstock
+factor (~1.0): a can's recycled content is unknown but rarely
+near 100%, so the full recycled value would understate most
+cans. The central value is what the footprint uses.
+
+Materials with no factor used here — bioplastic, lined
+cartons (Tetra Pak composites), and anything unrecognised —
+contribute nothing to the footprint: no stand-in factor is
+borrowed. The estimate covers only the share of the item with
+a factor and reports that share; if no share has a factor,
+there is no footprint figure. (A lined carton keeps its
+recyclability rating below, which is a heuristic, but has no
+production figure.) Water and energy use are not estimated:
+the old invented per-kg table was removed and the fields are
+null rather than unsourced numbers.
+
 ## DIY points
 
 A verified DIY project earns
@@ -119,23 +164,26 @@ include awards on the previous, larger basis.
 
 ## Recyclability score
 
-A share-weighted average of per-material ratings (glass and
-aluminium 95, cardboard and paper 95, HDPE and steel 90, PET
-85, lined carton 60 as a whole item, mixed plastic 40,
-bioplastic 30) over the materials the table knows. Unknown
-materials contribute no evidence; if none matched, no score is
-shown. It describes the material in general, not whether a
-given city's program accepts the item — the UI says so.
+A share-weighted average of per-material heuristic ratings
+(glass and aluminium 95, cardboard and paper 95, HDPE and
+steel 90, PET 85, lined carton 60 as a whole item, mixed
+plastic 40, bioplastic 30) over the materials the table
+knows. These ratings are a rough guide to how widely each
+material is accepted and successfully reprocessed in typical
+curbside programs — not measurements, and not derived from
+the CO2e factors above; they live in the research agent,
+separate from the factor table, for exactly that reason.
+Unknown materials contribute no evidence; if none matched, no
+score is shown. It describes the material in general, not
+whether a given city's program accepts the item — the UI
+says so.
 
 ## Known weaknesses
 
-- The production footprint's per-material table
-  (`src/lib/agents/research-agent.ts`) is still an undocumented
-  in-house table ("mock carbon database" in its own comment).
-  Its values are the right order of magnitude against DEFRA
-  material-use factors, but it has not been migrated onto the
-  documented factor table; only its displayed ±30% range is
-  new. Migrating it is the obvious next step.
+- The production footprint assumes primary material at the
+  central factor. A high-recycled-content item's real
+  footprint sits toward the low end of the published range;
+  the displayed ±30% does not capture aluminium's full spread.
 - Assumed weight by packaging type and the equal-weight
   material split dominate the error for any single item. The
   ±30% range does not cover a badly wrong weight.
@@ -176,19 +224,33 @@ the completed project, stated in the model prompt. Outcomes
 - **Unavailable** — both AI providers failed; pending, never
   shown as 0% confidence.
 
-Duplicate detection (`src/lib/verify/photo-hash.ts`): the
-server stores a SHA-256 of the exact uploaded bytes plus a
-64-bit perceptual dHash computed in the browser (canvas decode;
-the server has no declared image-decoding dependency — sharp
-is only a transitive optional dependency of Next.js, so it is
-not imported). A new submission matching an already-awarded
-(`diy_completed`) photo exactly, or within 5 of 64 dHash bits,
-is refused with 409 before any cap or AI spend. Only awarded
-photos are compared, so retrying the same project after a
-failed or inconclusive attempt is never blocked. The
-client-computed dHash is advisory — a modified client can
-forge it — so this stops honest reuse; the challenge code
-remains the fraud defence. Storage needs one column, without
+Duplicate detection (`src/lib/verify/photo-hash.ts`,
+`src/lib/verify/server-photo-hash.ts`): the server stores a
+SHA-256 of the exact uploaded bytes plus a 64-bit perceptual
+dHash it computes itself, decoding JPEG/PNG with declared
+pure-JS decoders (jpeg-js/pngjs; sharp is only a transitive
+optional dependency of Next.js, so it is not imported) and
+box-averaging to a 9x8 grayscale grid, EXIF orientation
+applied to match the browser canvas. A new submission
+matching an already-awarded (`diy_completed`) photo exactly,
+or within 5 of 64 dHash bits, is refused with 409 before any
+cap or AI spend. Only awarded photos are compared, so
+retrying the same project after a failed or inconclusive
+attempt is never blocked. WebP has no server decoder here, so
+WebP submissions fall back to the browser-computed dHash,
+which stays advisory — a modified client can forge it; the
+exact-bytes hash and the challenge code still apply. Hashes
+stored before server decoding are client hashes of the same
+oriented pixels and remain comparable, within a bit or two of
+downscale-method difference.
+
+Photos are stripped of EXIF/metadata before any AI provider
+sees them (scan, scan retry, and verify routes, including the
+stored scan photo sent for comparison), not only before
+storage. Stripping drops the EXIF orientation tag without
+rotating pixels, so a small photo that relied on it can be
+read rotated — the trade for never sending location metadata
+to a third-party model. Storage needs one column, without
 which inserts fall back and the check finds no hashes:
 
 ```sql

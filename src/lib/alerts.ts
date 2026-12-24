@@ -6,6 +6,7 @@
  */
 import { after } from 'next/server';
 import { serverDb } from './data/supabase';
+import { recordAiMetricRow } from './ai-metrics';
 
 const WINDOW_MS = 10 * 60 * 1000;
 const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
@@ -112,6 +113,9 @@ export function recordAiMetric(
   extra: Record<string, unknown> = {},
 ): void {
   console.log('ai_metric', JSON.stringify({ route, outcome, ...extra }));
+  // Persist every metric (not just failures) when ai_metrics
+  // exists, so /api/metrics can report rates and latency.
+  recordAiMetricRow(route, outcome, extra);
   const failed = outcome === 'error' || outcome === 'hit' || extra.unavailable === true;
   if (!failed) return;
   const task = async () => {

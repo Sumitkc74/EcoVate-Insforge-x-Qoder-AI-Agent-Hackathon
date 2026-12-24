@@ -47,7 +47,10 @@ import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
 import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
+import { withVerifyOutcome } from '@/lib/verify/outcome-store';
 import { formatPhotoHashes, isDuplicatePhoto, isValidDhash, parsePhotoHashes } from '@/lib/verify/photo-hash';
+import { serverDhash } from '@/lib/verify/server-photo-hash';
+import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { diyPointsForScan } from '@/lib/emission-factors';
 import { createHash } from 'node:crypto';
 
@@ -60,7 +63,13 @@ async function downloadScanPhoto(scanImageUrl: string | null): Promise<string | 
     const { data: blob, error: dlError } = await serverStorage.from('user-uploads').download(key);
     if (dlError || !blob) return null;
     const contentType = blob.type || 'image/jpeg';
-    return `data:${contentType};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
+    // Stored scan photos were stripped at upload, but legacy
+    // rows may predate that: sanitize before the AI sees it,
+    // and drop the comparison photo entirely if it cannot be
+    // stripped (the check is optional; leaking EXIF is not).
+    return sanitizeImageDataUrl(
+      `data:${contentType};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`,
+    );
   } catch (err) {
     console.error('Scan photo download failed, skipping scan-match check:', err);
     return null;
@@ -191,9 +200,25 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       );
     }
 
-    // Convert image to base64 for AI processing
+    // Convert image to base64 for AI processing, stripped of
+    // EXIF/metadata first: GPS/device data must not reach
+    // Gemini/Groq. Fail closed — an image that cannot be
+    // stripped (unsupported type, corrupt container) is
+    // rejected rather than sent unstripped. The exact-bytes
+    // SHA-256 below stays on the submitted bytes. Caveat: the
+    // EXIF orientation tag goes with the metadata and pixels
+    // are not rotated, so a small photo that relied on it can
+    // be read rotated (see lib/image-metadata.ts); the dHash
+    // below reads orientation from the original before this.
     const bytes = await imageFile.arrayBuffer();
-    const base64Image = `data:${imageFile.type};base64,${Buffer.from(bytes).toString('base64')}`;
+    const sanitized = sanitizeImageBytes(new Uint8Array(bytes));
+    if (!sanitized) {
+      return NextResponse.json(
+        { error: 'Photo could not be read. Use a JPEG, PNG or WebP photo.' },
+        { status: 400 },
+      );
+    }
+    const base64Image = `data:${sanitized.type};base64,${Buffer.from(sanitized.bytes).toString('base64')}`;
 
     // The original scan photo, for the match check: the model sees
     // both the finished project and the packaging it was supposedly
@@ -339,9 +364,11 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
 
     // Duplicate-photo guard: one awarded photo cannot earn
     // points again on another scan. Exact bytes are hashed
-    // server-side; the perceptual dHash is computed by the
-    // browser (no declared server image decoder — see
-    // lib/verify/photo-hash.ts) and is advisory only. Only
+    // server-side, and so is the perceptual dHash (pure-JS
+    // JPEG/PNG decode — see lib/verify/server-photo-hash.ts);
+    // the browser-computed hash is only a fallback for what
+    // the server cannot decode (WebP), where it stays
+    // advisory. Only
     // diy_completed rows are compared, so retrying the same
     // project after a failed or inconclusive attempt is never
     // blocked. Checked before the cap and AI work, like the
@@ -349,7 +376,9 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // the verify_photo_hash column exists the query errors and
     // the check is skipped.
     const photoHashes = {
-      dhash: isValidDhash(formData.get('photoHash')) ? (formData.get('photoHash') as string) : null,
+      dhash:
+        serverDhash(new Uint8Array(bytes)) ??
+        (isValidDhash(formData.get('photoHash')) ? (formData.get('photoHash') as string) : null),
       sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
     };
     const { data: awardedRows, error: awardedError } = await serverDb
@@ -610,7 +639,14 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
           ? { estimated_co2_saved: Math.round(factorBasis.saving.central * 10000) / 10000 }
           : {}),
       };
-      const attempts: Array<Record<string, unknown>> = [withPhotoHash, withVerdict, withFeedback, baseAction];
+      // Precise outcome + reason (approved/inconclusive/failed/
+      // unavailable) ride a new top tier: until verify_outcome /
+      // verify_reason exist (docs/ops-persistence.sql) that insert
+      // fails on the missing column and withPhotoHash saves as
+      // before. action_type alone cannot tell inconclusive from
+      // unavailable — both are diy_pending.
+      const withOutcome = withVerifyOutcome(withPhotoHash, classification);
+      const attempts: Array<Record<string, unknown>> = [withOutcome, withPhotoHash, withVerdict, withFeedback, baseAction];
       let insertError: { message?: string } | null = null;
       for (const row of attempts) {
         insertError = (await serverDb.from('user_actions').insert([row])).error;

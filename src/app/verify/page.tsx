@@ -13,6 +13,11 @@
  *
  * A failed or pending project can always be retried — each retry
  * gets a fresh code. Only an awarded project is locked.
+ *
+ * Extra evidence photos (up to three gallery photos) can also be
+ * checked one at a time in feedback mode. They are separate from
+ * the main photo: they never earn points, spend no attempt, and
+ * do not change the award flow above.
  */
 
 'use client';
@@ -155,6 +160,19 @@ function VerifyContent() {
     factorSavingRange?: { low: number; central: number; high: number } | null;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Extra evidence photos: gallery photos checked one at a time in
+  // feedback mode (no points, no attempt spent). Kept apart from
+  // selectedFile so the main award flow is untouched.
+  const extraInputRef = useRef<HTMLInputElement>(null);
+  const [extraPhotos, setExtraPhotos] = useState<{
+    file: File;
+    preview: string;
+    status: 'ready' | 'checking' | 'match' | 'no-match' | 'inconclusive' | 'error';
+    note: string | null;
+  }[]>([]);
+  const [extraConsent, setExtraConsent] = useState(false);
+  const [extraAgeConfirmed, setExtraAgeConfirmed] = useState(false);
+  const [checkingExtras, setCheckingExtras] = useState(false);
 
   // Timed progress messages while a verification runs. The server
   // does the whole check in one round trip, so these are timed, not
@@ -311,6 +329,10 @@ function VerifyContent() {
     setAgeConfirmed(false);
     setPhotoConsent(false);
     setError(null);
+    extraPhotos.forEach((photo) => URL.revokeObjectURL(photo.preview));
+    setExtraPhotos([]);
+    setExtraConsent(false);
+    setExtraAgeConfirmed(false);
     await fetchChallenge();
     await fetchUsage();
   };
@@ -363,6 +385,94 @@ function VerifyContent() {
     setAgeConfirmed(false);
     setPhotoConsent(false);
     setError(null);
+  };
+
+  const handleExtraSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = '';
+    if (files.length === 0) return;
+    if (files.some((file) => !file.type.startsWith('image/'))) {
+      setError('Please select image files');
+      return;
+    }
+    // Three extra photos at most: each check is an AI call, even
+    // though feedback mode spends no verification attempt.
+    const room = 3 - extraPhotos.length;
+    if (room <= 0) return;
+    const added: typeof extraPhotos = [];
+    for (const file of files.slice(0, room)) {
+      const resized = await downscaleImageFile(file);
+      added.push({
+        file: resized,
+        preview: URL.createObjectURL(resized),
+        status: 'ready' as const,
+        note: null,
+      });
+    }
+    setExtraPhotos((prev) => [...prev, ...added].slice(0, 3));
+    // New photos need fresh confirmations, like the main photo.
+    setExtraConsent(false);
+    setExtraAgeConfirmed(false);
+    setError(null);
+  };
+
+  const removeExtraPhoto = (index: number) => {
+    setExtraPhotos((prev) => {
+      const photo = prev[index];
+      if (photo) URL.revokeObjectURL(photo.preview);
+      return prev.filter((_, i) => i !== index);
+    });
+  };
+
+  // Check the extra photos one at a time, in order, each in
+  // feedback mode. A failure on one photo is reported on that
+  // photo and the rest still run.
+  const handleCheckExtras = async () => {
+    if (extraPhotos.length === 0 || checkingExtras) return;
+    setCheckingExtras(true);
+    setError(null);
+    try {
+      const identity = await getCurrentIdentity();
+      if (!identity) throw new Error('Please log in again');
+      for (let i = 0; i < extraPhotos.length; i += 1) {
+        setExtraPhotos((prev) =>
+          prev.map((photo, j) => (j === i ? { ...photo, status: 'checking', note: null } : photo)),
+        );
+        try {
+          const formData = new FormData();
+          formData.append('image', extraPhotos[i].file);
+          formData.append('scanId', scanId);
+          formData.append('projectTitle', projectTitle);
+          formData.append('packagingType', packagingType);
+          formData.append('feedbackOnly', 'true');
+          const response = await authedFetch('/api/verify', { method: 'POST', body: formData });
+          const data = await readApiJson(response);
+          if (!response.ok) throw new Error(data.error || 'Check failed');
+          const status = data.inconclusive
+            ? 'inconclusive'
+            : data.verified
+              ? 'match'
+              : 'no-match';
+          const note =
+            typeof data.confidence === 'number'
+              ? `${Math.floor(data.confidence * 100)}% match confidence. ${data.feedback ?? ''}`.trim()
+              : (data.feedback ?? null);
+          setExtraPhotos((prev) =>
+            prev.map((photo, j) => (j === i ? { ...photo, status, note } : photo)),
+          );
+        } catch (err) {
+          setExtraPhotos((prev) =>
+            prev.map((photo, j) =>
+              j === i ? { ...photo, status: 'error', note: (err as Error).message } : photo,
+            ),
+          );
+        }
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCheckingExtras(false);
+    }
   };
 
   const handleSubmit = async () => {
@@ -872,6 +982,114 @@ function VerifyContent() {
               />
             </div>
           )}
+        </div>
+
+        {/* Extra evidence photos: optional gallery photos checked
+            one at a time for feedback only. They do not earn
+            points, spend no verification, and do not change the
+            main photo above. */}
+        <div className="bg-white rounded-2xl shadow-lg p-4 mt-6">
+          <h2 className="font-semibold text-gray-900 mb-1">Extra photos (optional)</h2>
+          <p className="text-sm text-gray-500 mb-3">
+            Add up to 3 more photos, such as a close-up. Each is checked for feedback only \u2014
+            no points, and your main photo is unchanged.
+          </p>
+          {extraPhotos.length > 0 && (
+            <div className="space-y-3 mb-3">
+              {extraPhotos.map((photo, i) => (
+                <div key={photo.preview} className="flex items-start gap-3">
+                  <img
+                    src={photo.preview}
+                    alt={`Extra photo ${i + 1}`}
+                    className="w-16 h-16 rounded-xl object-cover shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-900">
+                      {photo.status === 'ready' && 'Ready to check'}
+                      {photo.status === 'checking' && 'Checking\u2026'}
+                      {photo.status === 'match' && 'Looks like a match'}
+                      {photo.status === 'no-match' && 'Doesn\u2019t look like a match yet'}
+                      {photo.status === 'inconclusive' && 'Inconclusive \u2014 not clear yet'}
+                      {photo.status === 'error' && 'Check failed'}
+                    </p>
+                    {photo.note && <p className="text-sm text-gray-500">{photo.note}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeExtraPhoto(i)}
+                    disabled={checkingExtras}
+                    className="text-sm font-medium text-red-600 hover:text-red-700 disabled:opacity-50 shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {extraPhotos.length > 0 && (
+            <div className="space-y-2 border border-gray-200 rounded-xl p-3 mb-3">
+              <p className="text-sm font-semibold text-gray-900">Before you upload</p>
+              {isGuest !== false && (
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={extraAgeConfirmed}
+                    onChange={(e) => setExtraAgeConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-green-700"
+                  />
+                  <span>I confirm I am 18 or older.</span>
+                </label>
+              )}
+              <label className="flex items-start gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={extraConsent}
+                  onChange={(e) => setExtraConsent(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-green-700"
+                />
+                <span>
+                  I understand these photos will be sent to Google Gemini and Groq to check
+                  whether they show my finished project. Please avoid photos showing people,
+                  personal information, or the inside of your home.
+                </span>
+              </label>
+            </div>
+          )}
+          <div className="space-y-2">
+            {extraPhotos.length < 3 && (
+              <button
+                type="button"
+                onClick={() => extraInputRef.current?.click()}
+                disabled={checkingExtras || isVerifying}
+                className="w-full bg-white border-2 border-gray-200 hover:border-green-400 text-gray-700 font-semibold py-3 px-4 rounded-xl transition-all duration-200 disabled:opacity-50"
+              >
+                Add extra photos
+              </button>
+            )}
+            {extraPhotos.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleCheckExtras()}
+                disabled={
+                  checkingExtras ||
+                  isVerifying ||
+                  !extraConsent ||
+                  (isGuest !== false && !extraAgeConfirmed)
+                }
+                className="w-full bg-gradient-to-r from-green-700 to-emerald-700 hover:from-green-700 hover:to-emerald-800 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200 disabled:opacity-50"
+              >
+                {checkingExtras ? 'Checking photos one at a time\u2026' : 'Check extra photos'}
+              </button>
+            )}
+          </div>
+          <input
+            ref={extraInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={(e) => void handleExtraSelect(e)}
+            className="hidden"
+          />
         </div>
 
         {/* Do it later / pick a different idea. The choice is already

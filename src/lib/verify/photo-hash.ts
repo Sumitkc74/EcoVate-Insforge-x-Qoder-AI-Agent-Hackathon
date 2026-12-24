@@ -8,17 +8,15 @@
  *   Catches the identical file resubmitted, whatever the client
  *   sends.
  * - a 64-bit difference hash (dHash) of the decoded image,
- *   computed in the browser with canvas (see the verify page)
- *   because the server has no declared image-decoding
- *   dependency: sharp is present only as a transitive optional
- *   dependency of Next.js, not in package.json, so importing it
- *   server-side would rely on an undeclared package. The
- *   client-computed hash is therefore advisory — it catches
- *   honest reuse and near-identical re-photographs of an
- *   already-awarded project, but a modified client can send a
- *   made-up hash. The challenge code remains the actual fraud
- *   defence; this only stops one awarded photo earning points
- *   again on another scan.
+ *   computed server-side from the uploaded bytes (pure-JS
+ *   jpeg-js/pngjs decoders; see server-photo-hash.ts) and
+ *   preferred over the browser-canvas hash the verify page
+ *   still sends. The client hash is only a fallback for what
+ *   the server cannot decode (WebP), where it remains advisory
+ *   — a modified client can send a made-up hash for those. The
+ *   challenge code remains the actual fraud defence; this only
+ *   stops one awarded photo earning points again on another
+ *   scan.
  *
  * Storage needs one column (the insert falls back gracefully
  * without it, and the duplicate check then simply finds no
