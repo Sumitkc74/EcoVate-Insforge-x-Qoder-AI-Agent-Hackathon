@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node tests/regression.test.mjs",
+    "test": "tsx tests/regression.test.mjs",
     "test:staging": "node tests/staging-regression.mjs",
     "test:e2e": "playwright test"
   },
@@ -22,6 +22,7 @@
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.49.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -29,7 +30,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.1",
     "tailwindcss": "^4",
-    "typescript": "^5",
-    "@playwright/test": "^1.49.0"
+    "tsx": "^4.23.16",
+    "typescript": "^5"
   }
 }
