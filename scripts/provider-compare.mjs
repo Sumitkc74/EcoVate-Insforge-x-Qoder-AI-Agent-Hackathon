@@ -9,6 +9,11 @@
 //   ECOVATE_PROVIDER_COMPARE_CONFIRM=spend \
 //     node scripts/provider-compare.mjs --live [--providers gemini,groq]
 //       [--fixtures eval/fixtures.jsonl] [--limit 5] [--out-dir eval]
+//       [--pace-ms 6500]
+// Selection is stratified round-robin by coarse_class (or first
+// labelled material), so a capped run is not one class only.
+// Live calls are paced (default 6.5s apart, under Groq's
+// 10/minute free-tier limit).
 // Keys come from GEMINI_API_KEY / GROQ_API_KEY env only.
 // Models default to the app's (GEMINI_MODEL / GROQ_VISION_MODEL
 // env, same fallbacks as src/lib/gemini-model.ts and
@@ -32,6 +37,8 @@ const fixturesPath = opt('--fixtures', 'eval/fixtures.jsonl');
 const outDir = opt('--out-dir', 'eval');
 const limitRaw = Number(opt('--limit', live ? '5' : '20'));
 const limit = Number.isFinite(limitRaw) ? Math.min(20, Math.max(1, Math.floor(limitRaw))) : 5;
+const paceRaw = Number(opt('--pace-ms', '6500'));
+const paceMs = Number.isFinite(paceRaw) ? Math.min(60000, Math.max(0, Math.floor(paceRaw))) : 6500;
 const providers = opt('--providers', 'gemini,groq')
   .split(',').map((p) => p.trim().toLowerCase()).filter(Boolean);
 const unknown = providers.filter((p) => !['gemini', 'groq'].includes(p));
@@ -55,7 +62,25 @@ try {
   process.exit(2);
 }
 const labelled = fixtures.filter((f) => !f.needs_labelling && (f.label?.packaging_type || f.label?.materials?.length));
-const selected = labelled.slice(0, limit);
+// Stratified round-robin: fixtures are grouped by class in the
+// file, so a plain slice(0, limit) would benchmark one class.
+const groups = new Map();
+for (const f of labelled) {
+  const key = f.coarse_class || f.label?.materials?.[0] || f.label?.packaging_type || 'unknown';
+  if (!groups.has(key)) groups.set(key, []);
+  groups.get(key).push(f);
+}
+const selected = [];
+for (let round = 0; selected.length < Math.min(limit, labelled.length); round += 1) {
+  for (const rows of groups.values()) {
+    if (rows[round] && selected.length < limit) selected.push(rows[round]);
+  }
+}
+const selectedByClass = {};
+for (const f of selected) {
+  const key = f.coarse_class || f.label?.materials?.[0] || f.label?.packaging_type || 'unknown';
+  selectedByClass[key] = (selectedByClass[key] || 0) + 1;
+}
 
 const plan = {
   mode: live ? 'live' : 'dry-run',
@@ -63,7 +88,9 @@ const plan = {
   fixtures_total: fixtures.length,
   labelled: labelled.length,
   selected: selected.length,
+  selected_by_class: selectedByClass,
   limit,
+  pace_ms: paceMs,
   providers: providers.map((p) => ({
     provider: p,
     model: MODELS[p],
@@ -171,6 +198,8 @@ async function callGroq(image) {
 }
 
 mkdirSync(outDir, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let callsMade = 0;
 for (const provider of providers) {
   const rows = [];
   for (const fixture of selected) {
@@ -179,6 +208,8 @@ for (const provider of providers) {
       console.error(`skip ${fixture.id}: image is not a readable local jpg/png/webp (${fixture.image})`);
       continue;
     }
+    if (callsMade > 0 && paceMs > 0) await sleep(paceMs);
+    callsMade += 1;
     const started = Date.now();
     try {
       const pred = provider === 'gemini' ? await callGemini(image) : await callGroq(image);
