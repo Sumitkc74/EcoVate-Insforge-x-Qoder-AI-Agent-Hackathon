@@ -26,6 +26,17 @@ import {
   chevronDownIcon,
 } from '@/components/action-buttons';
 
+// Thumbnail that falls back to the placeholder when the photo
+// fails to load, instead of a broken-image icon.
+function Thumb({ src, fallback }: { src: string | null; fallback: React.ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <>{fallback}</>;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt="" className="w-16 h-16 rounded-lg object-cover" onError={() => setFailed(true)} />
+  );
+}
+
 interface Scan {
   id: string;
   product_name: string;
@@ -726,18 +737,16 @@ export default function HistoryPage() {
                   return (
                     <div key={scan.id} className="bg-white rounded-xl shadow-lg p-4 border-l-4 border-red-400">
                       <div className="flex items-start space-x-3">
-                        {scan.image_url ? (
-                          <img src={scan.image_url} alt="" className="w-16 h-16 rounded-lg object-cover" />
-                        ) : (
+                        <Thumb src={scan.image_url} fallback={(
                           <div className="w-16 h-16 bg-red-100 rounded-lg flex items-center justify-center">
                             <svg className="w-6 h-6 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                             </svg>
                           </div>
-                        )}
+                        )} />
                         <div className="flex-1">
                           <div className="flex items-center space-x-2">
-                            <h3 className="font-semibold text-gray-900">Scan failed</h3>
+                            <h2 className="font-semibold text-gray-900">Scan failed</h2>
                             <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 shrink-0">
                               Failed
                             </span>
@@ -801,18 +810,16 @@ export default function HistoryPage() {
                 return (
                 <div key={scan.id} className="bg-white rounded-xl shadow-lg p-4">
                   <div className="flex items-start space-x-3">
-                    {scan.image_url ? (
-                      <img src={scan.image_url} alt="" className="w-16 h-16 rounded-lg object-cover" />
-                    ) : (
+                    <Thumb src={scan.image_url} fallback={(
                       <div className="w-16 h-16 bg-gray-100 rounded-lg flex items-center justify-center">
                         <svg className="w-6 h-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                         </svg>
                       </div>
-                    )}
+                    )} />
                     <div className="flex-1">
                       <div className="flex items-center space-x-2">
-                        <h3 className="font-semibold text-gray-900">{displayScanName(scan.product_name, scanPackagingType(scan.id))}</h3>
+                        <h2 className="font-semibold text-gray-900">{displayScanName(scan.product_name, scanPackagingType(scan.id))}</h2>
                         <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 ${
                           diy.status === 'completed'
                             ? 'bg-green-100 text-green-700'
@@ -967,9 +974,7 @@ export default function HistoryPage() {
                     isFailed ? 'border-red-400' : isSelected ? 'border-amber-400' : 'border-green-500'
                   }`}>
                     <div className="flex items-start space-x-3">
-                      {action.image_url ? (
-                        <img src={action.image_url} alt="" className="w-16 h-16 rounded-lg object-cover" />
-                      ) : (
+                      <Thumb src={action.image_url} fallback={(
                         <div className={`w-16 h-16 rounded-lg flex items-center justify-center ${
                           isFailed ? 'bg-red-100' : isSelected ? 'bg-amber-100' : 'bg-green-100'
                         }`}>
@@ -987,10 +992,10 @@ export default function HistoryPage() {
                             </svg>
                           )}
                         </div>
-                      )}
+                      )} />
                       <div className="flex-1">
                         <div className="flex items-center space-x-2">
-                          <h3 className="font-semibold text-gray-900">{projectName}</h3>
+                          <h2 className="font-semibold text-gray-900">{projectName}</h2>
                           <span className={`text-xs px-2 py-0.5 rounded-full ${
                             isFailed
                               ? 'bg-red-100 text-red-700'
@@ -998,7 +1003,7 @@ export default function HistoryPage() {
                               ? 'bg-amber-100 text-amber-700'
                               : 'bg-green-100 text-green-700'
                           }`}>
-                            {isFailed ? 'Failed' : isSelected ? 'DIY Incomplete' : 'Approved'}
+                            {isFailed ? 'Failed' : isSelected ? 'DIY Incomplete' : 'Verified completion'}
                           </span>
                         </div>
                         <p className="text-sm text-gray-500">
@@ -1026,6 +1031,12 @@ export default function HistoryPage() {
                         )}
                         {!isFailed && !isSelected && action.feedback && (
                           <p className="text-xs text-gray-500 mt-1">{action.feedback}</p>
+                        )}
+                        {!isFailed && !isSelected && action.estimated_co2_saved != null && (
+                          <p className="text-xs text-gray-500 mt-1">
+                            Estimated saving approx. {action.estimated_co2_saved} kg CO₂e — the
+                            completion is verified, the saving is an estimate.
+                          </p>
                         )}
                       </div>
                       {!isSelected && !isFailed && action.impact_score > 0 && (
@@ -1131,7 +1142,7 @@ export default function HistoryPage() {
                 return (
                   <div key={action.id} className="bg-white rounded-xl shadow-lg p-4 border-l-4 border-amber-400">
                     <div className="flex items-center space-x-2">
-                      <h3 className="font-semibold text-gray-900">{projectName}</h3>
+                      <h2 className="font-semibold text-gray-900">{projectName}</h2>
                       <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Pending</span>
                     </div>
                     <p className="text-sm text-gray-500 mt-1">

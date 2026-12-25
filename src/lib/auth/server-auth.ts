@@ -1,3 +1,4 @@
+import { recordAiMetric } from '../alerts';
 /**
  * Server-side auth for API routes.
  *
@@ -25,6 +26,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage, supabase, normalizeUser } from '../data/supabase';
 import { storageKeyFromUrl } from '../data/storage';
+import { warnMissingMigration } from '../migration-status';
 
 // Thrown when the server itself is misconfigured (the service key is
 // missing). Distinct from an auth failure so routes can answer 503.
@@ -220,7 +222,7 @@ export async function guestPoolUsed(): Promise<number> {
       .from('usage_attempts')
       .select('id, created_at')
       .in('user_id', guestIds)
-      .in('kind', ['scan', 'verify', 'material_guess', 'diy_refresh'])
+      .in('kind', ['scan', 'verify', 'verify_feedback', 'material_guess', 'diy_refresh'])
       .order('created_at', { ascending: false })
       .limit(GUEST_DAILY_POOL + 1);
     if (!attemptsError) {
@@ -238,6 +240,7 @@ export async function guestPoolUsed(): Promise<number> {
     }
     // Table missing (one-time SQL not run yet): fall back to
     // counting surviving rows, the old behavior.
+    warnMissingMigration('usage_attempts', 'guest pool counts surviving rows until supabase-schema.sql runs');
     const [scansRes, actionsRes] = await Promise.all([
       serverDb
         .from('scans')
@@ -283,7 +286,7 @@ export async function guestPoolResetAt(): Promise<string | null> {
       .from('usage_attempts')
       .select('created_at')
       .in('user_id', guestIds)
-      .in('kind', ['scan', 'verify', 'material_guess', 'diy_refresh'])
+      .in('kind', ['scan', 'verify', 'verify_feedback', 'material_guess', 'diy_refresh'])
       .gte('created_at', since)
       .order('created_at', { ascending: true })
       .limit(GUEST_DAILY_POOL);
@@ -297,7 +300,7 @@ export async function guestPoolResetAt(): Promise<string | null> {
 
 export async function guestPoolMessage(): Promise<string> {
   // Metric only: no user data, photos, or codes in logs.
-  console.log('ai_metric', JSON.stringify({ route: 'guest_limit', outcome: 'hit' }));
+  recordAiMetric('guest_limit', 'hit');
   const resetAt = await guestPoolResetAt();
   if (!resetAt) return GUEST_POOL_MESSAGE;
   return `Guest logins are exhausted for the day. Guest access resets at ${new Date(resetAt).toUTCString()}. Sign in with Google to continue now.`;
@@ -340,7 +343,7 @@ async function globalAiUsed(): Promise<number | 'missing' | 'error'> {
 // logins are exhausted when the pool is done.
 export async function guestPersonalUsage(
   userId: string,
-): Promise<{ scans: number; verifications: number }> {
+): Promise<{ scans: number; verifications: number; scanCap: number; verifyCap: number }> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   try {
     // Attempts first: deleting a scan no longer resets the "Used
@@ -353,6 +356,8 @@ export async function guestPersonalUsage(
       return {
         scans: Math.min(scanAttempts, 2),
         verifications: Math.min(verifyAttempts, 2),
+        scanCap: 2,
+        verifyCap: 2,
       };
     }
     // Table missing: fall back to surviving rows, the old behavior.
@@ -376,9 +381,11 @@ export async function guestPersonalUsage(
     return {
       scans: count(scansRes.data as { created_at: string }[] | null),
       verifications: count(actionsRes.data as { created_at: string }[] | null),
+      scanCap: 2,
+      verifyCap: 2,
     };
   } catch {
-    return { scans: 0, verifications: 0 };
+    return { scans: 0, verifications: 0, scanCap: 2, verifyCap: 2 };
   }
 }
 
@@ -405,6 +412,36 @@ export async function signedInVerifyUsage(
       .select('id, created_at')
       .eq('user_id', userId)
       .in('action_type', ['diy_completed', 'diy_pending', 'diy_failed'])
+      .order('created_at', { ascending: false })
+      .limit(cap + 1);
+    const used = Math.min(
+      ((data || []) as { created_at: string }[]).filter((r) => r.created_at >= since).length,
+      cap,
+    );
+    return { used, cap };
+  } catch {
+    return { used: cap, cap };
+  }
+}
+
+// Scans used today by a signed-in user, for display only: the
+// scan route enforces 30/day from usage_attempts, and the
+// dashboard allowance must show that same server count — not
+// scans saved today, which deletes/retries move. Same
+// fallback/fail-closed shape as signedInVerifyUsage.
+export async function signedInScanUsage(
+  userId: string,
+): Promise<{ used: number; cap: number }> {
+  const cap = 30;
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const attempts = await countAttempts(userId, 'scan', cap);
+  if (typeof attempts === 'number') return { used: Math.min(attempts, cap), cap };
+  if (attempts === 'error') return { used: cap, cap };
+  try {
+    const { data } = await serverDb
+      .from('scans')
+      .select('id, created_at')
+      .eq('user_id', userId)
       .order('created_at', { ascending: false })
       .limit(cap + 1);
     const used = Math.min(
@@ -482,12 +519,17 @@ export async function overDailyCap(
 //   CREATE TABLE IF NOT EXISTS public.usage_attempts (
 //     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 //     user_id UUID NOT NULL,
-//     kind TEXT NOT NULL CHECK (kind IN ('scan', 'verify', 'material_guess', 'diy_refresh')),
+//     kind TEXT NOT NULL CHECK (kind IN ('scan', 'verify', 'verify_feedback', 'material_guess', 'diy_refresh')),
 //     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 //   );
+// ('verify_feedback' is the feedback-only verify check: its own
+// cap, so it never spends a points-verification attempt. Widen
+// an existing CHECK with docs/security-privacy.sql; until then
+// claimAttemptWithId enforces that cap in memory per instance
+// and warns — see claimFeedbackInMemory.)
 //   CREATE INDEX IF NOT EXISTS usage_attempts_user_kind_created_idx
 //     ON public.usage_attempts (user_id, kind, created_at DESC);
-export type AttemptKind = 'scan' | 'verify' | 'material_guess' | 'diy_refresh';
+export type AttemptKind = 'scan' | 'verify' | 'verify_feedback' | 'material_guess' | 'diy_refresh';
 
 // Whether a DB error means "the usage_attempts table does not
 // exist yet" (the one-time SQL was never run) as opposed to a real
@@ -542,6 +584,7 @@ export async function overAttemptCap(
   legacyTypes: string[] | null,
   cap: number,
 ): Promise<boolean> {
+
   const attempts = await countAttempts(userId, kind, cap);
   if (typeof attempts === 'number') return attempts >= cap;
   if (attempts === 'error') {
@@ -564,6 +607,35 @@ export async function overAttemptCap(
 // logged — the attempt was made. When the usage_attempts table does
 // not exist yet, falls back to the legacy check (and nothing is
 // logged, as before, so there is no id to refund).
+// Feedback-only claims before the CHECK widening runs: the
+// insert is rejected by the kind constraint, so the cap is
+// enforced in memory per instance (daily + per-minute velocity)
+// instead of failing closed (which would break feedback mode)
+// or open (unlimited AI). Once docs/security-privacy.sql runs,
+// claims land in usage_attempts and count toward the guest pool
+// and global budget like every other AI attempt.
+const feedbackClaims = new Map<string, number[]>();
+function claimFeedbackInMemory(userId: string, cap: number): { overCap: boolean; reason?: 'cap' | 'velocity' } {
+  const now = Date.now();
+  const recent = (feedbackClaims.get(userId) || []).filter((t) => now - t < 24 * 60 * 60 * 1000);
+  if (recent.filter((t) => now - t < 60 * 1000).length >= AI_VELOCITY_LIMIT) {
+    feedbackClaims.set(userId, recent);
+    return { overCap: true, reason: 'velocity' };
+  }
+  if (recent.length >= cap) {
+    feedbackClaims.set(userId, recent);
+    return { overCap: true, reason: 'cap' };
+  }
+  recent.push(now);
+  feedbackClaims.set(userId, recent);
+  return { overCap: false };
+}
+
+function isKindCheckError(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  return e?.code === '23514' || /usage_attempts.*kind.*check|check constraint/i.test(String(e?.message || ''));
+}
+
 export async function claimAttemptWithId(
   userId: string,
   kind: AttemptKind,
@@ -572,7 +644,8 @@ export async function claimAttemptWithId(
   cap: number,
   isGuest = false,
   scanId: string | null = null,
-): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' }> {
+  perScanCap: number | null = null,
+): Promise<{ overCap: boolean; attemptId: string | null; reason?: 'cap' | 'pool' | 'global' | 'project' | 'retry' | 'velocity' }> {
   let attemptId: string | null = null;
   try {
     let { data, error } = await serverDb
@@ -580,7 +653,7 @@ export async function claimAttemptWithId(
       .insert([{ user_id: userId, kind, ...(scanId ? { scan_id: scanId } : {}) }])
       .select('id')
       .single();
-    if (error && scanId && /scan_id/.test(error.message || '')) {
+    if (error && scanId && perScanCap === null && /scan_id/.test(error.message || '')) {
       // Column not added yet: claim without it (per-project cap
       // activates once the SQL in docs/concurrency-constraints.sql runs).
       ({ data, error } = await serverDb
@@ -590,7 +663,16 @@ export async function claimAttemptWithId(
         .single());
     }
     if (error) {
+      if (kind === 'verify_feedback' && isKindCheckError(error)) {
+        warnMissingMigration(
+          'usage_attempts.kind=verify_feedback',
+          'feedback cap enforced in memory per instance until docs/security-privacy.sql widens the CHECK',
+        );
+        const mem = claimFeedbackInMemory(userId, cap);
+        return { overCap: mem.overCap, attemptId: null, reason: mem.reason };
+      }
       if (isMissingTableError(error)) {
+        warnMissingMigration('usage_attempts', 'attempt caps fall back to surviving rows until supabase-schema.sql runs');
         if (legacyTable === null) return { overCap: false, attemptId: null };
         return {
           overCap: await overDailyCap(userId, legacyTable, legacyTypes, cap),
@@ -604,6 +686,37 @@ export async function claimAttemptWithId(
   } catch (err) {
     console.error('Attempt claim failed (fail-closed):', err);
     return { overCap: true, attemptId: null };
+  }
+// Per-project cap, enforced post-claim: rank this row among the
+  // scan's refreshes today; competing for the last slot, only the
+  // earlier row proceeds and the later one refunds itself.
+  if (scanId && perScanCap !== null && !attemptId) {
+    return { overCap: true, attemptId: null, reason: 'retry' };
+  }
+  if (scanId && perScanCap !== null && attemptId) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: rows, error: rankError } = await serverDb
+      .from('usage_attempts')
+      .select('id, created_at')
+      .eq('user_id', userId)
+      .eq('kind', kind)
+      .eq('scan_id', scanId)
+      .gte('created_at', since)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
+    const rank = !rankError && rows
+      ? (rows as { id: string }[]).findIndex((r) => r.id === attemptId) + 1
+      : 0;
+    if (rank === 0) {
+      // Fail closed: unverified rank must not skip the cap.
+      // scan_id migration is a release prerequisite.
+      await refundAttempt(attemptId, userId);
+      return { overCap: true, attemptId: null, reason: 'retry' };
+    }
+    if (rank > perScanCap) {
+      await refundAttempt(attemptId, userId);
+      return { overCap: true, attemptId: null, reason: 'project' };
+    }
   }
   const attempts = await countAttempts(userId, kind, cap);
   if (typeof attempts !== 'number') {

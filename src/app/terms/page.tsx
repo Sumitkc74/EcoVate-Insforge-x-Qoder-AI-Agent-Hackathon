@@ -19,6 +19,7 @@ export default function TermsPage() {
       </header>
       <main className="max-w-md mx-auto px-4 py-6 space-y-4 text-sm text-gray-700">
         <h1 className="text-xl font-bold text-gray-900">Terms of Service</h1>
+        <p>Effective date: December 22, 2026</p>
         <p>
           EcoVate helps you turn product packaging into do-it-yourself
           project ideas. Scan a photo of packaging, get material and
@@ -63,6 +64,17 @@ export default function TermsPage() {
         <p>
           These terms may change as the project develops. Continued
           use after a change means you accept the updated terms.
+        </p>
+        <h2 className="text-base font-semibold text-gray-900">Contact</h2>
+        <p>
+          Questions? Open an issue on the project&apos;s GitHub repository:{' '}
+          <a
+            href="https://github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/issues"
+            className="text-green-700 hover:text-green-700 underline"
+          >
+            github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/issues
+          </a>
+          .
         </p>
       </main>
     </div>

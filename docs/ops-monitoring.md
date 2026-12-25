@@ -1,0 +1,79 @@
+# Ops: uptime, cache/cost metrics, backup restore, load test
+
+## Uptime monitoring
+
+EcoVate has no always-on server of its own (Vercel + Supabase),
+so uptime monitoring is an external check, not code in this
+repo. Recommended setup (owner-run, free tier is enough):
+
+1. Create a monitor (e.g. UptimeRobot, Better Stack, or
+   Healthchecks.io) for `https://ecovate.sumitkc74.com.np/`
+   expecting HTTP 200, checked every 5 minutes.
+2. Add a second monitor for `/login` (also 200). Do **not**
+   monitor scan/verify/AI routes: a check there would spend
+   provider quota and daily caps.
+3. Alert by email after 2 consecutive failures (one failure is
+   usually a deploy or a transient edge error).
+4. Keep the existing once-daily health check as the slow
+   backstop; the external monitor is the fast signal.
+
+What a red monitor means: the landing page itself is not
+serving. Check the Vercel deployment status first, then
+Supabase project status. AI-provider outages do **not** turn
+the landing page red — those surface through `alert_events`
+and `/api/metrics` (see `docs/ops-persistence.md`).
+
+## Cache-hit and provider-cost metrics
+
+`summarizeAiMetrics` (`src/lib/ai-metrics.ts`) now also reports:
+
+- `cache: { hits, rate }` — rows flagged `cache_hit` or with
+  outcome `cache_hit`, as a share of all rows. A rising rate
+  means stored results are absorbing repeat work.
+- `costUsd: { total, costed, uncosted, byProvider }` —
+  estimated provider spend from rows that carried a
+  `cost_usd`. Rows without a cost are counted as `uncosted`,
+  never assumed free, so the total is a floor, not a bill.
+
+`estimateProviderCostUsd` computes a call's cost from token
+counts and caller-supplied per-1k-token rates. Rates are not
+hard-coded: provider pricing changes, so whoever wires a call
+site passes the rates they verified that day, and a missing
+rate returns `null` instead of recording a free call.
+
+Neither field is a database column yet. Until a migration adds
+`cache_hit` / `cost_usd` to `ai_metrics`, they ride the
+`ai_metric` log lines and any caller-built rows; DB-sourced
+summaries report them as zero/uncosted rather than guessing.
+
+## Backup restore test
+
+Weekly backups are the age-encrypted `/api/backup` JSON plus
+the `/api/backup/photos` ZIP. To test a backup without
+touching anything:
+
+```sh
+# decrypt locally with your age key first, then:
+node scripts/backup-restore-test.mjs path/to/ecovate-backup.json
+```
+
+Dry run only: it validates shape, counts, row ids, and
+user/scan references, and prints the insert order
+(`users → scans → user_actions → usage_attempts`). There is no
+`--apply`. A real restore is manual: create a scratch Supabase
+project, run `supabase/migrations/` in order, insert the rows
+in the printed order, restore photos from the ZIP, point a
+local build at the scratch project, and only then consider
+production.
+
+## Load test
+
+```sh
+node scripts/load-test.mjs   # dry run: prints the plan
+LOAD_TEST_CONFIRM=yes LOAD_TEST_URL=http://localhost:3000 \
+  node scripts/load-test.mjs --run
+```
+
+Public read-only pages only, small fixed rate, production
+target refused. AI routes are excluded on purpose: they spend
+real quota and caps.

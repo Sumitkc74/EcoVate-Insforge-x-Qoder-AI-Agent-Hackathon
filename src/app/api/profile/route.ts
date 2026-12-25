@@ -23,6 +23,17 @@
  * best-effort. remove_avatar clears the stored avatar: Google users
  * fall back to their Google photo, guests to the initial circle.
  * Only the caller's own row is ever touched.
+ *
+ * leaderboard_opt_out (JSON boolean, or form field '1'/'0'):
+ * hides the caller from GET /api/leaderboard. Persisted in
+ * users.leaderboard_opt_out (docs/leaderboard.sql); until that
+ * column exists the value cannot be stored, so responses carry
+ * leaderboard_opt_out: null and a migration warning is logged —
+ * the dashboard then honestly reports browser-only hiding
+ * instead of claiming the server saved it. A stored value is
+ * echoed back exactly, which is how the client tells the two
+ * apart. The board itself is cached 60s, so a change can take
+ * up to a minute to show there.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -35,6 +46,25 @@ import {
   normalizeDisplayName,
   handleRouteError,
 } from '@/lib/auth/server-auth';
+import { warnMissingMigration } from '@/lib/migration-status';
+
+// The caller's stored opt-out, or null when the column does
+// not exist yet (migration not run) — never guess a value.
+async function readLeaderboardOptOut(userId: string): Promise<boolean | null> {
+  const { data, error } = await serverDb
+    .from('users')
+    .select('leaderboard_opt_out')
+    .eq('id', userId)
+    .single();
+  if (error) {
+    warnMissingMigration(
+      'users.leaderboard_opt_out',
+      `profile cannot read opt-out (${error.message}); run docs/leaderboard.sql`,
+    );
+    return null;
+  }
+  return (data as { leaderboard_opt_out?: boolean | null } | null)?.leaderboard_opt_out === true;
+}
 
 const BUCKET_NAME = 'user-uploads';
 
@@ -75,6 +105,7 @@ export async function GET(request: NextRequest) {
       // through untouched.
       avatar: await imageUrlForDisplay(profile.avatar || user.avatar || null),
       hasCustomAvatar: isCustomAvatarUrl(profile.avatar || null),
+      leaderboard_opt_out: await readLeaderboardOptOut(user.id),
       email: user.email,
       isAnonymous: user.isAnonymous,
     });
@@ -94,6 +125,7 @@ export async function PATCH(request: NextRequest) {
     let namePresent = false;
     let avatarFile: File | null = null;
     let removeAvatar = false;
+    let optOutInput: boolean | null = null;
     const contentType = request.headers.get('content-type') || '';
     if (contentType.includes('multipart/form-data')) {
       const form = await request.formData();
@@ -102,11 +134,17 @@ export async function PATCH(request: NextRequest) {
       const file = form.get('avatar');
       if (file instanceof File && file.size > 0) avatarFile = file;
       removeAvatar = form.get('remove_avatar') === '1';
+      if (form.has('leaderboard_opt_out')) {
+        optOutInput = form.get('leaderboard_opt_out') === '1' || form.get('leaderboard_opt_out') === 'true';
+      }
     } else {
       const body = await request.json().catch(() => ({}));
       namePresent = Object.prototype.hasOwnProperty.call(body, 'name');
       nameInput = body?.name;
       removeAvatar = body?.remove_avatar === true;
+      if (typeof body?.leaderboard_opt_out === 'boolean') {
+        optOutInput = body.leaderboard_opt_out;
+      }
     }
 
     const { data: row } = await serverDb
@@ -130,12 +168,36 @@ export async function PATCH(request: NextRequest) {
     } else if (removeAvatar) {
       updates.avatar = null;
     }
+    // Opt-out is written on its own: until the column exists
+    // that update errors, and it must not take a name/avatar
+    // change down with it. Stored value echoed; null = not
+    // stored (migration pending), which the client reports as
+    // browser-only.
+    let leaderboardOptOut: boolean | null = null;
+    if (optOutInput !== null) {
+      const { error: optOutError } = await serverDb
+        .from('users')
+        .update({ leaderboard_opt_out: optOutInput })
+        .eq('id', user.id);
+      if (optOutError) {
+        warnMissingMigration(
+          'users.leaderboard_opt_out',
+          `opt-out not stored (${optOutError.message}); run docs/leaderboard.sql`,
+        );
+      } else {
+        leaderboardOptOut = optOutInput;
+      }
+    } else {
+      leaderboardOptOut = await readLeaderboardOptOut(user.id);
+    }
+
     if (Object.keys(updates).length === 0) {
       return NextResponse.json({
         success: true,
         name: current.name || user.name || 'Guest',
         avatar: current.avatar || user.avatar || null,
         hasCustomAvatar: isCustomAvatarUrl(current.avatar || null),
+        leaderboard_opt_out: leaderboardOptOut,
       });
     }
 
@@ -154,6 +216,7 @@ export async function PATCH(request: NextRequest) {
       name: nextName,
       avatar: nextAvatar || user.avatar || null,
       hasCustomAvatar: isCustomAvatarUrl(nextAvatar || null),
+      leaderboard_opt_out: leaderboardOptOut,
     });
   } catch (error) {
     return handleRouteError(error, 'Profile API error:');

@@ -1,0 +1,43 @@
+# Manual cross-account isolation check against staging.
+#
+# workflow_dispatch only: never runs on push/PR, so it can never
+# fire with stale staging fixtures or tokens by accident. All
+# values come from repository secrets and must point at the
+# SEPARATE staging deployment + staging Supabase project, never
+# production (see docs/staging-isolation.md).
+#
+# NOTE: this file lives under .github/workflows/, so it cannot be
+# pushed through the push-files route (no Workflows permission);
+# upload it through the GitHub web UI instead.
+name: Staging isolation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging-isolation:
+    runs-on: ubuntu-latest
+    env:
+      # Required semantics: missing fixtures fail the run instead
+      # of skipping. CI=true alone no longer forces a live run.
+      ECOVATE_STAGING_REQUIRED: "1"
+      ECOVATE_STAGING_CONFIRM: staging
+      ECOVATE_STAGING_URL: ${{ secrets.ECOVATE_STAGING_URL }}
+      ECOVATE_STAGING_HOSTS: ${{ secrets.ECOVATE_STAGING_HOSTS }}
+      ECOVATE_TOKEN_A: ${{ secrets.ECOVATE_TOKEN_A }}
+      ECOVATE_TOKEN_B: ${{ secrets.ECOVATE_TOKEN_B }}
+      ECOVATE_SCAN_ID: ${{ secrets.ECOVATE_SCAN_ID }}
+      ECOVATE_PHOTO_URL: ${{ secrets.ECOVATE_PHOTO_URL }}
+      ECOVATE_COOKIE_A: ${{ secrets.ECOVATE_COOKIE_A }}
+      ECOVATE_COOKIE_B: ${{ secrets.ECOVATE_COOKIE_B }}
+      ECOVATE_STAGING_SUPABASE_URL: ${{ secrets.ECOVATE_STAGING_SUPABASE_URL }}
+      ECOVATE_STAGING_SUPABASE_ANON_KEY: ${{ secrets.ECOVATE_STAGING_SUPABASE_ANON_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      # No npm ci: the script uses only Node built-ins (fetch).
+      - run: node tests/cross-account-isolation.mjs --live

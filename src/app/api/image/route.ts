@@ -21,7 +21,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverStorage, getServerUser } from '@/lib/data/supabase';
+import { serverDb, serverStorage, getServerUser } from '@/lib/data/supabase';
 import {
   assertServiceKey,
   validateAnonToken,
@@ -49,7 +49,18 @@ async function keyBelongsToSession(request: NextRequest, key: string): Promise<b
     // Google users prove themselves with the Supabase session
     // cookies, read the same way getServerUser does elsewhere.
     const { user } = await getServerUser(request);
-    return !!user && user.id === ownerId;
+    if (!user) return false;
+    if (user.id === ownerId) return true;
+    // Migrated rows keep their old photo path: the key still carries
+    // the previous account id while the scan/action row now belongs
+    // to this session. Ownership of a row referencing the key counts.
+    const [scanRes, actionRes] = await Promise.all([
+      serverDb.from('scans').select('id').eq('user_id', user.id)
+        .ilike('image_url', `%${key}%`).limit(1),
+      serverDb.from('user_actions').select('id').eq('user_id', user.id)
+        .ilike('image_url', `%${key}%`).limit(1),
+    ]);
+    return (scanRes.data?.length ?? 0) > 0 || (actionRes.data?.length ?? 0) > 0;
   } catch {
     // Any auth failure fails closed: no photo.
     return false;
@@ -61,7 +72,7 @@ async function keyBelongsToSession(request: NextRequest, key: string): Promise<b
 // 2026 files were named with a millisecond timestamp instead, so
 // the filename is a uuid or 10+ digits. Anything else is rejected
 // before it can touch storage (no traversal, no other prefixes).
-const KEY_PATTERN = /^(avatars|scans|verifications)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{10,})\.(jpg|png|webp)$/;
+const KEY_PATTERN = /^(avatars|scans|verifications)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{10,})\.(jpg|jpeg|jfif|png|webp)$/;
 
 export async function GET(request: NextRequest) {
   try {

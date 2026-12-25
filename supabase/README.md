@@ -1,0 +1,28 @@
+# Supabase migrations
+
+All SQL that sets up EcoVate's database, in run order. Run each
+file once in the Supabase dashboard SQL editor, top to bottom,
+on a new project. On the existing production project every file
+has already been run (each is written to be safe to re-run, but
+re-running is not needed).
+
+| Order | File | What it does | Original location |
+| --- | --- | --- | --- |
+| 0001 | `migrations/0001_initial_schema.sql` | Tables, columns, base RLS policies | `supabase-schema.sql` |
+| 0002 | `migrations/0002_concurrency_constraints.sql` | Unique/index guarantees across instances, alert events | `docs/concurrency-constraints.sql` |
+| 0003 | `migrations/0003_leaderboard_top20.sql` | `leaderboard_top20()` RPC | `docs/leaderboard.sql` |
+| 0004 | `migrations/0004_rls_fix.sql` | Closes the permissive `users` read policy | `docs/rls-fix.sql` |
+| 0005 | `migrations/0005_ops_persistence.sql` | Verify outcome columns, provider circuit, `ai_metrics` | `docs/ops-persistence.sql` |
+| 0006 | `migrations/0006_security_privacy.sql` | Security/privacy schema additions | `docs/security-privacy.sql` |
+| 0007 | `migrations/0007_analytics.sql` | Analytics schema additions | `docs/analytics.sql` |
+
+The migration files are byte-identical copies of the originals
+above. The originals stay where existing docs link to them;
+`node scripts/verify-migrations.mjs` fails if a copy and its
+original ever drift apart, so edit both or neither. New SQL
+goes in as the next numbered migration first, then wherever
+else it needs to be referenced.
+
+The app tolerates 0002–0007 not having run yet (fallbacks are
+noted in each file), so code can deploy before the SQL. 0001 is
+required for a new project.

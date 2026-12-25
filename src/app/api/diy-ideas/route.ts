@@ -1,3 +1,4 @@
+import { recordAiMetric } from '@/lib/alerts';
 /**
  * GET /api/diy-ideas?scanId=...[&refresh=1]
  *
@@ -22,14 +23,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage, type DIYIdea } from '@/lib/data/supabase';
 import { storageKeyFromUrl } from '@/lib/data/storage';
+import { sanitizeImageBytes } from '@/lib/image-metadata';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
+import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
-import { acquireDiyGeneration, isStoredOnlyLookup, type DiyInFlightMap } from '@/lib/diy-inflight';
+import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips, type DiyInFlightMap } from '@/lib/diy-inflight';
 import { acquireLock } from '@/lib/inflight-lock';
-import { preserveReportedExamples, visibleStoredIdeas } from '@/lib/diy-idea-reports';
+import { preserveReportedExamples, preserveChosenSnapshots, chosenSnapshots, visibleStoredIdeas } from '@/lib/diy-idea-reports';
 import {
   assertServiceKey,
   requireUser,
@@ -129,6 +132,21 @@ async function fillMissingPhotoTips(
   }
 }
 
+async function chosenTitlesForScan(scanId: string): Promise<string[]> {
+  try {
+    const { data } = await serverDb
+      .from('user_actions')
+      .select('project_title')
+      .eq('scan_id', scanId)
+      .eq('action_type', 'diy_selected');
+    return ((data || []) as Array<{ project_title?: string | null }>)
+      .map((a) => a.project_title || '')
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 // In-flight DIY generations by scan: two simultaneous first opens
 // share one provider call; the follower waits, then serves the
 // stored set. Per server instance (best effort across instances).
@@ -205,6 +223,10 @@ async function getDiyIdeas(
     // ("Get different ideas" / "Choose again"). Anything else shows
     // the scan's stored set.
     const refresh = request.nextUrl.searchParams.get('refresh') === '1';
+    // The project page asks for stored ideas only: reopening a
+    // saved project is read-only — no generation, no photo-tips
+    // backfill, no vision re-read, no refresh quota claimed.
+    const storedOnly = isStoredOnlyLookup(request.nextUrl.searchParams);
     // A fitted refresh carries the results page's active filters as
     // query params; they constrain the generation prompt. Validated
     // the same way validateIdeas clamps time (5–240): garbage is
@@ -237,7 +259,7 @@ async function getDiyIdeas(
     // from generating on a failed row.
     if ((scan as { scan_error?: string | null }).scan_error) {
       return NextResponse.json(
-        { error: 'This scan failed, so it has no DIY ideas yet. Retry the scan from your History first.' },
+        { error: 'Scan failed. Retry it from History first.' },
         { status: 400 },
       );
     }
@@ -262,7 +284,7 @@ async function getDiyIdeas(
     } catch {
       // No stored type — fall through to the photo below.
     }
-    if (packagingType === 'container' && scan.image_url) {
+    if (!storedOnly && packagingType === 'container' && scan.image_url) {
       // Read the stored photo straight from storage (service key),
       // never through its URL: the stored URL is now a signed proxy
       // link, and fetching it here would need the signature. The
@@ -273,10 +295,21 @@ async function getDiyIdeas(
           ? await serverStorage.from('user-uploads').download(key)
           : { data: null, error: new Error('No storage key') };
         if (!dlError && blob) {
-          const contentType = blob.type || 'image/jpeg';
           const buffer = Buffer.from(await blob.arrayBuffer());
-          const base64 = `data:${contentType};base64,${buffer.toString('base64')}`;
-          const { result } = await runVisionAgent(base64);
+          // Strip EXIF/metadata before the stored photo reaches
+          // the vision providers, same as the scan route: photos
+          // stored before upload-stripping can still carry GPS/
+          // device data. Fail closed — if the bytes cannot be
+          // stripped, skip the vision re-read and keep the
+          // 'container' default rather than send the original.
+          const sanitized = sanitizeImageBytes(buffer);
+          if (!sanitized) {
+            console.error('DIY ideas: stored photo could not be sanitized, using container');
+          }
+          const base64 = sanitized
+            ? `data:${sanitized.type};base64,${Buffer.from(sanitized.bytes).toString('base64')}`
+            : null;
+          const { result } = base64 ? await runVisionAgent(base64) : { result: null };
           if (result?.packaging_type) {
             packagingType = result.packaging_type;
             // Store it on the 'scanned' action so the next open reads
@@ -307,13 +340,18 @@ async function getDiyIdeas(
     // so the recomputed figures match the ones the scan computed.
     // A failed recompute just means the return trip falls back to
     // the old behaviour (empty breakdown, generic estimate note).
-    const { result: research } = await runResearchAgent(scan.materials || [], packagingType);
+    const corrected = correctionFromScanRow(scan);
+    const { result: research } = await runResearchAgent(scan.materials || [], packagingType, {
+      corrected,
+    });
     const researchJson = research
       ? {
           carbon_footprint_kg: research.carbon_footprint_kg,
           recyclability_score: research.recyclability_score,
           material_breakdown: research.material_breakdown,
           estimated_weight_kg: research.estimated_weight_kg,
+          corrected_weight_kg: corrected?.weightKg ?? null,
+          corrected_material_breakdown: corrected?.breakdown ?? null,
         }
       : null;
 
@@ -359,23 +397,21 @@ async function getDiyIdeas(
       });
     }
     const refreshCap = user.isAnonymous ? 3 : 10;
-    // The project page asks for stored ideas only: opening an old
-    // project whose idea is no longer feasible must not burn a
-    // refresh generating a replacement set.
-    if (!refresh && request.nextUrl.searchParams.get('storedOnly') === '1' && storedIdeas.length === 0) {
+    if (storedOnly && storedIdeas.length === 0) {
       return NextResponse.json({
         success: true,
         scan,
         packagingType,
-        diyIdeas: [],
+        diyIdeas: chosenSnapshots(rawStoredIdeas),
         fromStored: true,
         research: researchJson,
       });
     }
     if (!refresh && storedIdeas.length > 0) {
       let ideas = storedIdeas;
-      // Lazy photo-tips backfill: ideas stored before photo_tips
-      // existed have none. Fill them once with one short AI call,
+      // Lazy photo-tips backfill (never on storedOnly — reopening
+      // a saved project must not spend quota): ideas stored before
+      // photo_tips existed have none. Fill them once, one AI call,
       // counted as a DIY refresh so it can't be farmed, and store
       // them back so the next open costs nothing. A capped or
       // failed fill just serves the ideas without tips.
@@ -384,7 +420,7 @@ async function getDiyIdeas(
           !Array.isArray((idea as { photo_tips?: unknown }).photo_tips) ||
           ((idea as { photo_tips?: string[] }).photo_tips ?? []).length === 0,
       );
-      if (needsTips) {
+      if (shouldFillPhotoTips(request.nextUrl.searchParams, needsTips)) {
         const releaseTips = await acquireLock(`scan-tips:${scanId}`);
         try {
           const { data: fresh } = await serverDb.from('scans').select('diy_ideas').eq('id', scanId).single();
@@ -410,7 +446,9 @@ async function getDiyIdeas(
         success: true,
         scan,
         packagingType,
-        diyIdeas: ideas,
+        diyIdeas: storedOnly
+          ? [...ideas, ...chosenSnapshots(rawStoredIdeas).filter((s) => !ideas.some((i) => i.title === s.title))]
+          : ideas,
         fromStored: true,
         research: researchJson,
       });
@@ -445,9 +483,10 @@ async function getDiyIdeas(
         if (cachedIdeas.length > 0) {
           const releaseStore = await acquireLock(`scan-ideas:${scanId}`);
           try {
+            const chosen = preserveChosenSnapshots(rawStoredIdeas, await chosenTitlesForScan(scanId), cachedIdeas.map((i) => i.title));
             await serverDb
               .from('scans')
-              .update({ diy_ideas: [...cachedIdeas, ...reportedExamples] })
+              .update({ diy_ideas: [...cachedIdeas, ...reportedExamples, ...chosen] })
               .eq('id', scanId);
           } catch {
             // Store is best-effort; ideas still return.
@@ -504,12 +543,16 @@ async function getDiyIdeas(
     if (await aiVelocityExceeded(userId)) {
       return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
     }
-    const claim = refresh ? await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, user.isAnonymous, scanId) : { overCap: false, attemptId: null };
+    const claim = refresh ? await claimAttemptWithId(userId, 'diy_refresh', null, null, refreshCap, user.isAnonymous, scanId, user.isAnonymous ? null : 5) : { overCap: false, attemptId: null };
     if (claim.overCap) {
       return NextResponse.json(
         {
           success: false,
-          error: claim.reason === 'global'
+          error: claim.reason === 'retry'
+            ? 'Could not verify the refresh limit. Try again.'
+            : claim.reason === 'project'
+            ? 'Idea refresh limit reached for this project (5 a day). Try another project or tomorrow.'
+            : claim.reason === 'global'
             ? GLOBAL_AI_MESSAGE
             : claim.reason === 'pool'
               ? await guestPoolMessage()
@@ -517,7 +560,7 @@ async function getDiyIdeas(
                 ? 'Daily idea refresh limit reached (3 refreshes after the first set for guest accounts). Sign in with Google for 10 a day.'
                 : 'Daily idea refresh limit reached (10). Try again tomorrow.',
         },
-        { status: 429 },
+        { status: claim.reason === 'retry' ? 503 : 429 },
       );
     }
 
@@ -530,7 +573,7 @@ async function getDiyIdeas(
     const diyStartedAt = Date.now();
     diyLatestStart.set(scanId, diyStartedAt);
     const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
-    console.log('ai_metric', JSON.stringify({ route: 'diy', latencyMs: Date.now() - diyStartedAt, outcome: error ? 'error' : 'ok', ideas: ideas?.length ?? 0 }));
+    recordAiMetric('diy', error ? 'error' : 'ok', { latencyMs: Date.now() - diyStartedAt, ideas: ideas?.length ?? 0 });
 
     // A failed generation never returns template ideas: there is
     // no fallback set anymore. On a refresh, return an error
@@ -550,10 +593,10 @@ async function getDiyIdeas(
           success: false,
           error: noFeasible
             ? refresh
-              ? 'No feasible new idea for this packaging came back. Your current ideas are unchanged; try again.'
+              ? 'No new feasible idea. Current ideas unchanged.'
               : 'No feasible DIY idea for this packaging came back. Please try again.'
             : refresh
-              ? 'Could not generate new ideas right now — the AI service failed. Your current ideas are unchanged; try again.'
+              ? 'Idea generation failed. Current ideas unchanged.'
               : 'Could not generate DIY ideas right now — the AI service failed. Please try again later.',
         },
         { status: 503 },
@@ -571,9 +614,10 @@ async function getDiyIdeas(
         const freshRaw = Array.isArray((fresh as { diy_ideas?: unknown } | null)?.diy_ideas)
           ? ((fresh as { diy_ideas: DIYIdea[] }).diy_ideas)
           : rawStoredIdeas;
+        const chosen = preserveChosenSnapshots(freshRaw, await chosenTitlesForScan(scanId), ideas.map((i) => i.title));
         await serverDb
           .from('scans')
-          .update({ diy_ideas: [...ideas, ...preserveReportedExamples(freshRaw)] })
+          .update({ diy_ideas: [...ideas, ...preserveReportedExamples(freshRaw), ...chosen] })
           .eq('id', scanId);
       }
     } catch {

@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/vision/groq-vision';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
+import { UNTRUSTED_TEXT_RULE } from '@/lib/prompt-guard';
+import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { serverDb } from '@/lib/data/supabase';
 import {
   requireUser,
@@ -147,12 +149,24 @@ async function handleGuess(
     );
   }
 
-  const dataUrl = body.image || '';
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) {
+  const rawDataUrl = body.image || '';
+  if (!/^data:([^;]+);base64,(.+)$/.test(rawDataUrl)) {
     return NextResponse.json({ error: 'No image supplied' }, { status: 400 });
   }
-  const [, mimeType, base64] = match;
+  // Strip EXIF/metadata before the photo reaches Gemini or Groq,
+  // same as the scan route: GPS/device data must not leave for an
+  // AI provider. Fail closed — an image that cannot be stripped
+  // (unsupported type, corrupt container) is rejected here, before
+  // any attempt is claimed, rather than sent unstripped. The
+  // sniffed type replaces the client-declared one.
+  const dataUrl = sanitizeImageDataUrl(rawDataUrl);
+  if (!dataUrl) {
+    return NextResponse.json(
+      { error: 'Photo could not be read. Use a JPEG, PNG or WebP photo.' },
+      { status: 400 },
+    );
+  }
+  const [, mimeType, base64] = dataUrl.match(/^data:([^;]+);base64,(.+)$/)!;
 
   // The scan page may attach the on-device shape detector's best
   // guess: a hypothesis for the vision model to confirm or correct
@@ -215,7 +229,7 @@ async function handleGuess(
       });
     }
     return NextResponse.json(
-      { error: 'No material-guess model is set up yet. Add a GEMINI_API_KEY or GROQ_API_KEY in Vercel (Production) to enable this guess.' },
+      { error: 'Material guess unavailable. Enter it yourself.' },
       { status: 503 },
     );
   }
@@ -230,7 +244,7 @@ async function handleGuess(
         packaging: guess.packaging,
         raw: guess.material,
         source: 'groq',
-        note: 'Gemini free-tier quota reached, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+        note: 'Groq guess — confirm before Analyze.',
       });
     }
     return NextResponse.json(
@@ -253,7 +267,7 @@ async function handleGuess(
             {
               parts: [
                 {
-                  text: `Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: glass, PET plastic, HDPE plastic, aluminum, steel, cardboard, paper, mixed plastic. Also guess the packaging type, choosing only from: bottle, jar, can, box, bag, carton, wrapper, container.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If the image is blurry or indistinct so a field cannot be identified reliably, use "unknown" for it instead of guessing from shape or colour alone.`,
+                  text: `${UNTRUSTED_TEXT_RULE} Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: glass, PET plastic, HDPE plastic, aluminum, steel, cardboard, paper, mixed plastic. Also guess the packaging type, choosing only from: bottle, jar, can, box, bag, carton, wrapper, container.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If the image is blurry or indistinct so a field cannot be identified reliably, use "unknown" for it instead of guessing from shape or colour alone.`,
                 },
                 { inlineData: { mimeType, data: base64 } },
               ],
@@ -286,7 +300,7 @@ async function handleGuess(
           packaging: guess.packaging,
           raw: guess.material,
           source: 'groq',
-          note: 'Gemini free-tier quota reached, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+          note: 'Groq guess — confirm before Analyze.',
         });
       }
       return NextResponse.json(
@@ -302,7 +316,7 @@ async function handleGuess(
           packaging: guess.packaging,
           raw: guess.material,
           source: 'groq',
-          note: 'Gemini was unavailable, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+          note: 'Groq guess — confirm before Analyze.',
         });
       }
       // Diagnostic: surface Gemini's own status and error message
@@ -375,7 +389,7 @@ async function handleGuess(
           packaging: guess.packaging,
           raw: guess.material,
           source: 'groq',
-          note: 'Gemini could not tell the material, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+          note: 'Groq guess — confirm before Analyze.',
         });
       }
     }
@@ -395,7 +409,7 @@ async function handleGuess(
         packaging: guess.packaging,
         raw: guess.material,
         source: 'groq',
-        note: 'Gemini was unavailable, so this guess comes from Groq instead. It is a model guess from appearance only — please confirm it before Analyze.',
+        note: 'Groq guess — confirm before Analyze.',
       });
     }
     return NextResponse.json(

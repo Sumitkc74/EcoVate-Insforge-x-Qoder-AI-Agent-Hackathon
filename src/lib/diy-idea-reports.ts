@@ -60,7 +60,7 @@ function cleanReports(value: unknown): IdeaIssueReport[] {
 }
 
 export function visibleStoredIdeas(ideas: readonly DIYIdea[]): DIYIdea[] {
-  return ideas.filter((idea) => idea && typeof idea.title === 'string' && !idea.reported_example);
+  return ideas.filter((idea) => idea && typeof idea.title === 'string' && !idea.reported_example && !idea.chosen_snapshot);
 }
 
 export function applyIdeaReport(
@@ -73,7 +73,7 @@ export function applyIdeaReport(
   let found = false;
   const cleanDetails = cleanReportDetails(details);
   const next = ideas.map((idea) => {
-    if (found || idea.reported_example || idea.title !== ideaTitle) return idea;
+    if (found || idea.reported_example || idea.chosen_snapshot || idea.title !== ideaTitle) return idea;
     found = true;
     const reports = cleanReports(idea.issue_reports).filter((report) => report.reason !== reason);
     reports.push({
@@ -114,4 +114,30 @@ export function preserveReportedExamples(
     if (preserved.length >= MAX_REPORTED_EXAMPLES) break;
   }
   return preserved;
+}
+
+// Chosen ideas preserved across a refresh: if the user picked a
+// project (diy_selected) and then refreshed ideas, the chosen idea
+// stays as a hidden snapshot so its project page still opens.
+// Skipped when the new set already has that title.
+export function preserveChosenSnapshots(
+  oldIdeas: readonly DIYIdea[],
+  chosenTitles: readonly string[],
+  newTitles: readonly string[] = [],
+): DIYIdea[] {
+  const chosen = new Set(chosenTitles);
+  const fresh = new Set(newTitles);
+  const preserved: DIYIdea[] = [];
+  const seen = new Set<string>();
+  for (const idea of oldIdeas) {
+    if (!idea || typeof idea.title !== 'string') continue;
+    if (!chosen.has(idea.title) || fresh.has(idea.title) || seen.has(idea.title)) continue;
+    seen.add(idea.title);
+    preserved.push({ ...idea, chosen_snapshot: true, reported_example: undefined });
+  }
+  return preserved;
+}
+
+export function chosenSnapshots(ideas: readonly DIYIdea[]): DIYIdea[] {
+  return ideas.filter((idea) => idea && typeof idea.title === 'string' && idea.chosen_snapshot);
 }

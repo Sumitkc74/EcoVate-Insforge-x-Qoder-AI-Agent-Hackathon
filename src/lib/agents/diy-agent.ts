@@ -27,16 +27,19 @@ import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '../vi
 import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from '../vision/retry-policy';
 import type { DIYIdea } from '../data/supabase';
+import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../prompt-guard';
 
 
 function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS, avoidTitles: readonly string[] = []): string {
   return `
 You are a creative DIY upcycling expert. Given the following packaging information:
 
-Packaging Type: ${packagingType}
-Materials: ${detectedMaterials.join(', ')}
+Packaging Type: ${quoteUntrusted(packagingType)}
+Materials: ${quoteUntrustedList(detectedMaterials)}
 
-Generate up to 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}${avoidTitles.length ? ` Do not repeat these previous ideas or close variants of them: ${avoidTitles.join('; ')}.` : ''} Each idea must be a different project from the others.
+${UNTRUSTED_TEXT_RULE}
+
+Generate up to 3 creative upcycling ideas that transform this packaging waste into useful items.${constraintsPromptNote(constraints)}${avoidTitles.length ? ` Do not repeat these previous ideas or close variants of them: ${quoteUntrustedList(avoidTitles)}.` : ''} Each idea must be a different project from the others.
 
 For each idea, provide:
 1. A catchy title
@@ -50,7 +53,7 @@ For each idea, provide:
 
 Every step may only use the packaging itself and items from that idea's own materials_needed and tools_needed lists — never name a supply in a step that is not in those lists. Any object the project is used on, in, around, or attached to counts as a material and must be listed, even when it is not consumed — for example a plant pot, box, tin, or handle. A step that is purely decorative (it only makes the project look nicer) must end with (optional). List each item once: a tool goes only in tools_needed, never in materials_needed. materials_needed is construction materials only — items consumed or incorporated into the project, each counted once with no duplicate variants (not both "tape" and "electrical tape"). Tools and protective gear (gloves, goggles) go in tools_needed. Items the finished project merely holds (pens, cards, a tea light) are not construction materials; list them in materials_needed only so they are shown separately, never as construction supplies.
 
-Feasibility matters more than novelty. Use one package only and respect its actual size, shape, rigidity, openings, folds, and material properties; prefer projects that use its existing folds, opening, or shape. Do not claim magnetic, electronic, waterproof, heat-safe, load-bearing, or large-scale function unless a listed material provides that property and a step explains the mechanism. A single small carton, bottle, or wrapper cannot become a pet bed, chair, shelf, or similar large or load-bearing item without listed materials that supply the missing scale, cushioning, or structure. Return fewer than 3 ideas rather than filler — one finishable project is enough. Carton shapes vary: do not assume a usable center crease, side flaps, gable top, or spout unless the scan establishes it; write shape-adaptive steps instead — flatten the widest panel, make the crease yourself, fold the side edges inward or tuck flaps only if present, and adjust the fold depth until the result stands steadily. Metal-can safety: cutting or slitting a can leaves sharp edges, so any such project must list work gloves and include a step that smooths, folds, or covers every cut edge before use, and its difficulty is at least medium, never easy. Candle or tea-light holders must specify a flameless LED tea light, never a real flame. Unknown packaging: when the packaging type or material is unknown, do not assume it is stiff or rigid; a design that must hold a crease, stand upright, or support contents must start with a step asking the user to confirm the packaging is stiff enough and to stop if it is flexible, or choose a design that works with flexible packaging.
+Feasibility matters more than novelty. Use one package only and respect its actual size, shape, rigidity, openings, folds, and material properties; prefer projects that use its existing folds, opening, or shape. Do not claim magnetic, electronic, waterproof, heat-safe, load-bearing, or large-scale function unless a listed material provides that property and a step explains the mechanism. A single small carton, bottle, or wrapper cannot become a pet bed, chair, shelf, or similar large or load-bearing item without listed materials that supply the missing scale, cushioning, or structure. Return fewer than 3 ideas rather than filler — one finishable project is enough. Carton shapes vary: do not assume a usable center crease, side flaps, gable top, or spout unless the scan establishes it; write shape-adaptive steps instead — flatten the widest panel, make the crease yourself, fold the side edges inward or tuck flaps only if present, and adjust the fold depth until the result stands steadily. Metal-can safety: cutting or slitting a can leaves sharp edges, so any such project must list work gloves and include a step that smooths, folds, or covers every cut edge before use, and its difficulty is at least medium, never easy. Candle or tea-light holders must specify a flameless LED tea light, never a real flame. Unknown packaging: when the packaging type or material is unknown, do not assume it is stiff or rigid; a design that must hold a crease, stand upright, or support contents must start with a step asking the user to confirm the packaging is stiff enough and to stop if it is flexible, or choose a design that works with flexible packaging. Start food-packaging projects with wash and dry. Never heat, iron, or fuse plastic. Open cans with a can opener, never a utility knife or paper hole punch. Call a lined carton a carton, not cardboard. Do not stitch unknown packaging. List only tools used in steps; contents the project holds are not construction materials.
 
 Think step by step about each idea and make them practical and appealing.
 

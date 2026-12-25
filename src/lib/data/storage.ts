@@ -34,6 +34,8 @@
  */
 
 import { serverStorage } from './supabase';
+import { findExistingNames } from '../pagination';
+import { detectImageType, stripImageMetadata } from '../image-metadata';
 
 const BUCKET_NAME = 'user-uploads';
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -54,6 +56,19 @@ const ALLOWED_IMAGE_TYPES: Record<string, string> = {
   'image/webp': 'webp',
 };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+// Content validation + metadata stripping live in
+// src/lib/image-metadata.ts (pure; shared with the scan/verify
+// routes' sanitize-before-AI step). Re-exported here so
+// existing storage callers keep their import path.
+export {
+  detectImageType,
+  stripJpegMetadata,
+  stripPngMetadata,
+  stripWebpMetadata,
+  stripImageMetadata,
+  type DetectedImageType,
+} from '../image-metadata';
 
 // Extract the storage key from any form a stored image URL takes:
 // the Supabase permanent public URL
@@ -128,26 +143,95 @@ export async function verifyImageSignature(key: string, exp: number, sig: string
   return diff === 0;
 }
 
-// The URL the client renders for a stored image value:
+// Which of these scan/verification keys actually exist in the
+// bucket? Rows migrated from Insforge can point at photos that
+// never made it into Supabase Storage; signing those hands the
+// browser a URL that 404s (console noise, broken thumbnails).
+// Keys are grouped by folder (scans/<userId>, verifications/<userId>)
+// and each folder listing is paged until the wanted keys are found
+// or the folder is exhausted — a photo beyond the first 1000
+// entries must not read as missing. Callers batch a whole page of
+// rows through imageUrlsForDisplay, never a global cache.
+// Fail OPEN: if a listing errors, that folder's keys count as
+// existing, so a transient storage error never hides real photos.
+async function existingPhotoKeys(keys: string[]): Promise<Set<string>> {
+  const existing = new Set<string>();
+  const byFolder = new Map<string, string[]>();
+  for (const key of keys) {
+    const slash = key.lastIndexOf('/');
+    if (slash <= 0) continue;
+    const folder = key.slice(0, slash);
+    const list = byFolder.get(folder) || [];
+    list.push(key);
+    byFolder.set(folder, list);
+  }
+  await Promise.all(
+    [...byFolder.entries()].map(async ([folder, folderKeys]) => {
+      try {
+        const wanted = new Set(folderKeys.map((key) => key.slice(folder.length + 1)));
+        const names = await findExistingNames(wanted, (limit, offset) =>
+          serverStorage.from(BUCKET_NAME).list(folder, { limit, offset }),
+        );
+        for (const key of folderKeys) {
+          if (names.has(key.slice(folder.length + 1))) existing.add(key);
+        }
+      } catch {
+        // Fail open (see above): sign as before.
+        for (const key of folderKeys) existing.add(key);
+      }
+    }),
+  );
+  return existing;
+}
+
+// The URLs the client renders for stored image values:
 // - a storage URL (old public format or new proxy format) for a
-//   scan/verification photo becomes a signed proxy URL;
+//   scan/verification photo becomes a signed proxy URL — unless
+//   the object is missing from the bucket (migrated rows), in
+//   which case null, so the page shows its placeholder instead
+//   of requesting a 404;
 // - a storage URL for an avatar becomes the unsigned proxy URL
-//   (avatars are public by design, on the leaderboard);
+//   (avatars are public by design, on the leaderboard) — avatars
+//   are not existence-checked, keeping leaderboard reads cheap;
 // - an external URL (a Google profile photo) passes through;
 // - anything unrecognised passes through rather than breaking the
 //   render — the proxy itself still enforces access.
+export async function imageUrlsForDisplay(
+  values: readonly (string | null)[],
+): Promise<(string | null)[]> {
+  const keys = values.map((value) => (value ? storageKeyFromUrl(value) : null));
+  const photoKeys = [
+    ...new Set(
+      keys.filter(
+        (key): key is string =>
+          !!key && (key.startsWith('scans/') || key.startsWith('verifications/')),
+      ),
+    ),
+  ];
+  const existing = photoKeys.length > 0 ? await existingPhotoKeys(photoKeys) : new Set<string>();
+  return Promise.all(
+    values.map(async (value, i) => {
+      if (!value) return null;
+      const key = keys[i];
+      if (!key) return value;
+      if (key.startsWith('avatars/')) {
+        return value.startsWith(`${IMAGE_PROXY_PATH}?key=`)
+          ? value
+          : `${IMAGE_PROXY_PATH}?key=${encodeURIComponent(key)}`;
+      }
+      if (
+        (key.startsWith('scans/') || key.startsWith('verifications/')) &&
+        !existing.has(key)
+      ) {
+        return null;
+      }
+      return signImageKey(key);
+    }),
+  );
+}
+
 export async function imageUrlForDisplay(value: string | null): Promise<string | null> {
-  if (!value) return null;
-  if (value.startsWith(`${IMAGE_PROXY_PATH}?key=`)) {
-    const key = storageKeyFromUrl(value);
-    if (!key) return value;
-    return key.startsWith('avatars/') ? value : signImageKey(key);
-  }
-  const key = storageKeyFromUrl(value);
-  if (!key) return value;
-  return key.startsWith('avatars/')
-    ? `${IMAGE_PROXY_PATH}?key=${encodeURIComponent(key)}`
-    : signImageKey(key);
+  return (await imageUrlsForDisplay([value]))[0];
 }
 
 // Upload image to storage bucket
@@ -160,11 +244,25 @@ export async function uploadImage(file: File, path: string): Promise<{ url: stri
     if (file.size > MAX_IMAGE_BYTES) {
       return { url: null, key: null, error: new Error('Photo is too large (max 5 MB)') };
     }
+    // The declared type is client-supplied: verify the magic bytes
+    // actually match it, then strip EXIF/metadata before storage.
+    // A mismatch or a corrupt container rejects the upload.
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const detected = detectImageType(bytes);
+    if (detected !== file.type) {
+      return { url: null, key: null, error: new Error('Photo content does not match its file type') };
+    }
+    let stripped: Uint8Array;
+    try {
+      stripped = stripImageMetadata(bytes, detected);
+    } catch {
+      return { url: null, key: null, error: new Error('Photo could not be read') };
+    }
     const fileName = `${path}/${crypto.randomUUID()}.${fileExt}`;
 
     const { data, error } = await serverStorage
       .from(BUCKET_NAME)
-      .upload(fileName, file);
+      .upload(fileName, stripped, { contentType: file.type });
 
     if (error) throw error;
     if (!data) throw new Error('Upload failed - no data returned');

@@ -1,65 +1,101 @@
 /**
  * Research Agent
- * 
- * Queries carbon footprint databases to get environmental impact data.
- * Uses mock data initially, can integrate Open Food Facts API later.
+ *
+ * Turns detected materials + packaging type into the Impact
+ * tab's figures. Production footprint comes from the documented
+ * factor table in src/lib/emission-factors.ts (DESNZ/DEFRA
+ * material-use primary factors with published ranges, ICE
+ * cross-checks); there is no in-house carbon table any more.
+ * A material with no published factor (bioplastic, lined
+ * carton, anything unrecognised) contributes nothing — no
+ * stand-in factor — and the result reports what share of the
+ * item the figure covers. Recyclability is a separate
+ * heuristic (below), not an emission factor.
  */
+
+import { assumedWeightKg, emissionFactorFor, estimateProductionCo2e, type CorrectedBasis } from '../emission-factors';
 
 export interface ResearchResult {
   // Null when the item could not be scored at all (no materials
-  // detected, or none the table knows, or the material was never
-  // determined and the list holds only the 'mixed plastic'
-  // default — except a carton, whose score comes from the
-  // packaging type): null means "no evidence", and the results
-  // page says the score is unknown — a 0 here used to render as
-  // a fabricated "0%" next to the uncertainty note, and a
-  // material the table had never heard of used to score a flat 50.
+  // detected, none with a published production factor, or the
+  // material was never determined and the list holds only the
+  // 'mixed plastic' default): null means "no evidence", and the
+  // results page says the score is unknown — a 0 here used to
+  // render as a fabricated "0%" next to the uncertainty note,
+  // and a material the table had never heard of used to score a
+  // flat 50 / borrow the mixed-plastic carbon factor.
   carbon_footprint_kg: number | null;
   recyclability_score: number | null;
-  // carbon_intensity is absent for a material the table does not
-  // know: the results page hides the per-material intensity line
-  // instead of showing a guessed factor as that material's own.
+  // carbon_intensity is absent for a material with no published
+  // production factor: the results page hides the per-material
+  // intensity line instead of showing a guessed factor as that
+  // material's own.
   material_breakdown: { material: string; percentage: number; carbon_intensity?: number }[];
-  water_usage_liters: number;
-  energy_consumption_mj: number;
+  // Share (0-100) of the item's assumed weight the footprint
+  // covers, and the materials excluded for lack of a factor.
+  // Null/empty when there is no footprint at all. Callers that
+  // display the footprint should surface a share below 100
+  // rather than present a partial figure as the whole item's.
+  carbon_footprint_known_share_percent: number | null;
+  carbon_footprint_unknown_materials: string[];
+  // No sourced per-material water/energy factors are used, and
+  // no caller reads these fields (checked: coordinator, scan,
+  // diy-ideas and the results page ignore them). They stay in
+  // the shape as null — "not estimated" — instead of the old
+  // invented per-kg table's numbers, which nothing displayed
+  // but which read as data. Remove the fields entirely once
+  // any external consumer of the shape is ruled out.
+  water_usage_liters: number | null;
+  energy_consumption_mj: number | null;
   // Assumed weight (kg) the footprint math used — the Impact tab
   // shows it so the figure's basis is visible, not just its value.
   estimated_weight_kg: number;
 }
 
-// Mock carbon database for common materials
-const CARBON_DATABASE: Record<string, { 
-  carbon_per_kg: number; 
-  recyclability: number;
-  water_per_kg: number;
-  energy_per_kg: number;
-}> = {
-  'PET plastic': { carbon_per_kg: 2.8, recyclability: 85, water_per_kg: 50, energy_per_kg: 80 },
-  'HDPE plastic': { carbon_per_kg: 1.8, recyclability: 90, water_per_kg: 40, energy_per_kg: 60 },
-  'glass': { carbon_per_kg: 0.85, recyclability: 95, water_per_kg: 25, energy_per_kg: 15 },
-  'aluminum': { carbon_per_kg: 11.0, recyclability: 95, water_per_kg: 115, energy_per_kg: 170 },
-  'steel': { carbon_per_kg: 1.9, recyclability: 90, water_per_kg: 45, energy_per_kg: 55 },
-  'paper': { carbon_per_kg: 0.9, recyclability: 95, water_per_kg: 30, energy_per_kg: 35 },
-  'cardboard': { carbon_per_kg: 0.5, recyclability: 95, water_per_kg: 20, energy_per_kg: 20 },
-  'mixed plastic': { carbon_per_kg: 2.5, recyclability: 40, water_per_kg: 60, energy_per_kg: 75 },
-  'bioplastic': { carbon_per_kg: 1.5, recyclability: 30, water_per_kg: 80, energy_per_kg: 50 },
-  'tetra pak': { carbon_per_kg: 1.2, recyclability: 60, water_per_kg: 35, energy_per_kg: 40 },
+// Recyclability heuristic, kept separate from the emission
+// factors on purpose: these are rough 0-100 ratings of how
+// widely each material is accepted and successfully reprocessed
+// in typical curbside programs (glass/aluminium/paper/cardboard
+// high, mixed plastic and bioplastic low, a lined carton judged
+// as the assembled item). They are not measurements, not
+// city-specific, and not derived from the CO2e factors — the UI
+// says local rules decide. Bioplastic and tetra pak appear
+// here (a rating can be stated as a heuristic) even though
+// they have no production factor (a footprint cannot).
+const RECYCLABILITY_HEURISTIC: Record<string, number> = {
+  'pet plastic': 85,
+  'hdpe plastic': 90,
+  glass: 95,
+  aluminum: 95,
+  steel: 90,
+  paper: 95,
+  cardboard: 95,
+  'mixed plastic': 40,
+  bioplastic: 30,
+  'tetra pak': 60,
 };
 
-// Estimate packaging weight based on type
+function recyclabilityFor(material: string): number | null {
+  const key = material.trim().toLowerCase();
+  if (!key) return null;
+  if (key === 'aluminium' || key.includes('aluminium')) return RECYCLABILITY_HEURISTIC.aluminum;
+  if (RECYCLABILITY_HEURISTIC[key] !== undefined) return RECYCLABILITY_HEURISTIC[key];
+  // Longest contained key wins, so "PET plastic bottle" matches
+  // 'pet plastic', not a shorter incidental substring.
+  const substringKey = Object.keys(RECYCLABILITY_HEURISTIC)
+    .filter((known) => key.includes(known))
+    .sort((a, b) => b.length - a.length)[0];
+  return substringKey === undefined ? null : RECYCLABILITY_HEURISTIC[substringKey];
+}
+
+// Assumed packaging weight comes from the single table in
+// lib/emission-factors.ts (assumedWeightKg) — the same basis
+// DIY points use, so display and points cannot drift. An
+// unknown/blank type keeps the historical 50 g display default
+// here (the scan always has a type by this point); the points
+// path treats a missing type as no basis instead.
 function estimateWeight(packagingType: string): number {
-  const weights: Record<string, number> = {
-    'bottle': 0.05,
-    'box': 0.1,
-    'bag': 0.02,
-    'jar': 0.08,
-    'can': 0.03,
-    'wrapper': 0.01,
-    'container': 0.06,
-    'carton': 0.08,
-  };
-  
-  return weights[packagingType.toLowerCase()] || 0.05;
+  return assumedWeightKg(packagingType) ?? 0.05;
 }
 
 export async function runResearchAgent(
@@ -70,65 +106,44 @@ export async function runResearchAgent(
   // the table produces for that default are not this item's
   // figures, so they are dropped (below) and the results page
   // says the score is unknown.
-  options?: { materialUnknown?: boolean },
+  options?: { materialUnknown?: boolean; corrected?: CorrectedBasis | null },
 ): Promise<{ result: ResearchResult | null; error: Error | null }> {
   try {
-    const estimatedWeight = estimateWeight(packagingType);
-    
+    const estimatedWeight = options?.corrected?.weightKg ?? estimateWeight(packagingType);
+
     // Calculate material breakdown. The shares must sum to 100:
     // Math.round(100 / n) each gave 33/33/33 = 99 for three
     // materials. Floor shares, and give the remainder to the first.
     const shareBase = Math.floor(100 / detectedMaterials.length);
     const shareRemainder = 100 - shareBase * detectedMaterials.length;
+    const correctedShare = new Map(
+      (options?.corrected?.breakdown ?? []).map((b) => [b.material.trim().toLowerCase(), b.percentage]),
+    );
     const materialBreakdown = detectedMaterials.map((material, index) => {
-      const normalizedMaterial = material.toLowerCase();
-      let matchedData: (typeof CARBON_DATABASE)[string] | null = null;
-
-      // Find matching material in database
-      for (const [key, data] of Object.entries(CARBON_DATABASE)) {
-        if (normalizedMaterial.includes(key.toLowerCase())) {
-          matchedData = data;
-          break;
-        }
-      }
-
-      // An unmatched material has no known factor. The totals
-      // still use the mixed-plastic row as a central stand-in —
-      // the figure is labelled an estimate, and dropping the
-      // layer would understate it — but the per-material
-      // intensity is left off: showing 2.5 for a material we
-      // know nothing about would present a guess as that
-      // material's factor.
-      const estimateData = matchedData ?? CARBON_DATABASE['mixed plastic'];
-
-      // Estimate percentage (equal distribution for simplicity)
-      const percentage = shareBase + (index === 0 ? shareRemainder : 0);
-      const weight = estimatedWeight * (percentage / 100);
-
+      const percentage =
+        correctedShare.get(material.trim().toLowerCase()) ??
+        shareBase + (index === 0 ? shareRemainder : 0);
       return {
         material,
         percentage,
-        matched: matchedData !== null,
-        recyclability: matchedData?.recyclability ?? null,
-        carbon_intensity: matchedData?.carbon_per_kg,
-        carbon_footprint: weight * estimateData.carbon_per_kg,
-        water_usage: weight * estimateData.water_per_kg,
-        energy_consumption: weight * estimateData.energy_per_kg,
+        recyclability: recyclabilityFor(material),
+        // Central production factor, absent when the material
+        // has no published factor — never a stand-in.
+        carbon_intensity: emissionFactorFor(material)?.productionKgCo2ePerKg.central,
       };
     });
 
-    // Calculate totals
-    const carbonFootprint = materialBreakdown.reduce((sum, m) => sum + m.carbon_footprint, 0);
-    const waterUsage = materialBreakdown.reduce((sum, m) => sum + m.water_usage, 0);
-    const energyConsumption = materialBreakdown.reduce((sum, m) => sum + m.energy_consumption, 0);
-    
-    // The score averages only the materials the table knows,
-    // renormalised over their share. An unknown material
+    // Production footprint from the documented factors over
+    // the known share only; null when no material has a factor.
+    const production = estimateProductionCo2e(materialBreakdown, estimatedWeight);
+
+    // The score averages only the materials the heuristic
+    // knows, renormalised over their share. An unknown material
     // contributes no evidence: if nothing matched, there is no
     // score at all (null — the results page says "Recyclability
     // unknown"), not the old flat 50 for any material the table
     // had never heard of.
-    const matchedItems = materialBreakdown.filter((m) => m.matched);
+    const matchedItems = materialBreakdown.filter((m) => m.recyclability !== null);
     const matchedShare = matchedItems.reduce((sum, m) => sum + m.percentage, 0);
     let recyclabilityScore: number | null = null;
     if (matchedItems.length > 0 && matchedShare > 0) {
@@ -140,11 +155,15 @@ export async function runResearchAgent(
     // A lined carton is judged as the assembled item, not its
     // layers: paper, plastic and aluminium are each recyclable
     // on their own, but the carton as a whole usually is not
-    // taken curbside. Its score is the tetra pak row's 60, not
-    // the average of the layers.
+    // taken curbside. Its score is the tetra pak heuristic (60),
+    // not the average of the layers. The footprint gets no such
+    // exception: a lined carton has no published production
+    // factor, so an unknown-material carton has no footprint
+    // figure (it used to borrow the tetra pak mock row).
     const packagingLower = packagingType.toLowerCase();
-    if (packagingLower === 'carton' || packagingLower === 'tetra pak') {
-      recyclabilityScore = CARBON_DATABASE['tetra pak'].recyclability;
+    const cartonScore = packagingLower === 'carton' || packagingLower === 'tetra pak';
+    if (cartonScore) {
+      recyclabilityScore = RECYCLABILITY_HEURISTIC['tetra pak'];
     }
 
     // When the material was never determined, the figures the
@@ -154,19 +173,20 @@ export async function runResearchAgent(
     // as if it were the item — is dropped too. The one exception
     // is a carton: its 60 comes from the packaging type, which
     // is known, not from the unknown layers, so a carton keeps
-    // its score and its footprint estimate (the breakdown still
-    // goes, since the layers are unknown).
+    // its score (the breakdown still goes, since the layers are
+    // unknown, and there is no footprint: see above).
     const materialUnknown = options?.materialUnknown === true;
-    const cartonScore = packagingLower === 'carton' || packagingLower === 'tetra pak';
     const scored = !materialUnknown || cartonScore;
 
     const result: ResearchResult = {
-      // No materials detected means no evidence to score the item
-      // from: both figures are null, not 0 — the results page
-      // shows "Recyclability unknown" instead of a fabricated 0%.
-      // The weight stays (it comes from the packaging type, which
-      // is still known) and the breakdown stays empty.
-      carbon_footprint_kg: detectedMaterials.length > 0 && scored ? Math.round(carbonFootprint * 1000) / 1000 : null,
+      // No materials detected, or none with a published factor,
+      // means no evidence for a footprint: null, not 0 and not
+      // a stand-in factor. The weight stays (it comes from the
+      // packaging type, which is still known).
+      carbon_footprint_kg:
+        detectedMaterials.length > 0 && !materialUnknown && production !== null
+          ? Math.round(production.central * 1000) / 1000
+          : null,
       recyclability_score:
         detectedMaterials.length > 0 && scored && recyclabilityScore !== null
           ? Math.min(100, Math.max(0, recyclabilityScore))
@@ -178,8 +198,16 @@ export async function runResearchAgent(
             percentage: m.percentage,
             carbon_intensity: m.carbon_intensity,
           })),
-      water_usage_liters: Math.round(waterUsage * 10) / 10,
-      energy_consumption_mj: Math.round(energyConsumption * 10) / 10,
+      carbon_footprint_known_share_percent:
+        detectedMaterials.length > 0 && !materialUnknown && production !== null
+          ? production.knownSharePercent
+          : null,
+      carbon_footprint_unknown_materials:
+        detectedMaterials.length > 0 && !materialUnknown && production !== null
+          ? production.unknownMaterials
+          : [],
+      water_usage_liters: null,
+      energy_consumption_mj: null,
       estimated_weight_kg: estimatedWeight,
     };
 

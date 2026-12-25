@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
     assertServiceKey();
     if (!guestCreationAllowed(request)) {
       return NextResponse.json(
-        { success: false, error: 'Too many guest accounts from this connection. Sign in with Google to continue.' },
+        { success: false, error: 'Too many guest accounts. Sign in with Google.' },
         { status: 429 },
       );
     }

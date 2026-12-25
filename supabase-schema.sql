@@ -33,6 +33,9 @@ create table if not exists public.users (
   name text,
   avatar text,
   sustainability_score integer default 0,
+  -- Hidden from the leaderboard at the user's request
+  -- (PATCH /api/profile; docs/leaderboard.sql adds it live).
+  leaderboard_opt_out boolean not null default false,
   created_at timestamptz default now()
 );
 
@@ -48,12 +51,23 @@ create table if not exists public.scans (
   estimated_co2_saved numeric(10,4),
   label_text text,
   diy_ideas jsonb default '[]'::jsonb,
+  -- User-corrected weight/proportions (validated server-side,
+  -- src/lib/scan-corrections.ts); null = assumed basis. See
+  -- docs/analytics.sql for the idempotent migration + the
+  -- user_analytics() aggregation RPC.
+  corrected_weight_kg numeric(10,4),
+  corrected_material_breakdown jsonb,
   -- Set only when the AI analysis failed with no data (the scan
   -- route's 500): the plain error message. A row with this set is a
   -- failed scan — History shows it with a Retry action, the
   -- dashboard excludes it, and DIY/verify/actions refuse it until
   -- a retry clears it in place.
   scan_error text,
+  -- SHA-256 of the submitted photo (same-photo dedupe in
+  -- /api/scan; index in 0002). Null on older/manual rows.
+  image_hash text,
+  -- How the details were obtained: manual | ai_vision | on_device.
+  scan_source text,
   created_at timestamptz default now(),
   constraint scans_recyclability_score_check
     check ((recyclability_score >= 0) and (recyclability_score <= 100))
@@ -73,6 +87,9 @@ create table if not exists public.user_actions (
   verify_code_ok boolean,
   packaging_type text,
   estimated_co2_saved numeric(10,4),
+  -- "dhash:<16 hex>;sha256:<64 hex>" of the verification photo
+  -- (duplicate-photo guard; docs/security-privacy.sql).
+  verify_photo_hash text,
   created_at timestamptz default now(),
   constraint user_actions_action_type_check
     check (action_type = any (array['scanned'::text, 'diy_selected'::text, 'diy_completed'::text, 'diy_pending'::text, 'diy_failed'::text, 'material_guess'::text]))
@@ -85,7 +102,7 @@ create table if not exists public.user_actions (
 create table if not exists public.usage_attempts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.users (id) on delete cascade,
-  kind text not null check (kind in ('scan', 'verify', 'material_guess', 'diy_refresh')),
+  kind text not null check (kind in ('scan', 'verify', 'verify_feedback', 'material_guess', 'diy_refresh')),
   created_at timestamptz not null default now()
 );
 create index if not exists usage_attempts_user_kind_created_idx
@@ -98,8 +115,40 @@ alter table public.scans enable row level security;
 alter table public.user_actions enable row level security;
 alter table public.usage_attempts enable row level security;
 
-create policy "users_read_own_or_any" on public.users
-  for select to authenticated using (true);
+-- Shared DIY idea cache (packaging+materials key; /api/diy-ideas).
+-- Server-only: RLS on, no policies, service role bypasses.
+create table if not exists public.diy_idea_cache (
+  cache_key text primary key,
+  ideas jsonb not null,
+  updated_at timestamptz default now()
+);
+alter table public.diy_idea_cache enable row level security;
+
+-- Project checklist progress (/api/project-checklist), one row
+-- per user+scan+project. Server-only, as above.
+create table if not exists public.project_checklists (
+  user_id uuid not null references public.users (id) on delete cascade,
+  scan_id uuid not null references public.scans (id) on delete cascade,
+  project_title text not null,
+  checked_steps jsonb not null default '[]'::jsonb,
+  updated_at timestamptz default now(),
+  primary key (user_id, scan_id, project_title)
+);
+alter table public.project_checklists enable row level security;
+
+-- Owned-supplies picks (/api/supplies), one row per user.
+-- Server-only, as above.
+create table if not exists public.user_supplies (
+  user_id uuid primary key references public.users (id) on delete cascade,
+  supplies jsonb not null default '[]'::jsonb,
+  updated_at timestamptz default now()
+);
+alter table public.user_supplies enable row level security;
+
+-- Own row only. (Was using (true) until Dec 22, 2026, which let any
+-- signed-in user read every email; see docs/rls-fix.sql.)
+create policy "users_read_own" on public.users
+  for select to authenticated using (auth.uid() = id);
 
 create policy "users_insert_own" on public.users
   for insert to authenticated with check (auth.uid() = id);

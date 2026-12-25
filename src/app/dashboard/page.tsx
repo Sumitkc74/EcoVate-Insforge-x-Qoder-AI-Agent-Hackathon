@@ -64,6 +64,151 @@ function hasCustomName(name: string | null): boolean {
   return trimmed !== '' && trimmed !== 'guest';
 }
 
+
+interface DashboardStats {
+  totalScans: number;
+  completedProjects: number;
+  totalImpact: number;
+  // Deprecated unsourced per-scan multipliers: now null.
+  estimatedWaterSaved: number | null;
+  estimatedPlasticDiverted: number | null;
+  // Estimated saving attached to verified completions only,
+  // deduped per scan (server analytics; see lib/analytics.ts).
+  verifiedEstimatedCo2Kg?: number;
+  materialBreakdown?: { material: string; scans: number; sharePercent: number }[];
+  analyticsIncomplete?: boolean;
+}
+
+// Rows from GET /api/history (the same rows History shows). Only
+// the fields analytics, badges, and export use are typed; image
+// URLs are deliberately left out so exports never carry signed
+// photo links.
+interface HistoryScan {
+  id: string;
+  product_name: string;
+  materials: string[] | null;
+  carbon_footprint: number | null;
+  recyclability_score: number | null;
+  corrected_weight_kg?: number | null;
+  corrected_material_breakdown?: { material: string; percentage: number }[] | null;
+  created_at: string;
+}
+
+interface HistoryAction {
+  id: string;
+  scan_id: string | null;
+  action_type: string;
+  impact_score: number | null;
+  project_title?: string | null;
+  packaging_type?: string | null;
+  estimated_co2_saved?: number | null;
+  created_at: string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function inWindow(iso: string, from: number, to: number): boolean {
+  const time = new Date(iso).getTime();
+  return Number.isFinite(time) && time >= from && time < to;
+}
+
+// One bar of the activity chart: scans and finished projects in a
+// day (weekly view) or a calendar month (monthly view).
+interface ActivityBucket {
+  label: string;
+  scans: number;
+  completed: number;
+}
+
+function activityBuckets(
+  scans: HistoryScan[],
+  actions: HistoryAction[],
+  view: 'week' | 'month',
+  now: number,
+): ActivityBucket[] {
+  const completed = actions.filter((a) => a.action_type === 'diy_completed');
+  const count = (rows: { created_at: string }[], from: number, to: number) =>
+    rows.filter((row) => inWindow(row.created_at, from, to)).length;
+  if (view === 'week') {
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    return Array.from({ length: 7 }, (_, i) => {
+      const from = today.getTime() - (6 - i) * DAY_MS;
+      return {
+        label: new Date(from).toLocaleDateString(undefined, { weekday: 'narrow' }),
+        scans: count(scans, from, from + DAY_MS),
+        completed: count(completed, from, from + DAY_MS),
+      };
+    });
+  }
+  const thisMonth = new Date(now);
+  thisMonth.setDate(1);
+  thisMonth.setHours(0, 0, 0, 0);
+  return Array.from({ length: 6 }, (_, i) => {
+    const from = new Date(thisMonth.getFullYear(), thisMonth.getMonth() - (5 - i), 1);
+    const to = new Date(from.getFullYear(), from.getMonth() + 1, 1);
+    return {
+      label: from.toLocaleDateString(undefined, { month: 'short' }),
+      scans: count(scans, from.getTime(), to.getTime()),
+      completed: count(completed, from.getTime(), to.getTime()),
+    };
+  });
+}
+
+interface Badge {
+  label: string;
+  detail: string;
+  earned: boolean;
+}
+
+// Badges are read off numbers the dashboard already has (totals
+// plus the history rows) — nothing new is stored.
+function badgesFor(
+  stats: DashboardStats | null,
+  scans: HistoryScan[],
+  actions: HistoryAction[],
+  score: number,
+): Badge[] {
+  const totalScans = stats?.totalScans ?? scans.length;
+  const completed =
+    stats?.completedProjects ??
+    actions.filter((a) => a.action_type === 'diy_completed').length;
+  const materials = new Set(
+    scans.flatMap((scan) => (scan.materials ?? []).map((m) => m.trim().toLowerCase())),
+  );
+  materials.delete('');
+  const defs: { label: string; value: number; target: number; unit: string }[] = [
+    { label: 'First scan', value: totalScans, target: 1, unit: 'scans' },
+    { label: 'Scanner', value: totalScans, target: 10, unit: 'scans' },
+    { label: 'Packaging pro', value: totalScans, target: 25, unit: 'scans' },
+    { label: 'First project', value: completed, target: 1, unit: 'projects finished' },
+    { label: 'Maker', value: completed, target: 5, unit: 'projects finished' },
+    { label: 'Upcycler', value: completed, target: 10, unit: 'projects finished' },
+    { label: '50 points', value: score, target: 50, unit: 'points' },
+    { label: '100 points', value: score, target: 100, unit: 'points' },
+    { label: 'Material explorer', value: materials.size, target: 5, unit: 'materials seen' },
+  ];
+  return defs.map((def) => ({
+    label: def.label,
+    detail: `${Math.min(def.value, def.target)}/${def.target} ${def.unit}`,
+    earned: def.value >= def.target,
+  }));
+}
+
+function downloadFile(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(value: string | number | null | undefined): string {
+  const text = value == null ? '' : String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<UserData | null>(null);
@@ -81,7 +226,7 @@ export default function DashboardPage() {
   const [endError, setEndError] = useState<string | null>(null);
   // This guest's own daily use, from the dashboard API (guests
   // only): scans and verifications are separate caps of 2 each.
-  const [guestUsage, setGuestUsage] = useState<{ scans: number; verifications: number } | null>(null);
+  const [guestUsage, setGuestUsage] = useState<{ scans: number; verifications: number; scanCap?: number; verifyCap?: number } | null>(null);
   const [guestPoolExhausted, setGuestPoolExhausted] = useState(false);
   // DIY idea refreshes used today, from the dashboard API (both
   // guests and signed-in users): 10/day for guests, 30/day
@@ -98,6 +243,44 @@ export default function DashboardPage() {
   // leaderboard-name nudge below). A counter, so tapping the nudge
   // twice still re-opens it.
   const [editProfileRequest, setEditProfileRequest] = useState(0);
+  // Totals from the dashboard API (it always sent them; the page
+  // used to drop them) and the signed-in verification allowance,
+  // which only the verify page showed before.
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [verifyUsage, setVerifyUsage] = useState<{ used: number; cap: number } | null>(null);
+  // Signed-in scan allowance from server usage_attempts (not
+  // scans saved today, which deletes/retries move).
+  const [scanUsage, setScanUsage] = useState<{ used: number; cap: number } | null>(null);
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<'all' | 'week' | 'month'>('all');
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
+  // History rows for analytics, badges, and export, paged from the
+  // existing /api/history (50 a page, up to 200 of each). Null
+  // until loaded; analytics then falls back to the dashboard's
+  // recent rows, so a failed history fetch never breaks the page.
+  const [historyData, setHistoryData] = useState<{
+    scans: HistoryScan[];
+    actions: HistoryAction[];
+    truncated: boolean;
+    totalScans: number;
+    totalActions: number;
+  } | null>(null);
+  const [activityView, setActivityView] = useState<'week' | 'month'>('week');
+  // Leaderboard opt-out. There is no server field for this yet, so
+  // the choice is saved in this browser (hiding your own row here)
+  // and offered to the profile API in case it gains the field;
+  // the note under the toggle says which of the two happened.
+  const [leaderboardOptOut, setLeaderboardOptOut] = useState(false);
+  const [optOutNote, setOptOutNote] = useState<string | null>(null);
+  const [optOutBusy, setOptOutBusy] = useState(false);
+
+  useEffect(() => {
+    try {
+      setLeaderboardOptOut(localStorage.getItem('ecovate-leaderboard-opt-out') === '1');
+    } catch {
+      // Storage blocked: the toggle just starts off.
+    }
+  }, []);
 
   // The signed-in user's own leaderboard row, so their rank stays
   // visible even when the list scrolls past it.
@@ -145,6 +328,9 @@ export default function DashboardPage() {
           if (data.guestUsage) setGuestUsage(data.guestUsage);
           if (typeof data.guestPoolExhausted === 'boolean') setGuestPoolExhausted(data.guestPoolExhausted);
           if (data.refreshUsage) setRefreshUsage(data.refreshUsage);
+          if (data.stats) setStats(data.stats);
+          if (data.verifyUsage) setVerifyUsage(data.verifyUsage);
+          if (data.scanUsage) setScanUsage(data.scanUsage);
           if (data.profile) {
             setUser(prev => prev ? { ...prev, sustainability_score: data.profile.sustainability_score || 0 } : null);
           }
@@ -171,7 +357,59 @@ export default function DashboardPage() {
           setLeaderboardError(true);
         }
       })();
-      await Promise.allSettled([dashboardTask, leaderboardTask]);
+      const historyTask = (async () => {
+        try {
+          const pageSize = 50;
+          const maxRows = 200;
+          const fetchPage = async (scanOffset: number, actionOffset: number) => {
+            const response = await authedFetch(
+              `/api/history?limit=${pageSize}&scanOffset=${scanOffset}&actionOffset=${actionOffset}`,
+            );
+            const data = await readApiJson(response);
+            if (!response.ok || !data.success) throw new Error('history unavailable');
+            return data;
+          };
+          const first = await fetchPage(0, 0);
+          const scans: HistoryScan[] = Array.isArray(first.scans) ? first.scans : [];
+          const actions: HistoryAction[] = Array.isArray(first.actions) ? first.actions : [];
+          const totalScans = typeof first.totalScans === 'number' ? first.totalScans : scans.length;
+          const totalActions = typeof first.totalActions === 'number' ? first.totalActions : actions.length;
+          const extraPages: Promise<void>[] = [];
+          for (let offset = pageSize; offset < Math.min(totalScans, maxRows); offset += pageSize) {
+            extraPages.push(
+              fetchPage(offset, 0).then((data) => {
+                if (Array.isArray(data.scans)) scans.push(...data.scans);
+              }),
+            );
+          }
+          for (let offset = pageSize; offset < Math.min(totalActions, maxRows); offset += pageSize) {
+            extraPages.push(
+              fetchPage(0, offset).then((data) => {
+                if (Array.isArray(data.actions)) actions.push(...data.actions);
+              }),
+            );
+          }
+          await Promise.allSettled(extraPages);
+          // Pages land in any order, and a scan added mid-fetch can
+          // repeat a row across pages: dedupe by id, newest first.
+          const dedupe = <T extends { id: string; created_at: string }>(rows: T[]): T[] =>
+            [...new Map(rows.map((row) => [row.id, row])).values()].sort(
+              (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+            );
+          const dedupedScans = dedupe(scans);
+          const dedupedActions = dedupe(actions);
+          setHistoryData({
+            scans: dedupedScans,
+            actions: dedupedActions,
+            truncated: totalScans > dedupedScans.length || totalActions > dedupedActions.length,
+            totalScans,
+            totalActions,
+          });
+        } catch {
+          // Analytics falls back to the dashboard's recent rows.
+        }
+      })();
+      await Promise.allSettled([dashboardTask, leaderboardTask, historyTask]);
     } catch (e) {
       router.push('/login');
     } finally {
@@ -245,6 +483,227 @@ export default function DashboardPage() {
       setEndError((e as Error).message);
     } finally {
       setEndingId(null);
+    }
+  };
+
+  // Rows analytics/badges/export read: the paged history when it
+  // loaded, else the dashboard's recent rows (10 scans, 20
+  // actions) so the sections still show something honest.
+  const analyticsScans: HistoryScan[] =
+    historyData?.scans ??
+    ((continueData?.scans ?? []) as unknown as HistoryScan[]);
+  const analyticsActions: HistoryAction[] =
+    historyData?.actions ??
+    ((continueData?.actions ?? []) as unknown as HistoryAction[]);
+  const now = Date.now();
+  const periodDays = activityView === 'week' ? 7 : 30;
+  const period = (from: number, to: number) => ({
+    scans: analyticsScans.filter((row) => inWindow(row.created_at, from, to)).length,
+    completed: analyticsActions.filter(
+      (row) => row.action_type === 'diy_completed' && inWindow(row.created_at, from, to),
+    ).length,
+    points: analyticsActions
+      .filter((row) => inWindow(row.created_at, from, to))
+      .reduce((sum, row) => sum + (row.impact_score || 0), 0),
+  });
+  const thisPeriod = period(now - periodDays * DAY_MS, now + DAY_MS);
+  const lastPeriod = period(now - 2 * periodDays * DAY_MS, now - periodDays * DAY_MS);
+  const buckets = activityBuckets(analyticsScans, analyticsActions, activityView, now);
+  const bucketMax = Math.max(1, ...buckets.map((bucket) => Math.max(bucket.scans, bucket.completed)));
+  const badges = badgesFor(stats, analyticsScans, analyticsActions, user?.sustainability_score || 0);
+
+  // Full export: page through ALL of /api/history (50 a page)
+  // until the server totals are reached — the analytics rows
+  // above are capped at 200 and must never silently become
+  // "your history". If any page fails or rows are missing,
+  // the download is labelled incomplete in the UI note and in
+  // the JSON metadata, with exported/total counts.
+  const exportHistory = async (format: 'csv' | 'json') => {
+    if (exporting) return;
+    setExporting(true);
+    setExportNote(null);
+    try {
+      const pageSize = 50;
+      const fetchPage = async (scanOffset: number, actionOffset: number) => {
+        const response = await authedFetch(
+          `/api/history?limit=${pageSize}&scanOffset=${scanOffset}&actionOffset=${actionOffset}`,
+        );
+        const data = await readApiJson(response);
+        if (!response.ok || !data.success) throw new Error('history unavailable');
+        return data;
+      };
+      const first = await fetchPage(0, 0);
+      const totalScans = typeof first.totalScans === 'number' ? first.totalScans : 0;
+      const totalActions = typeof first.totalActions === 'number' ? first.totalActions : 0;
+      const scans: HistoryScan[] = Array.isArray(first.scans) ? [...first.scans] : [];
+      const actions: HistoryAction[] = Array.isArray(first.actions) ? [...first.actions] : [];
+      let failedPages = 0;
+      const jobs: Promise<void>[] = [];
+      for (let offset = pageSize; offset < totalScans; offset += pageSize) {
+        jobs.push(
+          fetchPage(offset, 0)
+            .then((data) => { if (Array.isArray(data.scans)) scans.push(...data.scans); })
+            .catch(() => { failedPages += 1; }),
+        );
+      }
+      for (let offset = pageSize; offset < totalActions; offset += pageSize) {
+        jobs.push(
+          fetchPage(0, offset)
+            .then((data) => { if (Array.isArray(data.actions)) actions.push(...data.actions); })
+            .catch(() => { failedPages += 1; }),
+        );
+      }
+      await Promise.all(jobs);
+      const dedupe = <T extends { id: string; created_at: string }>(rows: T[]): T[] =>
+        [...new Map(rows.map((row) => [row.id, row])).values()].sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        );
+      const exportScans = dedupe(scans);
+      const exportActions = dedupe(actions);
+      const complete =
+        failedPages === 0 &&
+        exportScans.length >= totalScans &&
+        exportActions.length >= totalActions;
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (format === 'json') {
+        downloadFile(
+          `ecovate-history-${stamp}.json`,
+          JSON.stringify(
+            {
+              exportedAt: new Date().toISOString(),
+              complete,
+              exportedScans: exportScans.length,
+              totalScans,
+              exportedActions: exportActions.length,
+              totalActions,
+              score: user?.sustainability_score || 0,
+              stats,
+              scans: exportScans.map((scan) => ({
+                id: scan.id,
+                product_name: scan.product_name,
+                materials: scan.materials,
+                carbon_footprint: scan.carbon_footprint,
+                recyclability_score: scan.recyclability_score,
+                corrected_weight_kg: scan.corrected_weight_kg ?? null,
+                corrected_material_breakdown: scan.corrected_material_breakdown ?? null,
+                created_at: scan.created_at,
+              })),
+              actions: exportActions.map((action) => ({
+                id: action.id,
+                scan_id: action.scan_id,
+                action_type: action.action_type,
+                project_title: action.project_title ?? null,
+                packaging_type: action.packaging_type ?? null,
+                impact_score: action.impact_score,
+                // Estimated saving; verified only when
+                // action_type is diy_completed.
+                estimated_co2_saved: action.estimated_co2_saved ?? null,
+                created_at: action.created_at,
+              })),
+            },
+            null,
+            2,
+          ),
+          'application/json',
+        );
+      } else {
+        const lines = [
+          'date,type,name,materials,action,points,recyclability_score,carbon_footprint,estimated_co2_saved',
+          ...exportScans.map((scan) =>
+            [
+              scan.created_at,
+              'scan',
+              scan.product_name,
+              (scan.materials ?? []).join('; '),
+              '',
+              '',
+              scan.recyclability_score,
+              scan.carbon_footprint,
+              '',
+            ]
+              .map(csvCell)
+              .join(','),
+          ),
+          ...exportActions.map((action) =>
+            [
+              action.created_at,
+              'action',
+              action.project_title ?? '',
+              action.packaging_type ?? '',
+              action.action_type,
+              action.impact_score,
+              '',
+              '',
+              action.estimated_co2_saved ?? '',
+            ]
+              .map(csvCell)
+              .join(','),
+          ),
+        ];
+        downloadFile(`ecovate-history-${stamp}.csv`, lines.join('\n'), 'text/csv');
+      }
+      setExportNote(
+        complete
+          ? `Exported all ${exportScans.length} scans and ${exportActions.length} actions.`
+          : `Incomplete export: ${exportScans.length} of ${totalScans} scans and ${exportActions.length} of ${totalActions} actions — some pages could not be loaded. Try again.`,
+      );
+    } catch {
+      setExportNote('Export failed — your history could not be loaded. Nothing was downloaded.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Weekly/monthly boards come from user_actions dates on the
+  // server (?period=week|month, rolling 7/30 days).
+  const changeLeaderboardPeriod = async (period: 'all' | 'week' | 'month') => {
+    setLeaderboardPeriod(period);
+    setLeaderboard(null);
+    setLeaderboardError(false);
+    try {
+      const response = await fetch(
+        period === 'all' ? '/api/leaderboard' : `/api/leaderboard?period=${period}`,
+      );
+      const data = await readApiJson(response);
+      if (response.ok && data.success && Array.isArray(data.leaderboard)) {
+        setLeaderboard(data.leaderboard);
+      } else {
+        setLeaderboardError(true);
+      }
+    } catch {
+      setLeaderboardError(true);
+    }
+  };
+
+  const handleOptOut = async (next: boolean) => {
+    setLeaderboardOptOut(next);
+    setOptOutBusy(true);
+    try {
+      localStorage.setItem('ecovate-leaderboard-opt-out', next ? '1' : '0');
+    } catch {
+      // Storage blocked: the choice lasts for this visit only.
+    }
+    try {
+      // Offered in case the profile API gains the field. Today it
+      // ignores unknown fields, so only an echoed value counts as
+      // saved on the server — anything else is browser-only.
+      const response = await authedFetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leaderboard_opt_out: next }),
+      });
+      const data = await readApiJson(response);
+      setOptOutNote(
+        response.ok && data.leaderboard_opt_out === next
+          ? next
+            ? 'You are hidden from the leaderboard.'
+            : 'You are back on the leaderboard.'
+          : 'Saved in this browser only. Hiding from other people needs a server update.',
+      );
+    } catch {
+      setOptOutNote('Saved in this browser only. Hiding from other people needs a server update.');
+    } finally {
+      setOptOutBusy(false);
     }
   };
 
@@ -375,8 +834,8 @@ export default function DashboardPage() {
               {guestPoolExhausted
                 ? 'Guest logins are exhausted for the day — sign in with Google to continue.'
                 : guestUsage
-                  ? `Guest — ${guestUsage.scans}/2 scans · ${guestUsage.verifications}/2 verifications${refreshUsage ? ` · ${refreshUsage.used}/${refreshUsage.cap} idea refreshes` : ''} used today`
-                  : 'Guest — 2 scans and 2 verifications a day, in this browser only.'}
+                  ? `Guest — ${guestUsage.scans}/${guestUsage.scanCap ?? 2} scans · ${guestUsage.verifications}/${guestUsage.verifyCap ?? 2} verifications${refreshUsage ? ` · ${refreshUsage.used}/${refreshUsage.cap} idea refreshes` : ''} used today`
+                  : 'Guest — daily scans and verifications in this browser only.'}
             </p>
           )}
           {user && !user.isAnonymous && refreshUsage && (
@@ -435,6 +894,182 @@ export default function DashboardPage() {
           <p className="text-white text-sm mb-1">Your Sustainability Score</p>
           <p className="text-5xl font-bold">{user?.sustainability_score || 0}</p>
           <p className="text-white text-sm mt-2">points earned</p>
+        </div>
+
+        {/* What is left today — every number and cap from the
+            server's usage counts (usage_attempts), never derived
+            from rows in this browser. */}
+        {(guestUsage || verifyUsage || refreshUsage || scanUsage) && (
+          <div className="bg-white rounded-2xl shadow-lg p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-3">Left today</h2>
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="bg-green-50 rounded-xl p-3">
+                <p className="text-2xl font-bold text-green-700">
+                  {user?.isAnonymous && guestUsage
+                    ? Math.max(0, (guestUsage.scanCap ?? 2) - guestUsage.scans)
+                    : scanUsage
+                      ? Math.max(0, scanUsage.cap - scanUsage.used)
+                      : '\u2014'}
+                </p>
+                <p className="text-xs text-gray-600">scans left</p>
+              </div>
+              <div className="bg-green-50 rounded-xl p-3">
+                <p className="text-2xl font-bold text-green-700">
+                  {user?.isAnonymous && guestUsage
+                    ? Math.max(0, (guestUsage.verifyCap ?? 2) - guestUsage.verifications)
+                    : verifyUsage
+                      ? Math.max(0, verifyUsage.cap - verifyUsage.used)
+                      : '\u2014'}
+                </p>
+                <p className="text-xs text-gray-600">verifications left</p>
+              </div>
+              <div className="bg-green-50 rounded-xl p-3">
+                <p className="text-2xl font-bold text-green-700">
+                  {refreshUsage ? Math.max(0, refreshUsage.cap - refreshUsage.used) : '\u2014'}
+                </p>
+                <p className="text-xs text-gray-600">idea refreshes left</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Activity: last 7 days by day, or last 6 months by
+            month, from your history rows. Totals compare the last
+            7 or 30 days with the period before. */}
+        <div className="bg-white rounded-2xl shadow-lg p-6">
+          <div className="flex items-center justify-between mb-1">
+            <h2 className="text-lg font-semibold text-gray-900">Your activity</h2>
+            <div className="flex gap-2" role="group" aria-label="Activity period">
+              {(['week', 'month'] as const).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  aria-pressed={activityView === view}
+                  onClick={() => setActivityView(view)}
+                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                    activityView === view
+                      ? 'bg-green-700 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
+                >
+                  {view === 'week' ? 'Weekly' : 'Monthly'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="text-sm text-gray-500 mb-4">
+            {activityView === 'week' ? 'Last 7 days' : 'Last 30 days'}: {thisPeriod.scans} scans,{' '}
+            {thisPeriod.completed} projects finished, {thisPeriod.points} points
+            {' '}(before: {lastPeriod.scans} scans, {lastPeriod.completed} finished, {lastPeriod.points} points).
+          </p>
+          <div className="flex items-end gap-2 h-28" aria-hidden="true">
+            {buckets.map((bucket, i) => (
+              <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                <div className="flex items-end gap-0.5 h-20">
+                  <div
+                    className="w-2.5 bg-green-700 rounded-t"
+                    style={{ height: `${Math.max(4, (bucket.scans / bucketMax) * 100)}%` }}
+                  />
+                  <div
+                    className="w-2.5 bg-blue-500 rounded-t"
+                    style={{ height: `${Math.max(4, (bucket.completed / bucketMax) * 100)}%` }}
+                  />
+                </div>
+                <span className="text-xs text-gray-500">{bucket.label}</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-500 mt-2">
+            <span className="inline-block w-2.5 h-2.5 bg-green-700 rounded-sm mr-1" />Scans
+            <span className="inline-block w-2.5 h-2.5 bg-blue-500 rounded-sm ml-3 mr-1" />Projects finished
+          </p>
+          {stats && (
+            <p className="text-sm text-gray-500 mt-3">
+              All time: {stats.totalScans} scans, {stats.completedProjects} projects finished.
+            </p>
+          )}
+          {historyData?.truncated && (
+            <p className="text-xs text-amber-700 mt-1">
+              Incomplete: chart and badges use your latest {historyData.scans.length} of{' '}
+              {historyData.totalScans} scans and {historyData.actions.length} of{' '}
+              {historyData.totalActions} actions. Export below includes everything.
+            </p>
+          )}
+          {!historyData && (
+            <p className="text-xs text-amber-700 mt-1">
+              Incomplete: full history could not be loaded, so this uses only recent rows.
+            </p>
+          )}
+          {stats?.analyticsIncomplete && (
+            <p className="text-xs text-amber-700 mt-1">
+              Totals below are incomplete — analytics could not be loaded.
+            </p>
+          )}
+          {stats && typeof stats.verifiedEstimatedCo2Kg === 'number' && (
+            <p className="text-sm text-gray-500 mt-3">
+              Verified completions: {stats.completedProjects} project
+              {stats.completedProjects === 1 ? '' : 's'} finished and photo-verified, with an{' '}
+              <span className="font-semibold text-green-700">
+                estimated saving of approx. {stats.verifiedEstimatedCo2Kg} kg CO₂e
+              </span>
+              . The completion is verified; the saving is an estimate from published
+              factors, counted once per scan. Recycling potential is not added to it.
+            </p>
+          )}
+          {stats?.materialBreakdown && stats.materialBreakdown.length > 0 && (
+            <>
+              <h3 className="text-base font-semibold text-gray-900 mt-6 mb-3">Materials in your scans</h3>
+              <div className="space-y-2">
+                {stats.materialBreakdown.map((entry) => (
+                  <div key={entry.material} className="flex items-center gap-3 text-sm">
+                    <span className="w-28 shrink-0 text-gray-700">{entry.material}</span>
+                    <span className="flex-1 h-2 bg-gray-200 rounded-full overflow-hidden">
+                      <span
+                        className="block h-full bg-green-700 rounded-full"
+                        style={{ width: `${Math.min(100, entry.sharePercent)}%` }}
+                      />
+                    </span>
+                    <span className="w-24 shrink-0 text-right text-gray-500">
+                      {entry.scans} scan{entry.scans === 1 ? '' : 's'} · {entry.sharePercent}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                A scan with several materials counts once under each, so shares can add to more than 100%.
+              </p>
+            </>
+          )}
+
+          <h3 className="text-base font-semibold text-gray-900 mt-6 mb-3">Badges</h3>
+          <div className="flex flex-wrap gap-2">
+            {badges.map((badge) => (
+              <span
+                key={badge.label}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium ${
+                  badge.earned ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'
+                }`}
+                title={badge.detail}
+              >
+                {badge.label} · {badge.detail}
+              </span>
+            ))}
+          </div>
+
+          <h3 className="text-base font-semibold text-gray-900 mt-6 mb-1">Export your history</h3>
+          <p className="text-sm text-gray-500 mb-3">
+            Downloads all your scans and actions (every page, not just the latest 200). Photos are not included.
+          </p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => void exportHistory('csv')} disabled={exporting} className={secondaryButtonClass}>
+              Export CSV
+            </button>
+            <button type="button" onClick={() => void exportHistory('json')} disabled={exporting} className={secondaryButtonClass}>
+              Export JSON
+            </button>
+          </div>
+          {exporting && <p className="text-xs text-gray-500 mt-2">Preparing export…</p>}
+          {exportNote && <p className="text-xs text-gray-500 mt-2">{exportNote}</p>}
         </div>
 
         {/* Continue where you left off */}
@@ -519,7 +1154,37 @@ export default function DashboardPage() {
 
         {/* Leaderboard */}
         <div className="bg-white rounded-2xl shadow-lg p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Leaderboard</h2>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-gray-900">Leaderboard</h2>
+            <div className="flex gap-2" role="group" aria-label="Leaderboard period">
+              {(
+                [
+                  ['all', 'All time'],
+                  ['week', 'This week'],
+                  ['month', 'This month'],
+                ] as const
+              ).map(([period, label]) => (
+                <button
+                  key={period}
+                  type="button"
+                  aria-pressed={leaderboardPeriod === period}
+                  onClick={() => void changeLeaderboardPeriod(period)}
+                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                    leaderboardPeriod === period
+                      ? 'bg-green-700 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {leaderboardPeriod !== 'all' && (
+            <p className="text-xs text-gray-500 -mt-2 mb-3">
+              Points earned in the last {leaderboardPeriod === 'week' ? '7' : '30'} days.
+            </p>
+          )}
           {/* Only for users not on the board yet: someone already
               listed (myEntry) does not need the rule explained. The
               leaderboard must have loaded first, or the note would
@@ -538,10 +1203,15 @@ export default function DashboardPage() {
               Add your name to appear on the leaderboard
             </button>
           )}
-          {myEntry && (
+          {myEntry && !leaderboardOptOut && (
             <p className="text-sm text-gray-600 -mt-2 mb-3">
               You are <span className="font-semibold text-gray-900">#{myEntry.rank}</span> with{' '}
               <span className="font-semibold text-green-700">{myEntry.sustainability_score} pts</span>
+            </p>
+          )}
+          {leaderboardOptOut && (
+            <p className="text-sm text-gray-600 -mt-2 mb-3">
+              Your row is hidden in this browser.
             </p>
           )}
           {leaderboardError ? (
@@ -549,14 +1219,16 @@ export default function DashboardPage() {
           ) : leaderboard === null ? (
             <p className="text-sm text-gray-500">Loading leaderboard…</p>
           ) : leaderboard.length === 0 ? (
-            <p className="text-sm text-gray-500">No scores yet — complete a DIY project to be first.</p>
+            <p className="text-sm text-gray-500">{leaderboardPeriod === 'all' ? 'No scores yet — complete a DIY project to be first.' : 'No points earned in this period yet.'}</p>
           ) : (
             <div>
               {/* Five rows fit in view (5 x 48px rows + gaps); more
                   entries scroll inside the box. */}
               <div className="max-h-72 overflow-y-auto pr-1">
             <ol className="space-y-3">
-              {leaderboard.map((entry) => {
+              {leaderboard
+                .filter((entry) => !(leaderboardOptOut && user !== null && entry.id === user.id))
+                .map((entry) => {
                 const isCurrentUser = user !== null && entry.id === user.id;
                 return (
                   <li
@@ -604,6 +1276,17 @@ export default function DashboardPage() {
               )}
             </div>
           )}
+          <label className="flex items-start gap-2 text-sm text-gray-700 mt-4 pt-4 border-t border-gray-100">
+            <input
+              type="checkbox"
+              checked={leaderboardOptOut}
+              disabled={optOutBusy}
+              onChange={(e) => void handleOptOut(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-green-700"
+            />
+            <span>Hide me from the leaderboard</span>
+          </label>
+          {optOutNote && <p className="text-xs text-gray-500 mt-2">{optOutNote}</p>}
         </div>
 
         {/* App Info */}

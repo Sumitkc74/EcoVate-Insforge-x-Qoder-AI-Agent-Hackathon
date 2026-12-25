@@ -18,6 +18,7 @@
 import { checkDetailsWithGroq } from './groq-vision';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
 import { GEMINI_MODEL } from '../gemini-model';
+import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../prompt-guard';
 
 export interface DetailCheckResult {
   matches: boolean;
@@ -43,7 +44,7 @@ export const DETAIL_MISMATCH_CONFIDENCE = 0.85;
 const RECHECK_TIMEOUT_MS = 15000;
 
 function buildPrompt(details: EnteredDetails): string {
-  return `You are checking whether user-entered details match a product packaging photo. The user says this photo shows: product name "${details.productName}", packaging type "${details.packagingType}", materials "${details.materials.join(', ') || 'not given'}". Look at the photo. Does it actually show that product and packaging type? Be fair: different brands, angles, and lighting still count as a match if the product and packaging type are right. Reply with a JSON object only: {"matches": true or false, "confidence": number between 0 and 1, "observed": "briefly, what the photo actually shows", "reason": "brief explanation"}.`;
+  return `${UNTRUSTED_TEXT_RULE} You are checking whether user-entered details match a product packaging photo. The user says this photo shows: product name ${quoteUntrusted(details.productName)}, packaging type ${quoteUntrusted(details.packagingType)}, materials ${details.materials.length ? quoteUntrustedList(details.materials) : '"not given"'}. Look at the photo. Does it actually show that product and packaging type? Be fair: different brands, angles, and lighting still count as a match if the product and packaging type are right. Reply with a JSON object only: {"matches": true or false, "confidence": number between 0 and 1, "observed": "briefly, what the photo actually shows", "reason": "brief explanation"}.`;
 }
 
 function normalize(parsed: unknown): DetailCheckResult | null {

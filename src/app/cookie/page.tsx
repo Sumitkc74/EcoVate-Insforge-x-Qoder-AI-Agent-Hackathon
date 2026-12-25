@@ -18,6 +18,7 @@ export default function CookiePage() {
       </header>
       <main className="max-w-md mx-auto px-4 py-6 space-y-4 text-sm text-gray-700">
         <h1 className="text-xl font-bold text-gray-900">Cookie Policy</h1>
+        <p>Effective date: December 22, 2026</p>
         <p>
           EcoVate uses cookies only to keep you signed in and to show you your own photos.
           There are no advertising cookies and no tracking or analytics cookies.
@@ -56,6 +57,17 @@ export default function CookiePage() {
           You can clear cookies in your browser settings. Clearing them signs you out of a
           Google account. A guest session is kept in your browser separately, so clearing
           cookies alone does not delete a guest account — signing out does.
+        </p>
+        <h2 className="text-base font-semibold text-gray-900">Contact</h2>
+        <p>
+          Questions? Open an issue on the project&apos;s GitHub repository:{' '}
+          <a
+            href="https://github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/issues"
+            className="text-green-700 hover:text-green-700 underline"
+          >
+            github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/issues
+          </a>
+          .
         </p>
       </main>
     </div>

@@ -6,13 +6,16 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
-import { imageUrlForDisplay } from '@/lib/data/storage';
+import { imageUrlsForDisplay } from '@/lib/data/storage';
+import { fetchAllRows } from '@/lib/pagination';
+import { analyticsFromRpc, analyticsFromRows, type UserAnalytics } from '@/lib/analytics';
 import {
   assertServiceKey,
   requireUser,
   guestPoolUsed,
   guestPersonalUsage,
   signedInVerifyUsage,
+  signedInScanUsage,
   diyRefreshUsage,
   GUEST_DAILY_POOL,
   unauthorizedResponse,
@@ -99,47 +102,92 @@ async function getDashboardData(userId: string) {
     return [];
   };
 
-  // The score is derived, never stored: the database adds up the
-  // user's points, so no action row is ever read into memory — the
-  // 20 most recent actions above are only for display. Nothing here
+  // The score is derived, never stored: impact_score rows are
+  // summed here like History and the leaderboard do (the PostgREST
+  // aggregate select returned no sum, showing 0), paging through
+  // every row — one unpaged select stops at the server row limit
+  // and undercounts. Nothing here
   // reads users.sustainability_score: that column is a stale cache
   // (a scan once reset it to 0), and a number in it can exist with
   // no history behind it.
-  const fetchScore = async (): Promise<{ totalImpact: number; completedProjects: number }> => {
+  // Analytics: prefer the user_analytics() RPC (docs/analytics.sql)
+  // so a dashboard load reads one aggregated row; until that SQL
+  // runs, fall back to paging every action + scan-material row
+  // and aggregating in JS (lib/analytics.ts) — same totals,
+  // including the per-scan double-count guard. Either way the
+  // score is derived from actions, never the stale
+  // users.sustainability_score cache.
+  const fetchAnalytics = async (): Promise<UserAnalytics> => {
     try {
-      const [{ data: sumRows, error: sumError }, { count: completedCount, error: countError }] = await Promise.all([
-        serverDb
-          .from('user_actions')
-          .select('impact_score.sum()')
-          .eq('user_id', userId),
-        serverDb
-          .from('user_actions')
-          .select('*', { count: 'exact', head: true })
-          .eq('user_id', userId)
-          .eq('action_type', 'diy_completed'),
-      ]);
-      if (sumError) throw sumError;
-      if (countError) throw countError;
-      const sumValue = (sumRows as unknown as Array<{ sum: number | null }> | null)?.[0]?.sum;
-      return {
-        totalImpact: typeof sumValue === 'number' ? sumValue : 0,
-        completedProjects: typeof completedCount === 'number' ? completedCount : 0,
-      };
+      const rpc = await serverDb.rpc('user_analytics', { p_user_id: userId });
+      const fromRpc = analyticsFromRpc(rpc.data, rpc.error);
+      if (fromRpc) return fromRpc;
+      console.warn('[dashboard] user_analytics RPC fallback to row paging');
     } catch (e) {
-      console.error('Score sum error:', e);
+      console.warn('[dashboard] user_analytics RPC fallback:', e);
     }
-    return { totalImpact: 0, completedProjects: 0 };
+    try {
+      type ActionRow = {
+        id: string;
+        scan_id: string | null;
+        action_type: string;
+        impact_score: number | null;
+        estimated_co2_saved?: number | null;
+        created_at: string;
+      };
+      // Literal select strings: a computed string defeats
+      // Supabase's select parser typing.
+      const fetchActionsAll = (withSaving: boolean) =>
+        withSaving
+          ? fetchAllRows<ActionRow>((from, to) =>
+              serverDb
+                .from('user_actions')
+                .select('id, scan_id, action_type, impact_score, estimated_co2_saved, created_at')
+                .eq('user_id', userId)
+                .order('created_at')
+                .order('id')
+                .range(from, to),
+            )
+          : fetchAllRows<ActionRow>((from, to) =>
+              serverDb
+                .from('user_actions')
+                .select('id, scan_id, action_type, impact_score, created_at')
+                .eq('user_id', userId)
+                .order('created_at')
+                .order('id')
+                .range(from, to),
+            );
+      const [allActions, allScans] = await Promise.all([
+        // estimated_co2_saved needs its one-time SQL; without
+        // it, score/counts still load and the saving is absent.
+        fetchActionsAll(true).catch(() => fetchActionsAll(false)),
+        fetchAllRows<{ id: string; materials: string[] | null }>((from, to) =>
+          serverDb
+            .from('scans')
+            .select('id, materials')
+            .eq('user_id', userId)
+            .order('id')
+            .range(from, to),
+        ),
+      ]);
+      return analyticsFromRows(allScans, allActions);
+    } catch (e) {
+      console.error('Analytics fallback error:', e);
+      // Incomplete, and labelled so: zeros here are "could not
+      // load", not a measured empty history.
+      return { ...analyticsFromRows([], []), incomplete: true };
+    }
   };
 
-  const [userProfile, scansRes, actions, scoreRes] = await Promise.all([
+  const [userProfile, scansRes, actions, analytics] = await Promise.all([
     fetchProfile(),
     fetchScans(),
     fetchActions(),
-    fetchScore(),
+    fetchAnalytics(),
   ]);
   const scans = scansRes.rows;
   const scanErrorMsg = scansRes.error;
-  const { totalImpact, completedProjects } = scoreRes;
+  const { totalImpact, completedProjects } = analytics;
 
   // totalScans is the real count, not the 10 rows shown: the scans
   // query asks for an exact count alongside its 10-row page. If the
@@ -148,28 +196,27 @@ async function getDashboardData(userId: string) {
   // The dashboard score and the History total are the same derived number.
   userProfile.sustainability_score = totalImpact;
   
-  // Estimate environmental impact
-  const estimatedWaterSaved = totalScans * 2.5; // liters
-  const estimatedPlasticDiverted = totalScans * 0.05; // kg
+  // No invented per-scan water/plastic multipliers: the old
+  // totalScans x 2.5 L / x 0.05 kg figures had no source. The
+  // environmental total shown is the verified-completion
+  // estimated CO2 from analytics (deduped per scan).
 
   // Image URLs are rewritten to their display form (signed proxy
   // URLs for scan/verification photos) so no permanent public link
   // leaks through this route either.
-  const [mappedScans, mappedActions] = await Promise.all([
-    Promise.all(
-      (scans as { image_url?: string | null }[]).map(async (row) => ({
-        ...row,
-        image_url: await imageUrlForDisplay(row.image_url ?? null),
-      })),
-    ),
-    Promise.all(
-      (actions as { image_url?: string | null }[]).map(async (row) => ({
-        ...row,
-        image_url: await imageUrlForDisplay(row.image_url ?? null),
-      })),
-    ),
+  const scanRows = scans as { image_url?: string | null }[];
+  const actionRows = actions as { image_url?: string | null }[];
+  const displayUrls = await imageUrlsForDisplay([
+    ...scanRows.map((row) => row.image_url ?? null),
+    ...actionRows.map((row) => row.image_url ?? null),
+    userProfile.avatar ?? null,
   ]);
-  userProfile.avatar = await imageUrlForDisplay(userProfile.avatar ?? null);
+  const mappedScans = scanRows.map((row, i) => ({ ...row, image_url: displayUrls[i] }));
+  const mappedActions = actionRows.map((row, i) => ({
+    ...row,
+    image_url: displayUrls[scanRows.length + i],
+  }));
+  userProfile.avatar = displayUrls[displayUrls.length - 1];
 
   return {
     success: true,
@@ -178,8 +225,14 @@ async function getDashboardData(userId: string) {
       totalScans,
       completedProjects,
       totalImpact,
-      estimatedWaterSaved: Math.round(estimatedWaterSaved * 10) / 10,
-      estimatedPlasticDiverted: Math.round(estimatedPlasticDiverted * 100) / 100,
+      // Deprecated unsourced estimates: null, not a number.
+      estimatedWaterSaved: null,
+      estimatedPlasticDiverted: null,
+      verifiedEstimatedCo2Kg: analytics.verifiedEstimatedCo2Kg,
+      duplicateCompletionsIgnored: analytics.duplicateCompletionsIgnored,
+      materialBreakdown: analytics.materialBreakdown,
+      analyticsSource: analytics.source,
+      analyticsIncomplete: analytics.incomplete,
     },
     recentScans: mappedScans,
     recentActions: mappedActions,
@@ -200,11 +253,12 @@ async function dashboardResponse(user: { id: string; isAnonymous: boolean }) {
   // number. Signed-in users get their verification use too (30/day),
   // so the verify page can show what is left before submitting.
   if (!user.isAnonymous) {
-    const [verifyUsage, refreshUsage] = await Promise.all([
+    const [verifyUsage, refreshUsage, scanUsage] = await Promise.all([
       signedInVerifyUsage(user.id),
       diyRefreshUsage(user.id, false),
+      signedInScanUsage(user.id),
     ]);
-    return NextResponse.json({ ...data, verifyUsage, refreshUsage });
+    return NextResponse.json({ ...data, verifyUsage, refreshUsage, scanUsage });
   }
   const [usage, poolUsed, refreshUsage] = await Promise.all([
     guestPersonalUsage(user.id),

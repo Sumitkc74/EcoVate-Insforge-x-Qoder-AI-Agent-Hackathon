@@ -22,6 +22,8 @@ import { type DIYIdea } from '@/lib/data/supabase';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams, supplyGroups, withEffectiveRequirements } from '@/lib/diy-filters';
+import { diySafetyWarnings } from '@/lib/diy-safety';
+import { diyPointsForFactorSaving, estimateUpcycleCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 
@@ -97,6 +99,12 @@ function ProjectContent() {
   // check answers): a guest account lives in this browser only, so
   // it never gets the cross-device wording.
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
+  // Factor-based potential saving for this scan (materials +
+  // assumed weight x published factors), from the research
+  // figures /api/diy-ideas recomputes. This — not the AI
+  // idea's own estimate — is what points come from. Null when
+  // no factor covers the material: base points, no figure.
+  const [factorSaving, setFactorSaving] = useState<AvoidedEstimate | null>(null);
 
   useEffect(() => {
     const id = searchParams.get('scanId') || '';
@@ -142,6 +150,12 @@ function ProjectContent() {
         setIdea(withEffectiveRequirements(found));
         setProductName(result.scan?.product_name || '');
         setPackagingType(result.packagingType || 'packaging');
+        setFactorSaving(
+          estimateUpcycleCo2e(
+            result.research?.material_breakdown || [],
+            result.research?.estimated_weight_kg,
+          ),
+        );
         let localSteps: number[] = [];
         try {
           const saved = JSON.parse(localStorage.getItem(checklistKey(id, title)) || '[]');
@@ -314,9 +328,16 @@ function ProjectContent() {
                   </span>
                 )}
                 <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">
-                  Save an estimated {idea.estimated_co2_saved_kg} kg CO2
+                  {factorSaving
+                    ? `Estimated upcycle saving ${formatCo2eRange(factorSaving)}`
+                    : 'No published factor for this material'}
                 </span>
               </div>
+              <p className="text-xs text-gray-500 mt-2">
+                {factorSaving
+                  ? `Upcycle estimate (landfill diversion + half-displacement scenario), separate from recycling. Finishing earns ${diyPointsForFactorSaving(factorSaving.central)} points if the completion is verified \u2014 the saving stays an estimate, and the AI idea\u2019s own estimate is not used for points.`
+                  : `No saving figure is shown rather than a guessed one. Finishing earns the base ${diyPointsForFactorSaving(null)} points if the completion is verified \u2014 the saving stays an estimate, and the AI idea\u2019s own estimate is not used for points.`}
+              </p>
             </div>
 
             {/* Materials */}
@@ -349,6 +370,17 @@ function ProjectContent() {
                   <span className="font-medium">Holds:</span> {supplyGroups(idea).heldItems.join(', ')}
                 </p>
               )}
+            </div>
+
+            {/* Safety warnings: text, before the steps, so the
+                hazard is read before the instruction that has it. */}
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl shadow-lg p-6" role="note" aria-label="Safety warnings">
+              <h2 className="font-semibold text-gray-900 mb-2">Safety warnings</h2>
+              <ul className="list-disc pl-5 space-y-1">
+                {diySafetyWarnings([idea.title, idea.steps, idea.materials_needed]).map((warning) => (
+                  <li key={warning} className="text-sm text-gray-700">{warning}</li>
+                ))}
+              </ul>
             </div>
 
             {/* Steps checklist */}
@@ -421,7 +453,10 @@ function ProjectContent() {
                       scanId,
                       projectTitle: idea.title,
                       packagingType,
-                      estimatedCo2Saved: idea.estimated_co2_saved_kg,
+                      // Factor central for display on the verify
+                      // page (0 = no factor figure); points are
+                      // recomputed server-side either way.
+                      estimatedCo2Saved: factorSaving?.central ?? 0,
                       filters,
                     }),
                   )

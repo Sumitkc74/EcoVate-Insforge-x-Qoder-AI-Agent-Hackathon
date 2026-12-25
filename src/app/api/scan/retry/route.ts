@@ -26,6 +26,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { runCoordinatorAgent } from '@/lib/agents';
 import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
+import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import {
   assertServiceKey,
   requireUser,
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
     }
     if (scanId.startsWith('temp_')) {
       return NextResponse.json(
-        { error: 'This scan was not saved, so it cannot be retried. Please scan again.' },
+        { error: 'Scan not saved. Scan again.' },
         { status: 400 },
       );
     }
@@ -96,7 +97,7 @@ export async function POST(request: NextRequest) {
     if (!imageUrl) {
       return NextResponse.json(
         {
-          error: "The photo wasn't saved with this scan, so it can't be retried. Please scan again from the Scan page.",
+          error: "No saved photo. Scan again.",
           photoMissing: true,
         },
         { status: 400 },
@@ -156,7 +157,12 @@ export async function POST(request: NextRequest) {
       if (!dlError && blob) {
         const contentType = blob.type || 'image/jpeg';
         const buffer = Buffer.from(await blob.arrayBuffer());
-        base64Image = `data:${contentType};base64,${buffer.toString('base64')}`;
+        // Stored photos were stripped at upload, but legacy
+        // rows may predate that: sanitize before the AI sees
+        // it, fail closed to the unreadable-photo path below.
+        base64Image = sanitizeImageDataUrl(
+          `data:${contentType};base64,${buffer.toString('base64')}`,
+        );
       }
     } catch (e) {
       console.error('Scan retry: could not read stored photo:', e);
@@ -166,7 +172,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: "The saved photo could not be read, so the scan can't be retried. Please scan again from the Scan page.",
+          error: "Saved photo unreadable. Scan again.",
         },
         { status: 500 },
       );
@@ -197,7 +203,7 @@ export async function POST(request: NextRequest) {
     const visionFallback = coordinatorResult.errors.some((e) =>
       e.includes('using on-device results'),
     )
-      ? 'AI vision was unavailable for this scan, so it was built from the on-device reading instead. Double-check the details.'
+      ? 'AI vision unavailable — on-device reading used. Check details.'
       : null;
 
     if (!coordinatorResult.success && !coordinatorResult.data) {
@@ -259,14 +265,14 @@ export async function POST(request: NextRequest) {
     if (updateError) {
       console.error('Scan retry: could not save the retried scan:', updateError);
       return NextResponse.json(
-        { success: false, error: 'The scan worked, but it could not be saved to History. Please try again.' },
+        { success: false, error: 'Scan worked but was not saved. Try again.' },
         { status: 500 },
       );
     }
     if (!updatedRows || updatedRows.length === 0) {
       // Another retry already turned this row into a normal scan.
       return NextResponse.json(
-        { success: false, error: 'This scan was already retried successfully. Please check your History.' },
+        { success: false, error: 'Already retried. Check History.' },
         { status: 409 },
       );
     }

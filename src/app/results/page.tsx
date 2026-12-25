@@ -15,7 +15,12 @@ import { scanSourceLabel } from '@/lib/scan-source';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { signInWithGoogle } from '@/lib/auth/auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
-import { getRecyclingGuidance, RECYCLING_LOCAL_RULES_NOTE, RECYCLING_SEARCH_URL, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
+import { getRecyclingGuidance, recyclabilityExplanation, contaminationGuidance, RECYCLING_LOCAL_RULES_NOTE, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
+import { municipalRulesForPlace } from '@/lib/municipal-recycling';
+import { diySafetyWarnings } from '@/lib/diy-safety';
+import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/local-recycling';
+import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
+import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, uncertaintyRange, EMISSION_FACTOR_REFERENCES } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -117,10 +122,27 @@ function ResultsContent() {
   // check answers): a guest account lives in this browser only, so
   // it never gets the cross-device wording.
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
-  // City/ZIP typed into the Recycle tab's fallback search (used when
-  // Earth911 is down): the search opens in a new tab, nothing is sent
-  // to EcoVate's servers.
+  // City/ZIP for the Recycle tab's local search: stored only in
+  // this browser (localStorage), never sent to EcoVate's servers.
+  // It fills the Earth911 link (material + place) and the city
+  // guide fallback search, both of which open in a new tab.
   const [recycleCity, setRecycleCity] = useState('');
+  useEffect(() => {
+    try {
+      setRecycleCity(localStorage.getItem(RECYCLE_PLACE_STORAGE_KEY) || '');
+    } catch {
+      // Storage blocked: the field just starts empty.
+    }
+  }, []);
+  const updateRecycleCity = (value: string) => {
+    setRecycleCity(value);
+    try {
+      if (value.trim()) localStorage.setItem(RECYCLE_PLACE_STORAGE_KEY, value);
+      else localStorage.removeItem(RECYCLE_PLACE_STORAGE_KEY);
+    } catch {
+      // Storage full or blocked: the place just doesn't persist.
+    }
+  };
   useEffect(() => {
     // No identity yet: the browser key depends on who is signed
     // in, so the picks load once the identity check answers.
@@ -204,7 +226,7 @@ function ResultsContent() {
   // the picker is active, then quickest and simplest. The
   // effective lists add any required item named only in a step, so
   // an older stored idea cannot claim it needs nothing extra.
-  const storedVisibleIdeas = (scanData?.diy_ideas || []).filter((idea) => !idea.reported_example);
+  const storedVisibleIdeas = (scanData?.diy_ideas || []).filter((idea) => !idea.reported_example && !idea.chosen_snapshot);
   const feasibleIdeas = filterFeasibleIdeas(
     storedVisibleIdeas,
     scanData?.packaging_type,
@@ -222,6 +244,142 @@ function ResultsContent() {
       ? scanData.material_breakdown.map((item) => item.material)
       : scanData?.detected_materials ?? [];
   const recyclingEntries = getRecyclingGuidance(recyclingMaterials, scanData?.packaging_type);
+  // Seattle pilot: only when the saved city/ZIP is Seattle.
+  // Rules are hand-curated from seattle.gov (see
+  // lib/seattle-recycling.ts); anywhere else keeps the
+  // generic guidance + Earth911 link above.
+  const seattleRules = isSeattlePlace(recycleCity)
+    ? getSeattleRules(recyclingMaterials, scanData?.packaging_type)
+    : [];
+  // Potential saving if this item is recycled instead of
+  // landfilled, from the published factor table (see
+  // lib/emission-factors.ts) and the scan's estimated weight
+  // and material split. Null when no material has a factor —
+  // the Impact tab then shows no figure instead of inventing one.
+  const recyclingPotential = scanData
+    ? estimateRecyclingCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    : null;
+  // Upcycle route, separate from recycling: landfill diversion
+  // plus a disclosed half-displacement production scenario
+  // (lib/emission-factors). The two potentials are alternatives
+  // for one item and are never added together.
+  const upcyclePotential = scanData
+    ? estimateUpcycleCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    : null;
+  // Same factor basis for the production footprint, only to
+  // surface its known share: a material with no published
+  // factor contributes nothing to the figure, and the Impact
+  // tab says what share of the packaging it covers (mirrors
+  // the potential-saving note below).
+  const productionEstimate = scanData
+    ? estimateProductionCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    : null;
+  // A DIY project's estimated saving and points use the
+  // UPCYCLE basis above (not the recycling figure), recomputed
+  // server-side — the AI idea's own CO2 estimate is not shown
+  // as the saving and never drives points. Completion can be
+  // verified; the saving itself stays an estimate.
+  const diyPointsIfVerified = diyPointsForFactorSaving(upcyclePotential?.central);
+  // Weight/material corrections (Impact tab): validated and
+  // persisted via /api/scan-corrections, which recalculates the
+  // footprint and points basis. Until the correction columns
+  // exist server-side, the API says persisted:false and the
+  // correction is labelled preview-only here.
+  const [correctedWeightG, setCorrectedWeightG] = useState<string | null>(null);
+  const [correctedShares, setCorrectedShares] = useState<string[] | null>(null);
+  useEffect(() => {
+    // A different scan starts from its own assumed figures again.
+    setCorrectedWeightG(null);
+    setCorrectedShares(null);
+  }, [scanId, scanData?.product_name]);
+  const breakdown = scanData?.material_breakdown ?? [];
+  const assumedWeightG =
+    scanData?.estimated_weight_kg != null ? Math.round(scanData.estimated_weight_kg * 1000) : null;
+  const weightGText = correctedWeightG ?? (assumedWeightG != null ? String(assumedWeightG) : '');
+  const shareTexts = breakdown.map(
+    (item, i) => correctedShares?.[i] ?? String(item.percentage),
+  );
+  const parsedWeightG = Number(weightGText);
+  const weightValid =
+    weightGText.trim() !== '' && Number.isFinite(parsedWeightG) && parsedWeightG >= 1 && parsedWeightG <= 5000;
+  const parsedShares = shareTexts.map((text) => Number(text));
+  const sharesValid = parsedShares.every(
+    (share) => Number.isFinite(share) && share >= 0 && share <= 100,
+  );
+  const shareSum = parsedShares.reduce((sum, share) => sum + (Number.isFinite(share) ? share : 0), 0);
+  const correctedBreakdown =
+    sharesValid && shareSum > 0
+      ? breakdown.map((item, i) => ({
+          material: item.material,
+          percentage: (parsedShares[i] / shareSum) * 100,
+        }))
+      : null;
+  const correctedRecyclingPotential =
+    correctedBreakdown && weightValid
+      ? estimateRecyclingCo2e(correctedBreakdown, parsedWeightG / 1000)
+      : null;
+  const correctedUpcyclePotential =
+    correctedBreakdown && weightValid
+      ? estimateUpcycleCo2e(correctedBreakdown, parsedWeightG / 1000)
+      : null;
+  const [correctionSaving, setCorrectionSaving] = useState(false);
+  const [correctionNote, setCorrectionNote] = useState<string | null>(null);
+  const saveCorrection = async () => {
+    if (!correctedBreakdown || !weightValid || !scanId || scanId.startsWith('temp_')) return;
+    setCorrectionSaving(true);
+    setCorrectionNote(null);
+    try {
+      const response = await authedFetch('/api/scan-corrections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scanId,
+          weightGrams: parsedWeightG,
+          shares: correctedBreakdown,
+        }),
+      });
+      const result = await readApiJson(response);
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Could not save the correction');
+      }
+      setCorrectionNote(
+        result.persisted
+          ? `Saved. Footprint and points preview now use your numbers (${result.pointsIfVerified} points if a project is verified; the final award is set at verification).`
+          : 'Preview only — the server cannot store corrections yet, so your saved scan is unchanged.',
+      );
+      if (result.persisted && scanData) {
+        setScanData({
+          ...scanData,
+          estimated_weight_kg: result.correctedWeightKg,
+          material_breakdown: (result.correctedMaterialBreakdown || []).map(
+            (b: { material: string; percentage: number }) => ({
+              ...b,
+              carbon_intensity: scanData.material_breakdown.find(
+                (m) => m.material === b.material,
+              )?.carbon_intensity,
+            }),
+          ),
+          carbon_footprint_kg: result.carbonFootprintKg,
+        });
+        setCorrectedWeightG(null);
+        setCorrectedShares(null);
+      }
+    } catch (e) {
+      setCorrectionNote((e as Error).message);
+    } finally {
+      setCorrectionSaving(false);
+    }
+  };
+  const correctedFootprintKg =
+    scanData?.carbon_footprint_kg != null && assumedWeightG != null && assumedWeightG > 0 && weightValid
+      ? scanData.carbon_footprint_kg * (parsedWeightG / assumedWeightG)
+      : null;
+  const correctionsChanged =
+    correctedWeightG !== null || correctedShares !== null;
+  const resetCorrections = () => {
+    setCorrectedWeightG(null);
+    setCorrectedShares(null);
+  };
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -402,10 +560,11 @@ function ResultsContent() {
     void runRefresh(setIsGeneratingFitting);
   };
 
-  // Record the chosen idea (with its title, packaging type and CO2
-  // estimate) so it can be resumed later from the dashboard or History.
-  // Awaited by the handlers below: /api/verify reads the CO2 number
-  // back from this saved row, so the row must exist before navigating.
+  // Record the chosen idea (title and packaging type) so it can
+  // be resumed later from the dashboard or History. Awaited by
+  // the handlers below: /api/verify requires this saved choice,
+  // so the row must exist before navigating. No CO2 number is
+  // sent — the server derives the factor-based saving itself.
   const logSelection = async (diy: DIYIdea): Promise<void> => {
     await authedFetch('/api/actions', {
       method: 'POST',
@@ -415,7 +574,6 @@ function ResultsContent() {
         actionType: 'diy_selected',
         projectTitle: diy.title,
         packagingType: scanData?.packaging_type,
-        estimatedCo2Saved: diy.estimated_co2_saved_kg,
       }),
     }).catch(console.error);
   };
@@ -529,12 +687,30 @@ function ResultsContent() {
 
         {/* Tabs */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-          <div className="flex border-b border-gray-200" role="tablist" aria-label="Scan results">
+          <div
+            className="flex border-b border-gray-200"
+            role="tablist"
+            aria-label="Scan results"
+            onKeyDown={(event) => {
+              const tabs = ['details', 'impact', 'diy', 'recycle'] as const;
+              const i = tabs.indexOf(activeTab);
+              let next: number | null = null;
+              if (event.key === 'ArrowRight') next = (i + 1) % tabs.length;
+              if (event.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
+              if (event.key === 'Home') next = 0;
+              if (event.key === 'End') next = tabs.length - 1;
+              if (next === null) return;
+              event.preventDefault();
+              updateActiveTab(tabs[next]);
+              document.getElementById(`tab-${tabs[next]}`)?.focus();
+            }}
+          >
             <button
               id="tab-details"
               role="tab"
               aria-selected={activeTab === 'details'}
               aria-controls="panel-details"
+              tabIndex={activeTab === 'details' ? 0 : -1}
               onClick={() => updateActiveTab('details')}
               className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'details'
@@ -549,6 +725,7 @@ function ResultsContent() {
               role="tab"
               aria-selected={activeTab === 'impact'}
               aria-controls="panel-impact"
+              tabIndex={activeTab === 'impact' ? 0 : -1}
               onClick={() => updateActiveTab('impact')}
               className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'impact'
@@ -563,6 +740,7 @@ function ResultsContent() {
               role="tab"
               aria-selected={activeTab === 'diy'}
               aria-controls="panel-diy"
+              tabIndex={activeTab === 'diy' ? 0 : -1}
               onClick={() => updateActiveTab('diy')}
               className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'diy'
@@ -577,6 +755,7 @@ function ResultsContent() {
               role="tab"
               aria-selected={activeTab === 'recycle'}
               aria-controls="panel-recycle"
+              tabIndex={activeTab === 'recycle' ? 0 : -1}
               onClick={() => updateActiveTab('recycle')}
               className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
                 activeTab === 'recycle'
@@ -594,12 +773,12 @@ function ResultsContent() {
               <div className="space-y-6" role="tabpanel" id="panel-details" aria-labelledby="tab-details">
                 {/* Materials */}
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3 flex items-center">
+                  <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
                     <svg className="w-5 h-5 mr-2 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
                     </svg>
                     Detected Materials
-                  </h3>
+                  </h2>
                   <div className="flex flex-wrap gap-2">
                     {scanData.detected_materials.map((material, idx) => (
                       <span
@@ -612,7 +791,7 @@ function ResultsContent() {
                   </div>
                   {scanData.material_unknown && (
                     <p className="text-xs text-amber-700 mt-2">
-                      The material couldn&apos;t be determined from the photo — treat the material and recyclability score as estimates.
+                      Material uncertain — score is an estimate.
                     </p>
                   )}
                 </div>
@@ -620,24 +799,24 @@ function ResultsContent() {
                 {/* Label Text */}
                 {scanData.label_text && (
                   <div>
-                    <h3 className="font-semibold text-gray-900 mb-3 flex items-center">
+                    <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
                       <svg className="w-5 h-5 mr-2 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
                       </svg>
                       Label Information
-                    </h3>
+                    </h2>
                     <p className="text-gray-600 bg-gray-50 p-3 rounded-lg">{scanData.label_text}</p>
                   </div>
                 )}
 
                 {/* Packaging Type */}
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3 flex items-center">
+                  <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
                     <svg className="w-5 h-5 mr-2 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                     </svg>
                     Packaging Type
-                  </h3>
+                  </h2>
                   <p className="text-gray-600 capitalize bg-gray-50 p-3 rounded-lg">{scanData.packaging_type}</p>
                 </div>
               </div>
@@ -645,18 +824,55 @@ function ResultsContent() {
 
             {activeTab === 'impact' && (
               <div className="space-y-6" role="tabpanel" id="panel-impact" aria-labelledby="tab-impact">
-                {/* Carbon Footprint */}
+                {/* Estimated footprint (scan): a range, not a point
+                    value — the weight is assumed from the packaging
+                    type and the factors are published averages, so
+                    roughly +/-30% is the honest precision. */}
                 <div className="bg-gradient-to-br from-red-50 to-orange-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
-                    <h3 className="font-semibold text-gray-900">Carbon Footprint</h3>
-                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : `${Number(scanData.carbon_footprint_kg.toFixed(2))} kg`}</span>
+                    <h2 className="font-semibold text-gray-900">Estimated Carbon Footprint</h2>
+                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : formatCo2eRange(uncertaintyRange(scanData.carbon_footprint_kg))}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. Not a measurement.` : 'Estimated CO₂ equivalent from production — based on standard factors for the detected materials, not a measurement.'}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. The range allows roughly 30% either way; it is an estimate from the scan, not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}` : `Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}`}</p>
+                </div>
+
+                {/* Two alternative routes for one item, shown
+                    separately and never added: recycling
+                    (published WARM avoided-vs-landfill) and
+                    upcycling (landfill diversion + disclosed
+                    half-displacement scenario). Both are
+                    potential/estimated; only a DIY completion
+                    can be verified, and even then the saving
+                    stays an estimate. */}
+                <div className="bg-gradient-to-br from-green-50 to-emerald-50 rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="font-semibold text-gray-900">Potential Saving if Recycled</h2>
+                    <span className="text-2xl font-bold text-green-700">{recyclingPotential ? formatCo2eRange(recyclingPotential) : 'Unavailable'}</span>
+                  </div>
+                  <p className="text-sm text-gray-600">{recyclingPotential ? `Compared with landfill, using published recycling factors for the detected materials and the estimated weight${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. Potential only, not saved yet: it counts only if the item is actually recycled.` : 'No published emission factor covers this material, so no saving figure is shown rather than a guessed one.'}</p>
+                </div>
+                <div className="bg-gradient-to-br from-teal-50 to-green-50 rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="font-semibold text-gray-900">Estimated Saving if Upcycled</h2>
+                    <span className="text-2xl font-bold text-green-700">{upcyclePotential ? formatCo2eRange(upcyclePotential) : 'Unavailable'}</span>
+                  </div>
+                  <p className="text-sm text-gray-600">{upcyclePotential ? `A separate estimate from recycling: keeping this item out of landfill, plus assuming the finished project replaces about half an equivalent new item (the range runs from no replacement to full replacement). It is potential until your completion photo is verified — verification proves the project was made, the saving itself stays an estimate. Worth ${diyPointsIfVerified} points if verified. Do not add this to the recycling figure: one item, one route.` : 'No published factor covers this material, so no upcycle saving figure is shown; finishing a project still earns the base points if verified.'}</p>
+                  <p className="text-xs text-gray-500 mt-2">
+                    Factor sources:{' '}
+                    {EMISSION_FACTOR_REFERENCES.map((ref, i) => (
+                      <span key={ref.url}>
+                        {i > 0 ? ' · ' : ''}
+                        <a href={ref.url} target="_blank" rel="noreferrer" className="underline hover:text-gray-700">
+                          {ref.label}
+                        </a>
+                      </span>
+                    ))}
+                  </p>
                 </div>
 
                 {/* Recyclability Score */}
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3">Recyclability Score</h3>
+                  <h2 className="font-semibold text-gray-900 mb-3">Recyclability Score</h2>
                   <div className="relative pt-1">
                     <div className="flex mb-2 items-center justify-between">
                       <div>
@@ -672,17 +888,25 @@ function ResultsContent() {
                         )}
                       </div>
                     </div>
-                    <div className="overflow-hidden h-4 mb-4 text-xs flex rounded-full bg-gray-200">
+                    <div
+                      className="overflow-hidden h-4 mb-4 text-xs flex rounded-full bg-gray-200"
+                      role="meter"
+                      aria-label="Recyclability score"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={scanData.recyclability_score ?? undefined}
+                      aria-valuetext={scanData.recyclability_score == null ? 'Recyclability unknown' : `${scanData.recyclability_score} percent`}
+                    >
                       <div
                         style={{ width: `${scanData.recyclability_score ?? 0}%` }}
                         className="shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-gradient-to-r from-green-400 to-green-600 transition-all duration-500"
                       ></div>
                     </div>
                     {scanData.recyclability_score == null && (
-                      <p className="text-sm text-gray-600">No score is available for this scan — there wasn&apos;t enough evidence to score it.</p>
+                      <p className="text-sm text-gray-600">No score — not enough evidence.</p>
                     )}
                     {scanData.recyclability_score != null && (
-                      <p className="text-sm text-gray-600">Estimated score based on the detected materials.</p>
+                      <p className="text-sm text-gray-600">{recyclabilityExplanation(scanData.packaging_type)}</p>
                     )}
                   </div>
                 </div>
@@ -693,8 +917,8 @@ function ResultsContent() {
                     would describe rows that are not there. */}
                 {(scanData.material_breakdown?.length || 0) > 0 && (
                 <div>
-                  <h3 className="font-semibold text-gray-900 mb-3">Material Breakdown</h3>
-                  <p className="text-sm text-gray-600 mb-3">Estimated split — the weight is shared equally across the detected materials, since the photo can&apos;t show how much of each there is.</p>
+                  <h2 className="font-semibold text-gray-900 mb-3">Material Breakdown</h2>
+                  <p className="text-sm text-gray-600 mb-3">Estimated split — equal weight per material.</p>
                   <div className="space-y-3">
                     {scanData.material_breakdown?.map((item, idx) => (
                       <div key={idx} className="flex items-center">
@@ -713,6 +937,122 @@ function ResultsContent() {
                   </div>
                 </div>
                 )}
+
+                {/* Correct the assumptions: validated server-side
+                    and persisted on the scan; figures and the
+                    points basis recalculate from them. */}
+                {breakdown.length > 0 && (
+                  <div className="bg-gray-50 rounded-xl p-4">
+                    <h2 className="font-semibold text-gray-900 mb-1">Correct the weight or split</h2>
+                    <p className="text-sm text-gray-600 mb-4">
+                      Know the real weight, or that one material is most of the item? Change the
+                      numbers, then save — the footprint and points preview recalculate from
+                      your numbers.
+                    </p>
+                    <label className="block text-sm font-medium text-gray-700 mb-3">
+                      Weight (grams)
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={1}
+                        max={5000}
+                        value={weightGText}
+                        onChange={(e) => setCorrectedWeightG(e.target.value)}
+                        className="mt-1 block w-32 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                      />
+                    </label>
+                    {!weightValid && (
+                      <p className="text-sm text-red-600 mb-3">Enter a weight between 1 and 5000 grams.</p>
+                    )}
+                    <div className="space-y-2 mb-3">
+                      {breakdown.map((item, i) => (
+                        <label key={i} className="flex items-center gap-3 text-sm text-gray-700">
+                          <span className="w-24 shrink-0">{item.material}</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            max={100}
+                            value={shareTexts[i]}
+                            onChange={(e) => {
+                              const next = [...shareTexts];
+                              next[i] = e.target.value;
+                              setCorrectedShares(next);
+                            }}
+                            className="w-20 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                            aria-label={`${item.material} share in percent`}
+                          />
+                          <span>%</span>
+                          {correctedBreakdown && (
+                            <span className="text-xs text-gray-500">
+                              counted as {Math.round(correctedBreakdown[i].percentage)}%
+                            </span>
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                    {!sharesValid || shareSum <= 0 ? (
+                      <p className="text-sm text-red-600 mb-3">
+                        Each share must be 0–100, and at least one must be above 0.
+                      </p>
+                    ) : Math.round(shareSum) !== 100 ? (
+                      <p className="text-sm text-gray-600 mb-3">
+                        Shares add to {Math.round(shareSum)}% — they are scaled to 100% for the
+                        calculation.
+                      </p>
+                    ) : null}
+                    <div className="space-y-1 text-sm text-gray-600">
+                      <p>
+                        If recycled, with your numbers:{' '}
+                        <span className="font-semibold text-green-700">
+                          {correctedRecyclingPotential ? formatCo2eRange(correctedRecyclingPotential) : 'Unavailable'}
+                        </span>
+                      </p>
+                      <p>
+                        If upcycled, with your numbers:{' '}
+                        <span className="font-semibold text-green-700">
+                          {correctedUpcyclePotential ? formatCo2eRange(correctedUpcyclePotential) : 'Unavailable'}
+                        </span>{' '}
+                        (alternatives — not added together)
+                      </p>
+                      {correctedFootprintKg != null && (
+                        <p>
+                          Footprint at this weight:{' '}
+                          <span className="font-semibold text-gray-900">
+                            {formatCo2eRange(uncertaintyRange(correctedFootprintKg))}
+                          </span>
+                        </p>
+                      )}
+                      <p>
+                        Points preview on the upcycle basis: {diyPointsForFactorSaving(correctedUpcyclePotential?.central)}{' '}
+                        (scan basis: {diyPointsIfVerified}). The final award is set when your
+                        project completion is verified.
+                      </p>
+                    </div>
+                    {correctionsChanged && (
+                      <button
+                        type="button"
+                        disabled={correctionSaving || !weightValid || !correctedBreakdown || !scanId || scanId.startsWith('temp_')}
+                        onClick={() => void saveCorrection()}
+                        className="mt-3 mr-2 inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg bg-green-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-800 transition-colors disabled:opacity-50"
+                      >
+                        {correctionSaving ? 'Saving…' : 'Save correction'}
+                      </button>
+                    )}
+                    {correctionNote && (
+                      <p className="text-sm text-gray-600 mt-2">{correctionNote}</p>
+                    )}
+                    {correctionsChanged && (
+                      <button
+                        type="button"
+                        onClick={resetCorrections}
+                        className="mt-3 inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-gray-300 hover:bg-gray-50 transition-colors"
+                      >
+                        Reset to scan estimates
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -729,7 +1069,7 @@ function ResultsContent() {
                     {isLoadingIdeas ? (
                       <>
                         <p className="text-sm font-semibold text-gray-900 mb-1">Generating DIY ideas…</p>
-                        <p className="text-sm text-gray-600">This takes a few seconds. Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
+                        <p className="text-sm text-gray-600">This takes a few seconds. Uses one idea refresh from your daily allowance (first set free; what is left today is on your dashboard).</p>
                       </>
                     ) : loadIdeasError ? (
                       <>
@@ -756,7 +1096,7 @@ function ResultsContent() {
                         >
                           Try again
                         </button>
-                        <p className="text-xs text-gray-500">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
+                        <p className="text-xs text-gray-500">Uses one idea refresh from your daily allowance (first set free; what is left today is on your dashboard).</p>
                       </>
                     ) : scanId.startsWith('temp_') ? (
                       <p className="text-sm text-gray-600">This scan wasn&apos;t saved, so DIY ideas can&apos;t be generated for it.</p>
@@ -771,7 +1111,7 @@ function ResultsContent() {
                         >
                           Generate DIY ideas
                         </button>
-                        <p className="text-xs text-gray-500">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
+                        <p className="text-xs text-gray-500">Uses one idea refresh from your daily allowance (first set free; what is left today is on your dashboard).</p>
                       </>
                     )}
                   </div>
@@ -961,7 +1301,9 @@ function ResultsContent() {
 
                     <span className="flex items-center justify-between">
                       <span className="text-sm text-green-700 font-medium">
-                        Save an estimated {idea.estimated_co2_saved_kg} kg CO2
+                        {upcyclePotential
+                          ? `Estimated upcycle saving if finished: ${formatCo2eRange(upcyclePotential)} — separate from the recycling figure, worth ${diyPointsIfVerified} points if the completion is verified`
+                          : `No published factor for this material, so no saving figure — finishing earns the base ${diyPointsIfVerified} points if the completion is verified`}
                       </span>
                       {selectedDIY?.title === idea.title && (
                         <svg className="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -990,7 +1332,7 @@ function ResultsContent() {
                     >
                       {isGeneratingFitting ? 'Generating ideas that fit…' : 'Generate ideas that fit these filters'}
                     </button>
-                    <p className="text-xs text-gray-500 mb-3">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
+                    <p className="text-xs text-gray-500 mb-3">Uses one idea refresh from your daily allowance (first set free; what is left today is on your dashboard).</p>
                     <button
                       type="button"
                       onClick={() => updateDiyFilters({ maxMinutes: null, noExtraSupplies: false, noCutting: false })}
@@ -1010,13 +1352,23 @@ function ResultsContent() {
                     >
                       {isRefreshingIdeas ? 'Loading different ideas…' : (<>{retryIcon} Get different ideas</>)}
                     </button>
-                    <p className="text-xs text-gray-500 text-center mt-2">Uses one idea refresh (3 refreshes/day for guests, 10/day signed in; first set free).</p>
+                    <p className="text-xs text-gray-500 text-center mt-2">Uses one idea refresh from your daily allowance (first set free; what is left today is on your dashboard).</p>
                     {refreshIdeasError && (
                       <p className="text-sm text-red-600 text-center">{refreshIdeasError}</p>
                     )}
                   </div>
                 )}
 
+                {selectedDIY && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4" role="note" aria-label="Safety warnings">
+                    <h2 className="font-semibold text-gray-900 mb-2">Safety warnings</h2>
+                    <ul className="list-disc pl-5 space-y-1">
+                      {diySafetyWarnings([selectedDIY.title, selectedDIY.steps, selectedDIY.materials_needed]).map((warning) => (
+                        <li key={warning} className="text-sm text-gray-700">{warning}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {selectedDIY && (
                   <div className="space-y-2 mt-4">
                     <button
@@ -1046,12 +1398,12 @@ function ResultsContent() {
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
                   <p className="text-sm text-gray-700 mb-2">{RECYCLING_LOCAL_RULES_NOTE}</p>
                   <a
-                    href={RECYCLING_SEARCH_URL}
+                    href={earth911RecyclingSearchUrl(recyclingEntries[0]?.material, recycleCity)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-sm font-medium text-green-700 underline"
                   >
-                    Find local recycling rules
+                    Find local recycling rules on Earth911
                   </a>
                   {/* Fallback when Earth911 is down (it timed out on
                       30 Nov 2026): search the user's own city or
@@ -1068,14 +1420,15 @@ function ResultsContent() {
                     }}
                   >
                     <label htmlFor="recycle-city" className="block text-sm text-gray-700 mb-1">
-                      Earth911 not loading? Search your city&apos;s guide:
+                      Your city or ZIP code:
                     </label>
+                    <p className="text-xs text-gray-700 mb-2">Saved only in this browser. Rules vary by place, so check your local program.</p>
                     <div className="flex gap-2">
                       <input
                         id="recycle-city"
                         type="text"
                         value={recycleCity}
-                        onChange={(e) => setRecycleCity(e.target.value)}
+                        onChange={(e) => updateRecycleCity(e.target.value)}
                         placeholder="City or ZIP code"
                         className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
                       />
@@ -1091,17 +1444,73 @@ function ResultsContent() {
                 </div>
                 {scanData.recyclability_score != null ? (
                   <p className="text-sm text-gray-600">
-                    Estimated recyclability: {scanData.recyclability_score}% — based on the detected materials.
+                    Estimated recyclability: {scanData.recyclability_score}%. {recyclabilityExplanation(scanData.packaging_type)}
                   </p>
                 ) : (
                   <p className="text-sm text-gray-600">Recyclability unknown.</p>
                 )}
+                {isSeattlePlace(recycleCity) && (
+                  <div className="bg-green-50 border border-green-200 rounded-xl p-4 space-y-2">
+                    <h2 className="font-semibold text-gray-900">Seattle rules</h2>
+                    <p className="text-sm text-gray-700">
+                      Seattle only — check your hauler if you are outside Seattle collection.
+                    </p>
+                    {seattleRules.map((entry) => (
+                      <p key={entry.material} className="text-sm text-gray-700">
+                        <span className="font-medium capitalize">{entry.material}:</span> {entry.rule}
+                      </p>
+                    ))}
+                    <ul className="list-disc pl-5 space-y-1">
+                      {SEATTLE_GENERAL_RULES.map((rule) => (
+                        <li key={rule} className="text-sm text-gray-700">{rule}</li>
+                      ))}
+                    </ul>
+                    <p className="text-xs text-gray-500">
+                      Source:{' '}
+                      <a
+                        href={SEATTLE_RULES_SOURCE.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-green-700 underline"
+                      >
+                        Seattle Public Utilities, How to Sort at Home
+                      </a>{' '}
+                      (checked {SEATTLE_RULES_SOURCE.checked_date}).
+                    </p>
+                  </div>
+                )}
+                {!isSeattlePlace(recycleCity) && municipalRulesForPlace(recycleCity) && (
+                  <div className="bg-green-50 border border-green-200 rounded-xl p-4 space-y-2">
+                    <h2 className="font-semibold text-gray-900">{municipalRulesForPlace(recycleCity)!.label}</h2>
+                    <p className="text-sm text-gray-700">{municipalRulesForPlace(recycleCity)!.scopeNote}</p>
+                    <ul className="list-disc pl-5 space-y-1">
+                      {municipalRulesForPlace(recycleCity)!.generalRules.map((rule) => (
+                        <li key={rule} className="text-sm text-gray-700">{rule}</li>
+                      ))}
+                    </ul>
+                    <p className="text-xs text-gray-500">
+                      Source:{' '}
+                      <a href={municipalRulesForPlace(recycleCity)!.source.source_url} target="_blank" rel="noopener noreferrer" className="font-medium text-green-700 underline">
+                        {municipalRulesForPlace(recycleCity)!.source.publisher}, {municipalRulesForPlace(recycleCity)!.source.title}
+                      </a>{' '}
+                      (checked {municipalRulesForPlace(recycleCity)!.source.checked_date}).
+                    </p>
+                  </div>
+                )}
+                <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+                  <h2 className="font-semibold text-gray-900">Contamination and mixed materials</h2>
+                  <ul className="list-disc pl-5 space-y-1">
+                    {contaminationGuidance(recyclingMaterials.length).map((line) => (
+                      <li key={line} className="text-sm text-gray-700">{line}</li>
+                    ))}
+                  </ul>
+                </div>
                 {recyclingEntries.length === 0 ? (
-                  <p className="text-sm text-gray-600">We don&apos;t have specific guidance for this item. Check your local program&apos;s list before putting it in the bin.</p>
+                  <p className="text-sm text-gray-600">No specific guidance. Check local rules.</p>
                 ) : (
                   recyclingEntries.map((entry) => (
                     <div key={entry.material}>
-                      <h3 className="font-semibold text-gray-900 capitalize">{entry.material}</h3>
+                      <h2 className="font-semibold text-gray-900 capitalize">{entry.material}</h2>
                       <p className="text-sm text-gray-600">{entry.guidance}</p>
                     </div>
                   ))

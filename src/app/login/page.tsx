@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { signInWithGoogle } from '@/lib/auth/auth';
 import { saveAnonSession, readApiJson } from '@/lib/auth/client-auth';
@@ -22,6 +22,19 @@ export default function LoginPage() {
   // guest — requires confirming 18 or older first.
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [guestResetAt, setGuestResetAt] = useState<string | null>(null);
+  // Landing links here with ?mode=guest or ?mode=google so the two
+  // buttons do not land on an identical screen: the chosen path is
+  // named at the top and keyboard focus starts at the age check,
+  // which both paths need first.
+  const [mode, setMode] = useState<'guest' | 'google' | null>(null);
+  const ageRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const value = new URLSearchParams(window.location.search).get('mode');
+    if (value === 'guest' || value === 'google') {
+      setMode(value);
+      ageRef.current?.focus();
+    }
+  }, []);
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
@@ -72,8 +85,8 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-100 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 md:p-10">
+    <main className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-100 flex items-center justify-center p-4">
+      <div className="bg-white rounded-3xl shadow-2xl max-w-md md:max-w-lg w-full p-8 md:p-10">
         {/* Logo and Title */}
         <div className="text-center mb-8">
           <div className="w-20 h-20 bg-gradient-to-br from-green-700 to-emerald-700 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
@@ -95,7 +108,7 @@ export default function LoginPage() {
               </svg>
             </div>
             <div>
-              <h3 className="font-semibold text-gray-900">Scan Packaging</h3>
+              <h2 className="font-semibold text-gray-900">Scan Packaging</h2>
               <p className="text-sm text-gray-600">Snap a photo of any product packaging</p>
             </div>
           </div>
@@ -107,7 +120,7 @@ export default function LoginPage() {
               </svg>
             </div>
             <div>
-              <h3 className="font-semibold text-gray-900">Get AI Ideas</h3>
+              <h2 className="font-semibold text-gray-900">Get AI Ideas</h2>
               <p className="text-sm text-gray-600">Receive personalized upcycling projects</p>
             </div>
           </div>
@@ -119,15 +132,22 @@ export default function LoginPage() {
               </svg>
             </div>
             <div>
-              <h3 className="font-semibold text-gray-900">Earn Points</h3>
+              <h2 className="font-semibold text-gray-900">Earn Points</h2>
               <p className="text-sm text-gray-600">Complete projects and track your impact</p>
             </div>
           </div>
         </div>
 
+        {mode && (
+          <p className="mb-4 text-sm text-gray-700" role="status">
+            {mode === 'guest'
+              ? 'Continuing as a guest: confirm your age, then use the green button below.'
+              : 'Signing in with Google: confirm your age, then use the Google button below.'}
+          </p>
+        )}
         {/* Error Message */}
         {error && (
-          <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+          <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg" role="alert">
             <p className="text-sm text-red-600">{error}</p>
           </div>
         )}
@@ -135,6 +155,7 @@ export default function LoginPage() {
         {/* Age confirmation, required before either sign-in path */}
         <label className="flex items-start gap-2 mb-4 text-sm text-gray-700">
           <input
+            ref={ageRef}
             type="checkbox"
             checked={ageConfirmed}
             onChange={(e) => setAgeConfirmed(e.target.checked)}
@@ -142,6 +163,9 @@ export default function LoginPage() {
           />
           <span>I confirm I am 18 or older.</span>
         </label>
+        <p className="text-xs text-gray-500 -mt-2 mb-4">
+          We ask because the AI services Ecovate uses require their users to be adults.
+        </p>
 
         {/* Google Sign In Button */}
         <button
@@ -215,7 +239,7 @@ export default function LoginPage() {
           </p>
         )}
         <p className="mt-3 text-center text-xs text-gray-500">
-          Guests get 2 scans and 2 verifications a day, in this browser only. Sign in with Google for 30 a day and to keep your history.
+          Guests: 2 scans/day here. Google: 30/day + saved history.
         </p>
 
         <p className="mt-6 text-center text-xs text-gray-500">
@@ -229,6 +253,6 @@ export default function LoginPage() {
           <a href="https://github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/blob/main/NOTICE" target="_blank" rel="noreferrer" className="text-green-700 hover:text-green-700 underline">Open Source Notices</a>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

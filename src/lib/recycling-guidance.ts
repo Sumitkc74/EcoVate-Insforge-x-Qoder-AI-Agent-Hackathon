@@ -14,6 +14,20 @@
 // city, so each entry says what most programs do and the panel
 // leads with the local-rules note above the steps.
 
+// Plain explanation of the recyclability score, shown wherever
+// the score is. The score itself is computed by the research
+// agent: a share-weighted average of per-material ratings for
+// the materials it knows (unknown materials contribute no
+// evidence, and no score is shown when none matched). A lined
+// carton is the exception — scored as the assembled item.
+export function recyclabilityExplanation(packagingType?: string): string {
+  const packagingLower = (packagingType || '').trim().toLowerCase();
+  if (packagingLower === 'carton' || packagingLower === 'tetra pak') {
+    return 'Cartons are scored as a whole item, not by their separate layers, because many programs do not take them curbside. It is a guide only — your local program decides what it accepts.';
+  }
+  return 'This score averages how recyclable each detected material usually is, weighted by its share of the packaging. It is a guide only — your local program decides what it accepts.';
+}
+
 export const RECYCLING_LOCAL_RULES_NOTE =
   'If your local program accepts this packaging, follow the guidance below. Recycling rules are local — what your curbside program takes depends on your city.';
 
@@ -105,4 +119,30 @@ export function getRecyclingGuidance(materials: string[], packagingType?: string
     entries.push({ material, guidance, known: guidance !== GENERIC_GUIDANCE });
   }
   return entries;
+}
+
+// Contamination and mixed-material guidance for the Recycle tab.
+// General wording only (no city rule is stated): what makes an
+// otherwise recyclable item a problem, and what to do when parts
+// cannot be separated. Local programs still decide.
+export const CONTAMINATION_GUIDANCE: string[] = [
+  'Empty it first: leftover food and liquid can spoil a whole load of paper and cardboard. A quick rinse and letting it dry is enough for most containers — it does not need to be spotless.',
+  'Greasy or food-soiled paper and cardboard usually cannot be recycled. If your program takes food scraps, soiled paper often belongs there instead; otherwise it is garbage.',
+  'Never bag recyclables unless your program says to: bags jam sorting equipment and bagged loads are often thrown away unopened.',
+  'Small loose parts (caps, lids, straws, cutlery) fall through sorting screens. Leave caps on bottles if your program allows it, and keep other small pieces out.',
+  'If packaging held chemicals, fuel, or medicine, do not recycle or reuse it — follow your local household hazardous waste guidance.',
+];
+
+export const MIXED_MATERIAL_GUIDANCE: string[] = [
+  'Separate what comes apart easily — for example a plastic cap, a paper sleeve, or a metal lid — and recycle each part by its own material where your program accepts it.',
+  'If layers are bonded together (lined cartons, foil-lined wrappers, plastic-coated paper), the item is judged as a whole: recycle it only if your program lists that exact item.',
+  'Labels usually do not need to come off bottles, jars, and cans unless your program says otherwise.',
+  'When you cannot tell what it is made of, check your local program list instead of guessing — a wrong item in the bin does more harm than the same item in the garbage.',
+];
+
+/** Both lists, with the mixed-material list only when relevant. */
+export function contaminationGuidance(materialCount: number): string[] {
+  return materialCount > 1
+    ? [...CONTAMINATION_GUIDANCE, ...MIXED_MATERIAL_GUIDANCE]
+    : CONTAMINATION_GUIDANCE;
 }

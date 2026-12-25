@@ -5,7 +5,19 @@
  * keeps it. Photos are stored privately and served through the
  * app only (see the scan page's privacy note); profile photos
  * are visible on the leaderboard.
+ *
+ * Contact: NEXT_PUBLIC_PRIVACY_EMAIL, when set to a valid
+ * address, is shown as the private contact for privacy
+ * questions (data requests should not need a public GitHub
+ * issue). It is a NEXT_PUBLIC_ value — public by design — so
+ * only set an address meant to be published. Unset/invalid:
+ * the GitHub issues link below is the contact, as before.
  */
+
+const PRIVACY_EMAIL = (() => {
+  const raw = (process.env.NEXT_PUBLIC_PRIVACY_EMAIL || '').trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) ? raw : null;
+})();
 
 export default function PrivacyPage() {
   return (
@@ -19,6 +31,7 @@ export default function PrivacyPage() {
       </header>
       <main className="max-w-md mx-auto px-4 py-6 space-y-4 text-sm text-gray-700">
         <h1 className="text-xl font-bold text-gray-900">Privacy Policy</h1>
+        <p>Effective date: December 22, 2026</p>
         <h2 className="text-base font-semibold text-gray-900">What we collect</h2>
         <p>Each item below is collected for the reason given — nothing else.</p>
         <ul className="list-disc pl-5 space-y-2">
@@ -67,7 +80,8 @@ export default function PrivacyPage() {
         <p>
           Photos you upload are stored privately and are only shown
           inside the app; your profile photo is visible on the
-          leaderboard. Please do not upload photos showing people,
+          leaderboard. Photo metadata (such as location data) is
+          removed before a photo is stored. Please do not upload photos showing people,
           personal information, or the inside of your home. Photos
           are sent to our AI providers (Google Gemini and Groq) so
           the scan can run; we do not sell your photos or your data
@@ -93,8 +107,33 @@ export default function PrivacyPage() {
         <h2 className="text-base font-semibold text-gray-900">Your choices</h2>
         <p>
           You can use EcoVate as a guest without signing in, pick a
-          leaderboard name or use none, and change or remove your
+          leaderboard name or use none, hide your name and score
+          from the leaderboard, and change or remove your
           profile photo from the menu in the top-right corner.
+        </p>
+        <h2 className="text-base font-semibold text-gray-900">Contact</h2>
+        {PRIVACY_EMAIL && (
+          <p>
+            For privacy questions or requests about your data, email{' '}
+            <a
+              href={`mailto:${PRIVACY_EMAIL}`}
+              className="text-green-700 hover:text-green-700 underline"
+            >
+              {PRIVACY_EMAIL}
+            </a>
+            .
+          </p>
+        )}
+        <p>
+          {PRIVACY_EMAIL ? 'Other questions? ' : 'Questions? '}
+          Open an issue on the project&apos;s GitHub repository:{' '}
+          <a
+            href="https://github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/issues"
+            className="text-green-700 hover:text-green-700 underline"
+          >
+            github.com/Sumitkc74/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon/issues
+          </a>
+          .
         </p>
       </main>
     </div>

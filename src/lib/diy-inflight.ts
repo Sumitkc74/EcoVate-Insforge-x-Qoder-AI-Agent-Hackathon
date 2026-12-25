@@ -16,6 +16,14 @@ export function isStoredOnlyLookup(params: URLSearchParams): boolean {
   return params.get('refresh') !== '1' && params.get('storedOnly') === '1';
 }
 
+// A storedOnly lookup (reopening a saved project) is read-only:
+// it must never generate — no idea generation, no photo-tips
+// backfill, no vision re-read — and never claim refresh quota.
+// Missing tips on a legacy set are filled only on a normal open.
+export function shouldFillPhotoTips(params: URLSearchParams, needsTips: boolean): boolean {
+  return needsTips && !isStoredOnlyLookup(params);
+}
+
 export async function acquireDiyGeneration(
   inFlight: DiyInFlightMap,
   key: string,

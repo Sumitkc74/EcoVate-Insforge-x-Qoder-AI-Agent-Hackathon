@@ -13,6 +13,11 @@
  *
  * A failed or pending project can always be retried — each retry
  * gets a fresh code. Only an awarded project is locked.
+ *
+ * Extra evidence photos (up to three gallery photos) can also be
+ * checked one at a time in feedback mode. They are separate from
+ * the main photo: they never earn points, spend no attempt, and
+ * do not change the award flow above.
  */
 
 'use client';
@@ -26,6 +31,33 @@ import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams } from '@/lib/diy-filters';
+import { diyPointsForFactorSaving, estimateUpcycleCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
+import { dhashFromGrayscale } from '@/lib/verify/photo-hash';
+
+// Perceptual hash of the chosen photo, computed here because
+// the browser can decode the image and the server has no
+// declared image decoder (see lib/verify/photo-hash.ts).
+// Advisory duplicate detection only; any failure returns null
+// and the submission proceeds without it.
+async function computePhotoDhash(file: File): Promise<string | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = 9;
+    canvas.height = 8;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0, 9, 8);
+    const { data } = context.getImageData(0, 0, 9, 8);
+    const grayscale: number[] = [];
+    for (let i = 0; i < data.length; i += 4) {
+      grayscale.push(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+    }
+    return dhashFromGrayscale(grayscale);
+  } catch {
+    return null;
+  }
+}
 
 // Loading fallback
 function VerifyLoading() {
@@ -51,7 +83,14 @@ function VerifyContent() {
   const [scanId, setScanId] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
   const [packagingType, setPackagingType] = useState('');
-  const [estimatedCo2Saved, setEstimatedCo2Saved] = useState(0.5);
+  // Factor-based potential saving for this scan, loaded with
+  // the photo tips below. Points come from this basis
+  // (recomputed server-side), never the AI idea's estimate —
+  // the old estimatedCo2Saved URL value is no longer read.
+  // Null until loaded, and null for good when no published
+  // factor covers the material (base points only).
+  const [factorSaving, setFactorSaving] = useState<AvoidedEstimate | null>(null);
+  const [factorSavingLoaded, setFactorSavingLoaded] = useState(false);
   // Photo tips tailored to this project: the DIY agent writes 2–3
   // per idea at scan time ("show the wick, the water reservoir").
   // Ideas from before the tips existed simply have none, and the
@@ -111,10 +150,29 @@ function VerifyContent() {
     codeSeen?: string | null;
     feedbackOnly?: boolean;
     verificationUnavailable?: boolean;
+    outcome?: string;
+    inconclusive?: boolean;
+    failureReason?: string | null;
+    retryGuidance?: string | null;
     saved?: boolean;
     saveError?: string | null;
+    factorSavingKg?: number | null;
+    factorSavingRange?: { low: number; central: number; high: number } | null;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Extra evidence photos: gallery photos checked one at a time in
+  // feedback mode (no points, no attempt spent). Kept apart from
+  // selectedFile so the main award flow is untouched.
+  const extraInputRef = useRef<HTMLInputElement>(null);
+  const [extraPhotos, setExtraPhotos] = useState<{
+    file: File;
+    preview: string;
+    status: 'ready' | 'checking' | 'match' | 'no-match' | 'inconclusive' | 'error';
+    note: string | null;
+  }[]>([]);
+  const [extraConsent, setExtraConsent] = useState(false);
+  const [extraAgeConfirmed, setExtraAgeConfirmed] = useState(false);
+  const [checkingExtras, setCheckingExtras] = useState(false);
 
   // Timed progress messages while a verification runs. The server
   // does the whole check in one round trip, so these are timed, not
@@ -192,8 +250,6 @@ function VerifyContent() {
     setScanId(searchParams.get('scanId') || '');
     setProjectTitle(searchParams.get('projectTitle') || '');
     setPackagingType(searchParams.get('packagingType') || '');
-    const co2 = parseFloat(searchParams.get('estimatedCo2Saved') || '0.5');
-    setEstimatedCo2Saved(co2);
     // Signed-in user for the header menu (name + Sign out dropdown).
     getCurrentIdentity().then((identity) => {
       if (identity) {
@@ -218,7 +274,10 @@ function VerifyContent() {
 
   // Tailored photo tips for this project, from the scan's stored
   // ideas — no AI call, no cap burned. A failed fetch leaves the
-  // generic tips; it is never an error state.
+  // generic tips; it is never an error state. The same response
+  // carries the research figures (material breakdown + assumed
+  // weight), from which the factor-based potential saving and
+  // points preview below are derived.
   useEffect(() => {
     if (!scanId || !projectTitle) return;
     let cancelled = false;
@@ -228,6 +287,13 @@ function VerifyContent() {
         if (cancelled || !response.ok || !result.success) return;
         const found = ((result.diyIdeas || []) as DIYIdea[]).find((d) => d.title === projectTitle);
         if (found) setPhotoTips((found.photo_tips || []).filter((t) => typeof t === 'string' && t.trim() !== ''));
+        setFactorSaving(
+          estimateUpcycleCo2e(
+            result.research?.material_breakdown || [],
+            result.research?.estimated_weight_kg,
+          ),
+        );
+        setFactorSavingLoaded(true);
       })
       .catch(() => {
         // Tips are a nice-to-have; the generic list still shows.
@@ -263,6 +329,10 @@ function VerifyContent() {
     setAgeConfirmed(false);
     setPhotoConsent(false);
     setError(null);
+    extraPhotos.forEach((photo) => URL.revokeObjectURL(photo.preview));
+    setExtraPhotos([]);
+    setExtraConsent(false);
+    setExtraAgeConfirmed(false);
     await fetchChallenge();
     await fetchUsage();
   };
@@ -317,6 +387,94 @@ function VerifyContent() {
     setError(null);
   };
 
+  const handleExtraSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = '';
+    if (files.length === 0) return;
+    if (files.some((file) => !file.type.startsWith('image/'))) {
+      setError('Please select image files');
+      return;
+    }
+    // Three extra photos at most: each check is an AI call, even
+    // though feedback mode spends no verification attempt.
+    const room = 3 - extraPhotos.length;
+    if (room <= 0) return;
+    const added: typeof extraPhotos = [];
+    for (const file of files.slice(0, room)) {
+      const resized = await downscaleImageFile(file);
+      added.push({
+        file: resized,
+        preview: URL.createObjectURL(resized),
+        status: 'ready' as const,
+        note: null,
+      });
+    }
+    setExtraPhotos((prev) => [...prev, ...added].slice(0, 3));
+    // New photos need fresh confirmations, like the main photo.
+    setExtraConsent(false);
+    setExtraAgeConfirmed(false);
+    setError(null);
+  };
+
+  const removeExtraPhoto = (index: number) => {
+    setExtraPhotos((prev) => {
+      const photo = prev[index];
+      if (photo) URL.revokeObjectURL(photo.preview);
+      return prev.filter((_, i) => i !== index);
+    });
+  };
+
+  // Check the extra photos one at a time, in order, each in
+  // feedback mode. A failure on one photo is reported on that
+  // photo and the rest still run.
+  const handleCheckExtras = async () => {
+    if (extraPhotos.length === 0 || checkingExtras) return;
+    setCheckingExtras(true);
+    setError(null);
+    try {
+      const identity = await getCurrentIdentity();
+      if (!identity) throw new Error('Please log in again');
+      for (let i = 0; i < extraPhotos.length; i += 1) {
+        setExtraPhotos((prev) =>
+          prev.map((photo, j) => (j === i ? { ...photo, status: 'checking', note: null } : photo)),
+        );
+        try {
+          const formData = new FormData();
+          formData.append('image', extraPhotos[i].file);
+          formData.append('scanId', scanId);
+          formData.append('projectTitle', projectTitle);
+          formData.append('packagingType', packagingType);
+          formData.append('feedbackOnly', 'true');
+          const response = await authedFetch('/api/verify', { method: 'POST', body: formData });
+          const data = await readApiJson(response);
+          if (!response.ok) throw new Error(data.error || 'Check failed');
+          const status = data.inconclusive
+            ? 'inconclusive'
+            : data.verified
+              ? 'match'
+              : 'no-match';
+          const note =
+            typeof data.confidence === 'number'
+              ? `${Math.floor(data.confidence * 100)}% match confidence. ${data.feedback ?? ''}`.trim()
+              : (data.feedback ?? null);
+          setExtraPhotos((prev) =>
+            prev.map((photo, j) => (j === i ? { ...photo, status, note } : photo)),
+          );
+        } catch (err) {
+          setExtraPhotos((prev) =>
+            prev.map((photo, j) =>
+              j === i ? { ...photo, status: 'error', note: (err as Error).message } : photo,
+            ),
+          );
+        }
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCheckingExtras(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (!selectedFile) {
       setError('Please take a photo of your completed project');
@@ -345,6 +503,8 @@ function VerifyContent() {
       formData.append('packagingType', packagingType);
       if (captureMode === 'points' && challenge) {
         formData.append('challengeToken', challenge.token);
+        const photoHash = await computePhotoDhash(selectedFile);
+        if (photoHash) formData.append('photoHash', photoHash);
       } else {
         formData.append('feedbackOnly', 'true');
       }
@@ -379,11 +539,16 @@ function VerifyContent() {
   if (isComplete && result) {
     // Feedback-only result: a match check, not an award.
     if (result.feedbackOnly) {
+      const inconclusive = result.inconclusive === true;
       return (
         <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 text-center">
-            <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 ${result.verified ? 'bg-green-100' : 'bg-red-100'}`}>
-              {result.verified ? (
+            <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 ${inconclusive ? 'bg-amber-100' : result.verified ? 'bg-green-100' : 'bg-red-100'}`}>
+              {inconclusive ? (
+                <svg className="w-10 h-10 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              ) : result.verified ? (
                 <svg className="w-10 h-10 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
@@ -394,16 +559,18 @@ function VerifyContent() {
               )}
             </div>
             <h1 className="text-2xl font-bold text-gray-900 mb-2">
-              {result.verified ? 'Looks Like a Match' : 'Doesn\u2019t Look Like a Match Yet'}
+              {inconclusive ? 'Inconclusive — Not Clear Yet' : result.verified ? 'Looks Like a Match' : 'Doesn\u2019t Look Like a Match Yet'}
             </h1>
             <p className="text-gray-600 mb-4">{result.feedback}</p>
             <p className="text-sm text-gray-500 mb-6">
-              {result.verified
-                ? `The AI is ${Math.floor(result.confidence * 100)}% confident this shows your project.`
-                : `The AI is ${Math.floor(result.confidence * 100)}% confident this photo does not show your project yet.`}
+              {inconclusive
+                ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — too uncertain to call. ${result.retryGuidance ?? ''}`
+                : result.verified
+                  ? `The AI is ${Math.floor(result.confidence * 100)}% confident this shows your project.`
+                  : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%.`}
             </p>
             <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 mb-6">
-              This was a feedback check only — no points were awarded. To earn points, take a photo with the camera showing your verification code.
+              Feedback only — no points. Use camera + code for points.
             </p>
             {usageLine && (
               <p className="text-sm text-gray-500 mb-6">{usageLine}</p>
@@ -438,15 +605,18 @@ function VerifyContent() {
     // (match + code). A match without the code is a failed attempt,
     // not a pending one; a low-confidence match is pending.
     const codeFailed = result.codeOk === false;
+    const inconclusive = result.inconclusive === true;
     const heading = result.approved
       ? 'Project Verified!'
       : result.verificationUnavailable
         ? 'Verification Pending'
-        : codeFailed
-          ? 'Code Not Verified'
-          : result.verified
-            ? 'Verification Pending'
-            : 'Project Not Verified';
+        : inconclusive
+          ? 'Inconclusive — No Points Yet'
+          : codeFailed
+            ? 'Code Not Verified'
+            : result.verified
+              ? 'Verification Pending'
+              : 'Project Not Verified';
     return (
       <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 flex items-center justify-center p-4">
         <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 text-center">
@@ -467,12 +637,21 @@ function VerifyContent() {
 
               <div className="grid grid-cols-2 gap-4 mb-6">
                 <div className="bg-blue-50 rounded-xl p-4">
-                  <p className="text-2xl font-bold text-blue-600">{estimatedCo2Saved}</p>
-                  <p className="text-xs text-blue-800">kg CO2 saved</p>
+                  {result.factorSavingRange ? (
+                    <>
+                      <p className="text-2xl font-bold text-blue-600">{formatCo2eRange(result.factorSavingRange)}</p>
+                      <p className="text-xs text-blue-800">factor-based estimated saving — project verified</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-2xl font-bold text-blue-600">Base points</p>
+                      <p className="text-xs text-blue-800">no published factor for this material, so no saving figure</p>
+                    </>
+                  )}
                 </div>
                 <div className="bg-amber-50 rounded-xl p-4">
-                  <p className="text-2xl font-bold text-amber-700">{(estimatedCo2Saved * 2.5).toFixed(1)}</p>
-                  <p className="text-xs text-amber-800">L water saved</p>
+                  <p className="text-2xl font-bold text-amber-700">{Math.floor(result.confidence * 100)}%</p>
+                  <p className="text-xs text-amber-800">match confidence</p>
                 </div>
               </div>
             </>
@@ -483,7 +662,7 @@ function VerifyContent() {
                   "0% confident" line (see below). A code failure is
                   a failed attempt, so it gets the red icon even when
                   the project itself matched. */}
-              {!codeFailed && (result.verified || result.verificationUnavailable) ? (
+              {inconclusive || (!codeFailed && (result.verified || result.verificationUnavailable)) ? (
                 <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-6">
                   <svg className="w-10 h-10 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -509,11 +688,15 @@ function VerifyContent() {
                   at all — never show "0% confident". A code failure
                   is explained by the feedback above, not a
                   confidence line. */}
-              {!result.verificationUnavailable && !codeFailed && (
+              {!result.verificationUnavailable && (
                 <p className="text-sm text-gray-500 mb-6">
-                  {result.verified
-                    ? `The AI thinks this may be complete, but is only ${Math.floor(result.confidence * 100)}% confident — 85%+ is needed for automatic approval.`
-                    : `The AI is ${Math.floor(result.confidence * 100)}% confident this photo does not show a completed project yet.`}
+                  {inconclusive
+                    ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — 85%+ with the correct code is needed for points. ${result.retryGuidance ?? ''}`
+                    : codeFailed
+                      ? `Project match confidence: ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`
+                      : result.verified
+                        ? `The AI thinks this may be complete, but is only ${Math.floor(result.confidence * 100)}% confident — 85%+ is needed for automatic approval.`
+                        : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`}
                 </p>
               )}
             </>
@@ -603,7 +786,13 @@ function VerifyContent() {
         {/* Project Info */}
         <div className="bg-white rounded-2xl shadow-lg p-4 mb-4">
           <h1 className="font-semibold text-gray-900 mb-1">{projectTitle}</h1>
-          <p className="text-sm text-gray-500">Estimated CO2 savings: {estimatedCo2Saved} kg</p>
+          <p className="text-sm text-gray-500">
+            {factorSaving
+              ? `Potential saving if verified: ${formatCo2eRange(factorSaving)} — from published factors for this item, worth ${diyPointsForFactorSaving(factorSaving.central)} points. The AI idea\u2019s own estimate is not used for points.`
+              : factorSavingLoaded
+                ? `No published factor covers this material, so no saving figure — verification earns the base ${diyPointsForFactorSaving(null)} points. The AI idea\u2019s own estimate is not used for points.`
+                : 'Points come from published emission factors for this item, not the AI idea\u2019s estimate.'}
+          </p>
         </div>
 
         {/* What is left before this submit — a camera photo for
@@ -764,9 +953,9 @@ function VerifyContent() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
                 </svg>
               </div>
-              <h3 className="font-semibold text-gray-900 mb-2">Show Your Finished Project</h3>
+              <h2 className="font-semibold text-gray-900 mb-2">Show Your Finished Project</h2>
               <p className="text-gray-600 text-sm mb-4">
-                Take a clear photo with the camera — with your code on paper beside the project — to earn points. Or upload a gallery photo to check the match for feedback only.
+                Camera + code earns points. Gallery is feedback only.
               </p>
               <button
                 onClick={() => setCameraOpen(true)}
@@ -793,6 +982,114 @@ function VerifyContent() {
               />
             </div>
           )}
+        </div>
+
+        {/* Extra evidence photos: optional gallery photos checked
+            one at a time for feedback only. They do not earn
+            points, spend no verification, and do not change the
+            main photo above. */}
+        <div className="bg-white rounded-2xl shadow-lg p-4 mt-6">
+          <h2 className="font-semibold text-gray-900 mb-1">Extra photos (optional)</h2>
+          <p className="text-sm text-gray-500 mb-3">
+            Add up to 3 more photos, such as a close-up. Each is checked for feedback only —
+            no points, and your main photo is unchanged.
+          </p>
+          {extraPhotos.length > 0 && (
+            <div className="space-y-3 mb-3">
+              {extraPhotos.map((photo, i) => (
+                <div key={photo.preview} className="flex items-start gap-3">
+                  <img
+                    src={photo.preview}
+                    alt={`Extra photo ${i + 1}`}
+                    className="w-16 h-16 rounded-xl object-cover shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-900">
+                      {photo.status === 'ready' && 'Ready to check'}
+                      {photo.status === 'checking' && 'Checking\u2026'}
+                      {photo.status === 'match' && 'Looks like a match'}
+                      {photo.status === 'no-match' && 'Doesn\u2019t look like a match yet'}
+                      {photo.status === 'inconclusive' && 'Inconclusive \u2014 not clear yet'}
+                      {photo.status === 'error' && 'Check failed'}
+                    </p>
+                    {photo.note && <p className="text-sm text-gray-500">{photo.note}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeExtraPhoto(i)}
+                    disabled={checkingExtras}
+                    className="text-sm font-medium text-red-600 hover:text-red-700 disabled:opacity-50 shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {extraPhotos.length > 0 && (
+            <div className="space-y-2 border border-gray-200 rounded-xl p-3 mb-3">
+              <p className="text-sm font-semibold text-gray-900">Before you upload</p>
+              {isGuest !== false && (
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={extraAgeConfirmed}
+                    onChange={(e) => setExtraAgeConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-green-700"
+                  />
+                  <span>I confirm I am 18 or older.</span>
+                </label>
+              )}
+              <label className="flex items-start gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={extraConsent}
+                  onChange={(e) => setExtraConsent(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-green-700"
+                />
+                <span>
+                  I understand these photos will be sent to Google Gemini and Groq to check
+                  whether they show my finished project. Please avoid photos showing people,
+                  personal information, or the inside of your home.
+                </span>
+              </label>
+            </div>
+          )}
+          <div className="space-y-2">
+            {extraPhotos.length < 3 && (
+              <button
+                type="button"
+                onClick={() => extraInputRef.current?.click()}
+                disabled={checkingExtras || isVerifying}
+                className="w-full bg-white border-2 border-gray-200 hover:border-green-400 text-gray-700 font-semibold py-3 px-4 rounded-xl transition-all duration-200 disabled:opacity-50"
+              >
+                Add extra photos
+              </button>
+            )}
+            {extraPhotos.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleCheckExtras()}
+                disabled={
+                  checkingExtras ||
+                  isVerifying ||
+                  !extraConsent ||
+                  (isGuest !== false && !extraAgeConfirmed)
+                }
+                className="w-full bg-gradient-to-r from-green-700 to-emerald-700 hover:from-green-700 hover:to-emerald-800 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200 disabled:opacity-50"
+              >
+                {checkingExtras ? 'Checking photos one at a time\u2026' : 'Check extra photos'}
+              </button>
+            )}
+          </div>
+          <input
+            ref={extraInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={(e) => void handleExtraSelect(e)}
+            className="hidden"
+          />
         </div>
 
         {/* Do it later / pick a different idea. The choice is already
@@ -823,7 +1120,7 @@ function VerifyContent() {
 
         {/* Tips */}
         <div className="mt-6 bg-blue-50 rounded-xl p-4">
-          <h4 className="font-semibold text-blue-900 mb-2">Tips for verification:</h4>
+          <h3 className="font-semibold text-blue-900 mb-2">Tips for verification:</h3>
           {photoTips.length > 0 && (
             <>
               <p className="text-sm font-medium text-blue-900 mb-1">For this project, make sure the photo shows:</p>

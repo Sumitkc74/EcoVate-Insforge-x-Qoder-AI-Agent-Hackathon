@@ -1,3 +1,4 @@
+import { recordAiMetric } from '@/lib/alerts';
 /**
  * POST /api/scan
  * 
@@ -15,6 +16,7 @@ import { runResearchAgent } from '@/lib/agents/research-agent';
 import { serverDb } from '@/lib/data/supabase';
 import { uploadImage, imageUrlForDisplay } from '@/lib/data/storage';
 import { checkDetailsAgainstPhoto, DETAIL_MISMATCH_CONFIDENCE } from '@/lib/vision/detail-check';
+import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { acquireLock } from '@/lib/inflight-lock';
 import {
   assertServiceKey,
@@ -175,8 +177,27 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     const MAX_SCAN_IMAGE_CHARS = 3_000_000;
     if (base64Image.length > MAX_SCAN_IMAGE_CHARS) {
       return NextResponse.json(
-        { error: 'That photo is too large. Please take a smaller photo and try again.' },
+        { error: 'Photo too large. Use a smaller photo.' },
         { status: 413 },
+      );
+    }
+
+    // Strip EXIF/metadata before the photo reaches any AI
+    // provider (vision coordinator, detail recheck) or storage:
+    // GPS/device data in the original must not leave for
+    // Gemini/Groq. Fail closed — an image that cannot be
+    // stripped (unsupported type, corrupt container) is
+    // rejected here rather than sent unstripped. The dedupe
+    // hash below stays on the submitted bytes so re-scanning
+    // the identical photo still dedupes. Caveat: the EXIF
+    // orientation tag goes with the metadata and pixels are
+    // not rotated, so a small photo that relied on it can be
+    // read rotated (see lib/image-metadata.ts).
+    const sanitizedImage = sanitizeImageDataUrl(base64Image);
+    if (!sanitizedImage) {
+      return NextResponse.json(
+        { error: 'Photo could not be read. Use a JPEG, PNG or WebP photo.' },
+        { status: 400 },
       );
     }
 
@@ -368,15 +389,15 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     }
     console.log('Starting Coordinator Agent...');
     const scanStartedAt = Date.now();
-    const coordinatorPromise = runCoordinatorAgent(base64Image, manual, deadlineMs, (step) => sendStep(step)).then((r) => {
-      console.log('ai_metric', JSON.stringify({ route: 'scan', latencyMs: Date.now() - scanStartedAt, outcome: r.success ? 'ok' : 'error', source: r.data?.scan_source ?? null }));
+    const coordinatorPromise = runCoordinatorAgent(sanitizedImage, manual, deadlineMs, (step) => sendStep(step)).then((r) => {
+      recordAiMetric('scan', r.success ? 'ok' : 'error', { latencyMs: Date.now() - scanStartedAt, source: r.data?.scan_source ?? null });
       return r;
     });
-    const uploadPromise = uploadScanImage(base64Image, userId);
+    const uploadPromise = uploadScanImage(sanitizedImage, userId);
     const profilePromise = ensureUserProfile(user);
     const detailPromise: Promise<Awaited<ReturnType<typeof checkDetailsAgainstPhoto>> | null> =
       manual.product_name && manual.packaging_type
-        ? checkDetailsAgainstPhoto(base64Image, {
+        ? checkDetailsAgainstPhoto(sanitizedImage, {
             productName: manual.product_name,
             packagingType: manual.packaging_type,
             materials: manualMaterials,
@@ -408,14 +429,14 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         return { status: 422, body: {
           success: false,
           mismatch: true,
-          error: `This photo doesn't look like a ${manual.packaging_type} (${manual.product_name}). The AI sees: ${check.observed || 'something else'}. Correct the details below, or take another photo from a different angle.`,
+          error: `AI identified it as ${check.observed || 'something else'}, not ${manual.product_name} (${manual.packaging_type}) — edit the details or retake the photo.`,
           observed: check.observed,
           reason: check.reason,
           confidence: check.confidence,
         } };
       }
       if (!check.matches) {
-        detailWarning = `The AI wasn't sure your details match the photo (it sees: ${check.observed || 'something else'}). Double-check the product name and packaging type.`;
+        detailWarning = `AI identified it as ${check.observed || 'something else'} — check the name and packaging.`;
       }
     }
 
@@ -425,7 +446,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     const visionFallback = coordinatorResult.errors.some((e) =>
       e.includes('using on-device results'),
     )
-      ? 'AI vision was unavailable for this scan, so it was built from the on-device reading instead. Double-check the details.'
+      ? 'AI vision unavailable — on-device reading used. Check details.'
       : null;
 
     if (!coordinatorResult.success && !coordinatorResult.data) {

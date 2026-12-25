@@ -1,3 +1,4 @@
+import { recordAiMetric } from '@/lib/alerts';
 /**
  * POST /api/verify
  *
@@ -9,11 +10,17 @@
  * project. The server decides the award from two separate results:
  * the project match and the visible evidence (the code). A visual
  * match alone earns nothing, and the model's guess about whether an
- * image is AI-generated is never an award input.
+ * image is AI-generated is never an award input. Points are
+ * factor-based (scan materials + assumed weight x published
+ * avoided-vs-landfill factors, base 10 + 20/kg capped at 1 kg);
+ * the AI idea's own CO2 estimate never drives them.
  *
  * Feedback mode (feedbackOnly=true): a gallery upload shows whether
  * a photo matches the selected project. No points, no History row,
- * no attempt spent — the match check only.
+ * and no points-verification attempt spent — but it still burns AI
+ * quota, so it claims its own capped attempt kind
+ * ('verify_feedback': 30/day signed in, 10/day guests, plus the
+ * shared guest pool, global budget and velocity limit).
  *
  * A failed or pending project can always be retried: each attempt
  * requests a fresh code. Only an awarded project is locked (409).
@@ -42,6 +49,15 @@ import { validateChallengeToken, normalizeCode } from '@/lib/verify/verify-chall
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
+import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
+import { withVerifyOutcome } from '@/lib/verify/outcome-store';
+import { formatPhotoHashes, isDuplicatePhoto, isValidDhash, parsePhotoHashes } from '@/lib/verify/photo-hash';
+import { serverDhash } from '@/lib/verify/server-photo-hash';
+import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
+import { diyPointsForScan } from '@/lib/emission-factors';
+import { correctionFromScanRow } from '@/lib/scan-corrections';
+import { createHash } from 'node:crypto';
+import { warnMissingMigration } from '@/lib/migration-status';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -52,7 +68,13 @@ async function downloadScanPhoto(scanImageUrl: string | null): Promise<string | 
     const { data: blob, error: dlError } = await serverStorage.from('user-uploads').download(key);
     if (dlError || !blob) return null;
     const contentType = blob.type || 'image/jpeg';
-    return `data:${contentType};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
+    // Stored scan photos were stripped at upload, but legacy
+    // rows may predate that: sanitize before the AI sees it,
+    // and drop the comparison photo entirely if it cannot be
+    // stripped (the check is optional; leaking EXIF is not).
+    return sanitizeImageDataUrl(
+      `data:${contentType};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`,
+    );
   } catch (err) {
     console.error('Scan photo download failed, skipping scan-match check:', err);
     return null;
@@ -136,7 +158,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const MAX_VERIFY_IMAGE_BYTES = 4 * 1024 * 1024;
     if (imageFile.size > MAX_VERIFY_IMAGE_BYTES) {
       return NextResponse.json(
-        { error: 'That photo is too large (max 4 MB). Please take a smaller photo and try again.' },
+        { error: 'Photo too large (max 4 MB). Use a smaller photo.' },
         { status: 413 },
       );
     }
@@ -148,7 +170,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // /api/actions already refuses temp ids the same way.
     if (typeof scanId === 'string' && scanId.startsWith('temp_')) {
       return NextResponse.json(
-        { error: 'This scan was not saved, so it cannot be verified. Please scan again.' },
+        { error: 'Scan not saved. Scan again.' },
         { status: 400 },
       );
     }
@@ -178,14 +200,29 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // field is simply undefined and the check is skipped.)
     if ((scan as { scan_error?: string | null }).scan_error) {
       return NextResponse.json(
-        { error: 'This scan failed, so it cannot be verified. Retry the scan from your History first.' },
+        { error: 'Scan failed. Retry it from History first.' },
         { status: 400 },
       );
     }
 
-    // Convert image to base64 for AI processing
+    // Convert image to base64 for AI processing, stripped of
+    // EXIF/metadata first: GPS/device data must not reach
+    // Gemini/Groq. Fail closed — an image that cannot be
+    // stripped (unsupported type, corrupt container) is
+    // rejected rather than sent unstripped. The exact-bytes
+    // SHA-256 below stays on the submitted bytes. Caveat: the
+    // EXIF orientation survives as a minimal orientation-only
+    // block (see lib/image-metadata.ts); the dHash below reads
+    // orientation from the original bytes either way.
     const bytes = await imageFile.arrayBuffer();
-    const base64Image = `data:${imageFile.type};base64,${Buffer.from(bytes).toString('base64')}`;
+    const sanitized = sanitizeImageBytes(new Uint8Array(bytes));
+    if (!sanitized) {
+      return NextResponse.json(
+        { error: 'Photo could not be read. Use a JPEG, PNG or WebP photo.' },
+        { status: 400 },
+      );
+    }
+    const base64Image = `data:${sanitized.type};base64,${Buffer.from(sanitized.bytes).toString('base64')}`;
 
     // The original scan photo, for the match check: the model sees
     // both the finished project and the packaging it was supposedly
@@ -196,8 +233,45 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const scanPhoto = await downloadScanPhoto((scan as { image_url?: string | null }).image_url ?? null);
 
     // --- Feedback mode: match check only. No points, no History
-    // row, no attempt spent, no code needed. ---
+    // row, no code needed — but the AI call is quota-claimed
+    // under its own kind, so feedback cannot be scripted into
+    // unlimited Gemini/Groq calls and never spends a
+    // points-verification attempt. ---
     if (feedbackOnly) {
+      const feedbackCap = isAnonymous ? 10 : 30;
+      const feedbackCapMessage = isAnonymous
+        ? 'Daily feedback-check limit reached (10 for guest accounts). Sign in with Google for 30 a day.'
+        : 'Daily feedback-check limit reached (30). Try again tomorrow.';
+      if (await overAttemptCap(userId, 'verify_feedback', null, null, feedbackCap)) {
+        return NextResponse.json({ success: false, error: feedbackCapMessage }, { status: 429 });
+      }
+      if (isAnonymous && (await guestPoolUsed()) >= GUEST_DAILY_POOL) {
+        return NextResponse.json(
+          { success: false, error: await guestPoolMessage() },
+          { status: 429 },
+        );
+      }
+      if (await aiVelocityExceeded(userId)) {
+        return NextResponse.json({ success: false, error: AI_VELOCITY_MESSAGE }, { status: 429 });
+      }
+      const feedbackClaim = await claimAttemptWithId(
+        userId, 'verify_feedback', null, null, feedbackCap, isAnonymous,
+      );
+      if (feedbackClaim.overCap) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: feedbackClaim.reason === 'global'
+              ? GLOBAL_AI_MESSAGE
+              : feedbackClaim.reason === 'pool'
+                ? await guestPoolMessage()
+                : feedbackClaim.reason === 'velocity'
+                  ? AI_VELOCITY_MESSAGE
+                  : feedbackCapMessage,
+          },
+          { status: 429 },
+        );
+      }
       const verdict = await runMatchCheck(base64Image, packagingType, projectTitle, scanPhoto);
       if (!verdict) {
         return NextResponse.json({
@@ -205,16 +279,21 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
           feedbackOnly: true,
           verified: false,
           confidence: 0,
-          feedback: 'Automatic checking is unavailable right now. Please try again later.',
+          feedback: 'Checking unavailable. Try later.',
           verificationUnavailable: true,
         });
       }
+      const matchOutcome = classifyMatchOnly(verdict.verified, verdict.confidence);
       return NextResponse.json({
         success: true,
         feedbackOnly: true,
         verified: verdict.verified,
         confidence: verdict.confidence,
         feedback: verdict.feedback,
+        outcome: matchOutcome.outcome,
+        inconclusive: matchOutcome.outcome === 'inconclusive',
+        failureReason: matchOutcome.failureReason,
+        retryGuidance: matchOutcome.retryGuidance,
       });
     }
 
@@ -234,7 +313,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       .single();
     if (completedAction) {
       return NextResponse.json(
-        { error: 'This project is already verified and its points have been awarded. It cannot be verified again.' },
+        { error: 'Already verified. Points awarded.' },
         { status: 409 },
       );
     }
@@ -245,41 +324,140 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const challenge = await validateChallengeToken(challengeToken as string, scanId);
     if (!challenge.ok) {
       return NextResponse.json(
-        { error: 'That code is not valid for this project. Please get a fresh code and try again.' },
+        { error: 'Invalid code. Get a fresh code and retry.' },
         { status: 400 },
       );
     }
     const issuedCode = challenge.code;
 
-    // Points come from the chosen DIY idea, never the client: the
-    // client value used to be trusted as a fallback, so any scan
-    // with no saved choice — and every fake scan — could mint up
-    // to 110 pts by passing estimatedCo2Saved=5. A saved choice is
-    // required: the results page saves it before navigating here,
-    // and History resumes from the saved row.
-    const { data: selectedAction } = await serverDb
+    // Points are factor-based, never the AI idea's estimate and
+    // never the client: the saving term is recomputed here from
+    // the scan's stored materials, the assumed weight for its
+    // packaging type, and the published avoided-vs-landfill
+    // factors (lib/emission-factors.ts) — the same basis as the
+    // Impact tab's recycling potential. The AI number used to
+    // drive points (10 + CO2 x 20, up to 110 pts), so the model
+    // that invented the idea also set its reward. A saved choice
+    // is still required: the results page saves it before
+    // navigating here, and History resumes from the saved row.
+    // Its stored estimated_co2_saved is display only now and is
+    // not read here, so old rows carrying an AI number earn
+    // exactly what the factors say.
+    let { data: selectedAction } = await serverDb
       .from('user_actions')
-      .select('estimated_co2_saved')
+      .select('id, packaging_type')
       .eq('user_id', userId)
       .eq('scan_id', scanId)
       .eq('action_type', 'diy_selected')
       .order('created_at', { ascending: false })
       .limit(1)
       .single();
-    if (!selectedAction || typeof (selectedAction as { estimated_co2_saved?: unknown }).estimated_co2_saved !== 'number') {
+    if (!selectedAction) {
+      // packaging_type may not exist yet (one-time SQL): retry
+      // without it before concluding there is no saved choice.
+      ({ data: selectedAction } = await serverDb
+        .from('user_actions')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .eq('action_type', 'diy_selected')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single());
+    }
+    if (!selectedAction) {
       return NextResponse.json(
-        { error: 'Choose a DIY idea for this scan first, then verify it. Go back to the scan results to pick one.' },
+        { error: 'Choose a DIY idea first.' },
         { status: 400 },
       );
     }
-    let estimatedCo2Saved = (selectedAction as { estimated_co2_saved: number }).estimated_co2_saved;
-    // Clamp: the diy_selected row is written by /api/actions from a
-    // client-supplied number, so trusting it unclamped re-opens the
-    // minting hole the fallback clamp closed (a row with 10,000 kg
-    // would score 10 + 10,000 x 20). A single DIY idea saves well
-    // under 5 kg; anything above that is a bad input, not a better
-    // project.
-    estimatedCo2Saved = Math.min(Math.max(estimatedCo2Saved, 0), 5);
+    // Packaging type from server rows first — the scan row,
+    // then the 'scanned' action the scan route wrote, then the
+    // saved choice — never the verify form, which the client
+    // controls. Its only effect is the assumed weight, and the
+    // points cap bounds the worst case either way.
+    let serverPackagingType = (scan as { packaging_type?: string | null }).packaging_type || null;
+    if (!serverPackagingType) {
+      const { data: scannedAction } = await serverDb
+        .from('user_actions')
+        .select('packaging_type')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .eq('action_type', 'scanned')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+      serverPackagingType =
+        (scannedAction as { packaging_type?: string | null } | null)?.packaging_type || null;
+    }
+    if (!serverPackagingType) {
+      serverPackagingType =
+        (selectedAction as { packaging_type?: string | null }).packaging_type || null;
+    }
+    // No factor or no weight basis: saving is null and an
+    // approved project earns the base 10 points only. Points
+    // already awarded under the old AI basis are untouched —
+    // this only prices new approvals.
+    const factorBasis = diyPointsForScan(
+      (scan as { materials?: string[] | null }).materials,
+      serverPackagingType,
+      correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
+    );
+
+    // Duplicate-photo guard: one awarded photo cannot earn
+    // points again on another scan. Exact bytes are hashed
+    // server-side, and so is the perceptual dHash (pure-JS
+    // JPEG/PNG decode — see lib/verify/server-photo-hash.ts);
+    // the browser-computed hash is only a fallback for what
+    // the server cannot decode (WebP), where it stays
+    // advisory. Only
+    // diy_completed rows are compared, so retrying the same
+    // project after a failed or inconclusive attempt is never
+    // blocked. Checked before the cap and AI work, like the
+    // already-verified 409 above, so it burns no attempt. Every
+    // awarded row is compared, paged 500 at a time with an early
+    // exit on a match — the old newest-200 window let a photo
+    // older than 200 awards earn points again. Until the
+    // verify_photo_hash column exists the first page errors, the
+    // check is skipped, and a migration warning is logged (not
+    // silent); the DB unique index in docs/security-privacy.sql
+    // backstops exact-hash races once it runs.
+    const photoHashes = {
+      dhash:
+        serverDhash(new Uint8Array(bytes)) ??
+        (isValidDhash(formData.get('photoHash')) ? (formData.get('photoHash') as string) : null),
+      sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
+    };
+    const DUPLICATE_PAGE = 500;
+    let duplicate = false;
+    for (let from = 0; !duplicate; from += DUPLICATE_PAGE) {
+      const { data: awardedRows, error: awardedError } = await serverDb
+        .from('user_actions')
+        .select('verify_photo_hash')
+        .eq('user_id', userId)
+        .eq('action_type', 'diy_completed')
+        .not('verify_photo_hash', 'is', null)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + DUPLICATE_PAGE - 1);
+      if (awardedError || !Array.isArray(awardedRows)) {
+        warnMissingMigration(
+          'user_actions.verify_photo_hash',
+          `duplicate-photo check skipped (${awardedError?.message || 'no rows returned'}); run docs/security-privacy.sql`,
+        );
+        break;
+      }
+      duplicate = awardedRows.some((row) =>
+        isDuplicatePhoto(photoHashes, parsePhotoHashes((row as { verify_photo_hash?: unknown }).verify_photo_hash)),
+      );
+      if (awardedRows.length < DUPLICATE_PAGE) break;
+    }
+    if (duplicate) {
+      return NextResponse.json(
+        { error: 'This photo looks like a project you already earned points for. Photograph a new project with its fresh code.' },
+        { status: 409 },
+      );
+    }
 
     // Debug logging
     console.log('Verify request:', {
@@ -287,7 +465,8 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       scanId,
       projectTitle,
       packagingType,
-      estimatedCo2Saved
+      factorSavingKg: factorBasis.saving?.central ?? null,
+      pointsIfApproved: factorBasis.points,
     });
 
     // Daily cap on verifications: 30/day signed in, 2/day anonymous.
@@ -375,7 +554,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         codeVisible: false,
         physicalScene: true,
         physicalSceneConfidence: 0,
-        feedback: 'Automatic verification is unavailable right now, so your project is saved as pending. You can check it in History.',
+        feedback: 'Verification unavailable. Project saved as pending.',
       };
     }
 
@@ -394,29 +573,38 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const codeOk = verdict.codeVisible
       && verdict.codeSeen !== null
       && normalizeCode(verdict.codeSeen) === normalizeCode(issuedCode);
-    const nonPhysical = !verdict.physicalScene && verdict.physicalSceneConfidence >= 0.85;
-    const isApproved = verdict.projectMatch && verdict.projectMatchConfidence >= 0.85 && codeOk && !nonPhysical;
-
-    // If the evidence is unclear, say so plainly and ask for a
-    // clearer capture — that is a failed attempt, not a verdict on
-    // the project, and the user retries with a fresh code.
-    const feedback = verificationUnavailable
+    // One classifier decides approved / inconclusive / failed /
+    // unavailable (see lib/verify/verify-outcome.ts). The award
+    // criteria are unchanged — strong match, code read back, no
+    // confident non-physical verdict — but uncertain evidence
+    // (match confidence 0.5–0.85, code fine or not) is now an
+    // explicit inconclusive outcome with retry guidance, stored
+    // as diy_pending and earning no points, instead of being
+    // split between pending and failed by the code result.
+    const classification = classifyVerifyOutcome({
+      projectMatch: verdict.projectMatch,
+      projectMatchConfidence: verdict.projectMatchConfidence,
+      codeVisible: verdict.codeVisible,
+      codeOk,
+      physicalScene: verdict.physicalScene,
+      physicalSceneConfidence: verdict.physicalSceneConfidence,
+      verificationUnavailable,
+    });
+    const isApproved = classification.isApproved;
+    // The stored/shown feedback leads with the plain reason and
+    // keeps the model's own explanation after it, so History
+    // shows both why it did not pass and what the model saw.
+    const feedback = verificationUnavailable || classification.outcome === 'approved'
       ? verdict.feedback
-      : nonPhysical
-        ? 'This doesn\u2019t look like a photo of a real project. Take a camera photo of your finished project with the code on paper beside it.'
-        : !verdict.codeVisible
-        ? 'We couldn\u2019t read the code in the photo. Make sure the code is written clearly on paper next to your project, then take a clearer photo with the camera.'
-        : !codeOk
-          ? 'The code in the photo doesn\u2019t match the one shown for this attempt. Please get a fresh code and try again.'
-          : verdict.feedback;
-    const actionType = verificationUnavailable
-      ? 'diy_pending'
-      : isApproved
-        ? 'diy_completed'
-        : verdict.projectMatch && verdict.projectMatchConfidence < 0.85 ? 'diy_pending' : 'diy_failed';
+      : classification.failureReason
+        ? `${classification.failureReason} ${verdict.feedback}`
+        : verdict.feedback;
+    const actionType = classification.actionType;
 
-    // Calculate impact score (0 for pending / failed)
-    const impactScore = isApproved ? Math.round(10 + (estimatedCo2Saved * 20)) : 0;
+    // Impact score (0 for pending / failed): base 10 plus
+    // 20 per kg of factor-based central saving, saving counted
+    // up to the 1 kg cap — see diyPointsForFactorSaving.
+    const impactScore = isApproved ? factorBasis.points : 0;
 
     // Log the verdict numbers server-side, and save them on the row
     // when the columns exist, so a later review can answer what the
@@ -456,12 +644,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         .single();
       if (alreadyCompleted) {
         return NextResponse.json(
-          { error: 'This project is already verified and its points have been awarded. It cannot be verified again.' },
+          { error: 'Already verified. Points awarded.' },
           { status: 409 },
         );
       }
     }
-    console.log('ai_metric', JSON.stringify({ route: 'verify', outcome: actionType, unavailable: verificationUnavailable }));
+    recordAiMetric('verify', actionType, { unavailable: verificationUnavailable });
+    let duplicateRace = false;
     let saved = true;
     let saveError: string | null = null;
     try {
@@ -494,15 +683,53 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         verify_code_seen: verdict.codeSeen,
         verify_code_ok: codeOk,
       };
-      const attempts: Array<Record<string, unknown>> = [withVerdict, withFeedback, baseAction];
-      let insertError: { message?: string } | null = null;
+      // The photo hashes ride the top tier only: until the
+      // verify_photo_hash column exists (see photo-hash.ts) that
+      // insert fails on the missing column and the tiers below
+      // save exactly as before.
+      const withPhotoHash = {
+        ...withVerdict,
+        verify_photo_hash: formatPhotoHashes(photoHashes),
+        // The factor-based central saving the points came from,
+        // so History can show the basis. Top tier only: if the
+        // column is missing the tiers below save as before, and
+        // impact_score remains the record of the award.
+        ...(factorBasis.saving
+          ? { estimated_co2_saved: Math.round(factorBasis.saving.central * 10000) / 10000 }
+          : {}),
+      };
+      // Precise outcome + reason (approved/inconclusive/failed/
+      // unavailable) ride a new top tier: until verify_outcome /
+      // verify_reason exist (docs/ops-persistence.sql) that insert
+      // fails on the missing column and withPhotoHash saves as
+      // before. action_type alone cannot tell inconclusive from
+      // unavailable — both are diy_pending.
+      const withOutcome = withVerifyOutcome(withPhotoHash, classification);
+      const attempts: Array<Record<string, unknown>> = [withOutcome, withPhotoHash, withVerdict, withFeedback, baseAction];
+      let insertError: { message?: string; code?: string } | null = null;
       for (const row of attempts) {
         insertError = (await serverDb.from('user_actions').insert([row])).error;
         if (!insertError) break;
+        // A unique-index hit (one completed row per user+scan, or
+        // one awarded row per user+photo-hash once
+        // docs/security-privacy.sql runs) means a concurrent or
+        // repeated submission already awarded this — answer 409
+        // below instead of a generic save failure. Never fall
+        // through to a lower tier: that would insert the very
+        // duplicate the index just refused.
+        if (insertError.code === '23505' || /duplicate key|unique constraint/i.test(insertError.message || '')) {
+          duplicateRace = true;
+          break;
+        }
         // Only fall back a tier when the failure is a missing
         // column; any other error (constraint, RLS, network) stops
-        // here so a real problem is reported, not hidden.
+        // here so a real problem is reported, not hidden. A
+        // missing-column tier drop is a missing migration: warn.
         if (!/column/i.test(insertError.message || '')) break;
+        warnMissingMigration(
+          'user_actions.verify_columns',
+          `verify insert fell back a tier (${insertError.message}); run docs/ops-persistence.sql and docs/security-privacy.sql`,
+        );
       }
       if (insertError) {
         saved = false;
@@ -513,6 +740,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       saved = false;
       saveError = 'Your project could not be saved to History. Please try again.';
       console.error('Failed to save action:', dbErr);
+    }
+
+    if (duplicateRace) {
+      return NextResponse.json(
+        { error: 'Already verified. Points awarded.' },
+        { status: 409 },
+      );
     }
 
     // No score column is updated here: scores are derived from the
@@ -530,11 +764,27 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       verified: verdict.projectMatch,
       confidence: verdict.projectMatchConfidence,
       approved: isApproved,
+      outcome: classification.outcome,
+      inconclusive: classification.outcome === 'inconclusive',
+      failureReason: classification.failureReason,
+      retryGuidance: classification.retryGuidance,
       codeOk,
       codeSeen: verdict.codeSeen,
       feedback,
       verificationUnavailable,
       impactScore,
+      // The points basis, so the result page shows the
+      // factor-derived saving (range) instead of the AI idea's
+      // estimate. Null range = no published factor covered the
+      // scan; an approval then earned the base 10 only.
+      factorSavingKg: factorBasis.saving?.central ?? null,
+      factorSavingRange: factorBasis.saving
+        ? {
+            low: factorBasis.saving.low,
+            central: factorBasis.saving.central,
+            high: factorBasis.saving.high,
+          }
+        : null,
       // Sign the photo URL for the response: uploadImage returns the
       // unsigned proxy URL, which the proxy 404s even for the owner.
       // The row above keeps the unsigned URL — History signs it at

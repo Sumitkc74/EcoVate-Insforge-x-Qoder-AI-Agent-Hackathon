@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
     const guest = guestToken ? await validateAnonToken(guestToken) : null;
     if (!guest) {
       return NextResponse.json(
-        { error: 'Guest session not found. Your guest history stays on the guest account.' },
+        { error: 'Guest session not found.' },
         { status: 400 },
       );
     }
