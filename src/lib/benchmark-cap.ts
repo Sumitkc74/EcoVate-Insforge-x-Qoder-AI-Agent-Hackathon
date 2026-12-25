@@ -14,7 +14,23 @@
  * instance (per-instance only, like the other in-memory guards).
  */
 
-export const BENCHMARK_DAILY_CAP = 40;
+export const BENCHMARK_DAILY_CAP_DEFAULT = 40;
+
+/**
+ * Owner may temporarily raise the cap for one larger run via
+ * BENCHMARK_DAILY_CAP env (e.g. 340 for a 300-image run plus
+ * the day's earlier claims), then remove it to restore 40.
+ * Invalid values fall back to the default; clamped 1..1000.
+ */
+export function parseBenchmarkDailyCap(raw: string | undefined): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return BENCHMARK_DAILY_CAP_DEFAULT;
+  return Math.min(1000, Math.floor(n));
+}
+
+export const BENCHMARK_DAILY_CAP = parseBenchmarkDailyCap(
+  process.env.BENCHMARK_DAILY_CAP,
+);
 export const BENCHMARK_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Count after a claim row lands: over the cap means reject. */

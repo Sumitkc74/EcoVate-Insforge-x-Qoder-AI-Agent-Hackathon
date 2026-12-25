@@ -5,7 +5,8 @@
 //
 // DRY RUN BY DEFAULT: prints the plan and makes no calls.
 // Live run (spends deployment AI quota; the route hard-caps
-// 40 calls/day, exactly 20 fixtures x 2 providers):
+// 40 calls/day default; owner may raise BENCHMARK_DAILY_CAP env
+// temporarily for a larger run, then remove it to restore 40):
 //   ECOVATE_BACKUP_TOKEN=... \
 //   ECOVATE_BENCHMARK_CONFIRM=spend \
 //     node scripts/run-deployed-benchmark.mjs --live
@@ -36,7 +37,7 @@ const fixturesPath = opt('--fixtures', 'eval/fixtures-trashnet.jsonl');
 const outDir = opt('--out-dir', 'eval');
 const baseUrl = (opt('--base-url', process.env.ECOVATE_BASE_URL || 'https://ecovate.sumitkc74.com.np')).replace(/\/$/, '');
 const limitRaw = Number(opt('--limit', '20'));
-const limit = Number.isFinite(limitRaw) ? Math.min(20, Math.max(1, Math.floor(limitRaw))) : 20;
+const limit = Number.isFinite(limitRaw) ? Math.min(300, Math.max(1, Math.floor(limitRaw))) : 20;
 const paceRaw = Number(opt('--pace-ms', '6500'));
 const paceMs = Number.isFinite(paceRaw) ? Math.min(60000, Math.max(0, Math.floor(paceRaw))) : 6500;
 const providers = opt('--providers', 'gemini,groq')

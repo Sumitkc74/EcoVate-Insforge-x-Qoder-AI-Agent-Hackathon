@@ -698,8 +698,11 @@ console.log(`\n${passed} passed`);
 
 // === Deployed benchmark route (token-gated, capped) ===
 {
-  const { BENCHMARK_DAILY_CAP, benchmarkOverCap, claimBenchmarkInMemory, resetBenchmarkMemory } =
+  const { BENCHMARK_DAILY_CAP, parseBenchmarkDailyCap, benchmarkOverCap, claimBenchmarkInMemory, resetBenchmarkMemory } =
     await import('../src/lib/benchmark-cap.ts');
+  check('benchmark cap env override parses, invalid falls back to 40',
+    parseBenchmarkDailyCap('340') === 340 && parseBenchmarkDailyCap(undefined) === 40
+    && parseBenchmarkDailyCap('x') === 40 && parseBenchmarkDailyCap('99999') === 1000);
   check('benchmark cap is 40/day, over only past it',
     BENCHMARK_DAILY_CAP === 40 && !benchmarkOverCap(40) && benchmarkOverCap(41));
   resetBenchmarkMemory();
