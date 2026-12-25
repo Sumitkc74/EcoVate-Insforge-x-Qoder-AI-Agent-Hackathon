@@ -15,6 +15,7 @@ import { scanSourceLabel } from '@/lib/scan-source';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { signInWithGoogle } from '@/lib/auth/auth';
 import { buildProjectUrl, displayScanName } from '@/lib/diy-continue';
+import { isSavedScanId, mayRenderDataParam, scanResultFromStored } from '@/lib/results-scan';
 import { getRecyclingGuidance, recyclabilityExplanation, contaminationGuidance, RECYCLING_LOCAL_RULES_NOTE, cityRecyclingSearchUrl } from '@/lib/recycling-guidance';
 import { municipalRulesForPlace } from '@/lib/municipal-recycling';
 import { diySafetyWarnings } from '@/lib/diy-safety';
@@ -64,13 +65,19 @@ function ResultsContent() {
   const [activeTab, setActiveTab] = useState<'details' | 'impact' | 'diy' | 'recycle'>('details');
   const [scanData, setScanData] = useState<ScanResult | null>(null);
   const [scanId, setScanId] = useState<string>('');
+  // Saved scans load from the ownership-checked API; until that
+  // answers (or refuses) nothing from the URL renders.
+  const [scanLoadState, setScanLoadState] = useState<'idle' | 'loading' | 'denied'>('idle');
+  const fetchedScanRef = useRef<string>('');
   const [selectedDIY, setSelectedDIY] = useState<DIYIdea | null>(null);
   // Write the current query params back with a change applied:
   // replace, not push — a filter or tab change is not a new page
-  // in history. Other params (scanId, data) are preserved, so a
-  // refresh keeps the filters and the tab too.
+  // in history. Other params are preserved, so a refresh keeps
+  // the filters and the tab too. A saved scan's legacy data param
+  // is stripped, never preserved.
   const replaceUrlParams = (mutate: (params: URLSearchParams) => void) => {
     const params = new URLSearchParams(searchParams.toString());
+    if (isSavedScanId(params.get('scanId'))) params.delete('data');
     mutate(params);
     router.replace(`/results?${params.toString()}`);
   };
@@ -400,7 +407,42 @@ function ResultsContent() {
     const dataParam = searchParams.get('data');
     const idParam = searchParams.get('scanId');
 
-    if (dataParam) {
+    if (isSavedScanId(idParam)) {
+      // Saved scan: never render the URL data param (bearer data,
+      // no ownership check). Strip it and fetch by scanId with
+      // auth; the API refuses scans that are not the caller's.
+      if (dataParam) {
+        const params = new URLSearchParams(searchParams.toString());
+        params.delete('data');
+        // replaceState, not router.replace: stripping must happen
+        // even though only the query changes.
+        window.history.replaceState(null, '', `/results?${params.toString()}`);
+      }
+      if (fetchedScanRef.current !== idParam) {
+        fetchedScanRef.current = idParam as string;
+        setScanLoadState('loading');
+        void (async () => {
+          try {
+            const response = await authedFetch(
+              `/api/diy-ideas?scanId=${encodeURIComponent(idParam as string)}&storedOnly=1`,
+            );
+            const result = await readApiJson(response);
+            const mapped = response.ok && result.success ? scanResultFromStored(result) : null;
+            if (!mapped) {
+              setScanData(null);
+              setScanLoadState('denied');
+              return;
+            }
+            setScanData(mapped);
+            setScanLoadState('idle');
+          } catch {
+            setScanData(null);
+            setScanLoadState('denied');
+          }
+        })();
+      }
+    } else if (dataParam && mayRenderDataParam(idParam)) {
+      // Unsaved temp_ scan only: no server row exists to verify.
       try {
         setScanData(JSON.parse(dataParam));
       } catch (e) {
@@ -447,7 +489,7 @@ function ResultsContent() {
     }).catch(() => {
       setSuppliesUserId(null);
     });
-  }, [searchParams]);
+  }, [searchParams, router]);
 
   const handleDIYSelect = (diy: DIYIdea) => {
     // Tapping only highlights the idea; the choice is recorded when
@@ -468,17 +510,17 @@ function ResultsContent() {
   // the model can miss. Each refresh costs one idea refresh.
   const [isRefreshingIdeas, setIsRefreshingIdeas] = useState(false);
   const [refreshIdeasError, setRefreshIdeasError] = useState<string | null>(null);
-  // A refresh (plain or fitted) replaces the stored set AND the
-  // ideas in the page URL: the results page reads its ideas from
-  // the URL data param, so without this, going back from /verify
-  // re-reads the original three and the refresh is lost. replace,
-  // not push — the refresh is not a new page in history.
+  // A refresh (plain or fitted) replaces the stored set; the
+  // results page re-reads stored ideas from the server on load,
+  // so going back from /verify shows the refreshed set.
   const replaceIdeasInUrl = (nextIdeas: DIYIdea[]) => {
     if (!scanData) return;
     const next = { ...scanData, diy_ideas: nextIdeas };
     setScanData(next);
+    // Ideas are stored on the scan row server-side; never put scan
+    // data back in the URL (bearer data). Strip any legacy param.
     const params = new URLSearchParams(searchParams.toString());
-    params.set('data', JSON.stringify(next));
+    params.delete('data');
     router.replace(`/results?${params.toString()}`);
   };
   const runRefresh = async (setLoading: (loading: boolean) => void) => {
@@ -602,7 +644,13 @@ function ResultsContent() {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
-          <p className="text-gray-600 mb-4">No scan data found</p>
+          <p className="text-gray-600 mb-4">
+            {scanLoadState === 'loading'
+              ? 'Loading your scan…'
+              : scanLoadState === 'denied'
+                ? 'This scan is not available on your account.'
+                : 'No scan data found'}
+          </p>
           <button
             onClick={() => router.push('/scan')}
             className="bg-green-700 text-white px-4 py-2 rounded-lg"
@@ -1080,6 +1128,7 @@ function ResultsContent() {
                             type="button"
                             onClick={() => {
                               const params = new URLSearchParams(window.location.search);
+                              params.delete('data');
                               params.set('tab', 'diy');
                               void signInWithGoogle(`/results?${params.toString()}`);
                             }}

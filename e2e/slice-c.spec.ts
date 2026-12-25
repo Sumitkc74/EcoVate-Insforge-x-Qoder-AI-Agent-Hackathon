@@ -142,3 +142,19 @@ for (const path of ['/', '/login', '/privacy', '/terms', '/cookie']) {
     expect(unnamed).toEqual([]);
   });
 }
+
+test('saved scan results URL data param does not render for another user', async ({ page }) => {
+  await page.route('**/api/diy-ideas**', (route) => route.fulfill({
+    status: 403,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: 'Not your scan' }),
+  }));
+  const params = new URLSearchParams({
+    scanId: '1365f479-42e6-40cc-9901-34691d6f3abe',
+    data: JSON.stringify(MOCK_SCAN),
+  });
+  await page.goto(`/results?${params.toString()}`);
+  await expect(page.getByText('This scan is not available on your account.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Mock bottle' })).toHaveCount(0);
+  expect(page.url()).not.toContain('data=');
+});

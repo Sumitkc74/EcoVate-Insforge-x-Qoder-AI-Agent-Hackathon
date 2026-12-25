@@ -347,7 +347,6 @@ export default function HistoryPage() {
       }
       const queryParams = new URLSearchParams({
         scanId: result.scanId || scan.id,
-        data: JSON.stringify(result.data),
         ...(result.errors && result.errors.length > 0 ? {
           errors: JSON.stringify(result.errors),
         } : {}),

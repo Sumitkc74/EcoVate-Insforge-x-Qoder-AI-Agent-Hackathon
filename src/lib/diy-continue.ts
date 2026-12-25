@@ -22,7 +22,7 @@
  * results page on the DIY tab; "Choose again" asks for a fresh set.
  */
 
-import type { DIYIdea, ScanResult } from './data/supabase';
+
 import { authedFetch, readApiJson } from './auth/client-auth';
 import { applyFiltersToSearchParams, type DiyFilters } from './diy-filters';
 import { isVagueName } from './vision/vision-merge';
@@ -175,42 +175,9 @@ export async function openAddDiy(
   if (!response.ok || !result.success) {
     throw new Error(result.error || 'Could not load DIY ideas for this scan');
   }
-  const scan = result.scan as DiyScanLike;
-  // The research figures travel with the response now, so the
-  // return trip shows the same Impact basis as the first results
-  // load. Without them the breakdown was an empty list and the
-  // weight note fell back to generic — the gap this fix closes.
-  // A missing research block (old deploy, failed recompute) falls
-  // back to exactly that old behaviour.
-  const research = result.research as
-    | {
-        carbon_footprint_kg?: number;
-        recyclability_score?: number;
-        material_breakdown?: { material: string; percentage: number; carbon_intensity?: number }[];
-        estimated_weight_kg?: number;
-      }
-    | null
-    | undefined;
-  const scanData: ScanResult = {
-    product_name: scan.product_name,
-    detected_materials: scan.materials || [],
-    label_text: '',
-    packaging_type: result.packagingType || 'container',
-    carbon_footprint_kg: scan.carbon_footprint ?? 0,
-    recyclability_score: scan.recyclability_score ?? 0,
-    estimated_weight_kg: research?.estimated_weight_kg ?? null,
-    material_breakdown: (research?.material_breakdown || []).map((m) => ({
-      material: m.material,
-      percentage: m.percentage,
-      carbon_intensity: m.carbon_intensity,
-    })),
-    diy_ideas: (result.diyIdeas || []) as DIYIdea[],
-  };
-  const params = new URLSearchParams({
-    scanId: scan.id,
-    data: JSON.stringify(scanData),
-    tab: 'diy',
-  });
+  // No scan data in the URL: the results page fetches the saved
+  // scan by scanId through the ownership-checked API.
+  const params = new URLSearchParams({ scanId, tab: 'diy' });
   if (filters) applyFiltersToSearchParams(params, filters);
   router.push(`/results?${params.toString()}`);
 }

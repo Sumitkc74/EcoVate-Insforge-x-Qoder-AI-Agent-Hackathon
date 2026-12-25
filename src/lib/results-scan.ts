@@ -1,0 +1,75 @@
+/**
+ * Results page data source.
+ *
+ * A saved scan (real scanId) is NEVER rendered from the URL `data`
+ * param: that param is bearer data — anyone holding the link (or
+ * crafting one) could render another user's scan without any
+ * ownership check. Saved scans are fetched by scanId through the
+ * ownership-checked API instead, and any `data` param is stripped.
+ *
+ * Only an unsaved `temp_` scan (save failed, no server row exists
+ * to verify against) may render from `data`: the URL is the only
+ * copy, and it contains nothing the holder does not already have.
+ */
+import type { DIYIdea, ScanResult } from '@/lib/data/supabase';
+
+export function isSavedScanId(scanId: string | null | undefined): boolean {
+  return !!scanId && !scanId.startsWith('temp_');
+}
+
+export function mayRenderDataParam(scanId: string | null | undefined): boolean {
+  return !isSavedScanId(scanId);
+}
+
+interface StoredScanRow {
+  product_name?: string | null;
+  materials?: string[] | null;
+  label_text?: string | null;
+  carbon_footprint?: number | string | null;
+  recyclability_score?: number | null;
+  scan_source?: string | null;
+}
+
+interface StoredResearch {
+  carbon_footprint_kg?: number | null;
+  recyclability_score?: number | null;
+  material_breakdown?: { material: string; percentage: number; carbon_intensity?: number }[] | null;
+  estimated_weight_kg?: number | null;
+  corrected_weight_kg?: number | null;
+  corrected_material_breakdown?: { material: string; percentage: number }[] | null;
+}
+
+/** Map the ownership-checked /api/diy-ideas storedOnly response to ScanResult. */
+export function scanResultFromStored(result: {
+  scan?: StoredScanRow | null;
+  packagingType?: string | null;
+  diyIdeas?: DIYIdea[] | null;
+  research?: StoredResearch | null;
+}): ScanResult | null {
+  const scan = result.scan;
+  if (!scan || typeof scan.product_name !== 'string') return null;
+  const research = result.research ?? null;
+  const source = scan.scan_source;
+  return {
+    product_name: scan.product_name,
+    detected_materials: Array.isArray(scan.materials) ? scan.materials : [],
+    label_text: scan.label_text ?? '',
+    packaging_type: result.packagingType || 'container',
+    scan_source:
+      source === 'manual' || source === 'ai_vision' || source === 'on_device' ? source : undefined,
+    carbon_footprint_kg:
+      scan.carbon_footprint === null || scan.carbon_footprint === undefined
+        ? (research?.carbon_footprint_kg ?? null)
+        : Number(scan.carbon_footprint),
+    recyclability_score: scan.recyclability_score ?? research?.recyclability_score ?? null,
+    estimated_weight_kg: research?.estimated_weight_kg ?? null,
+    corrected_weight_kg: research?.corrected_weight_kg ?? null,
+    corrected_material_breakdown: research?.corrected_material_breakdown ?? null,
+    material_breakdown: (research?.material_breakdown || []).map((m) => ({
+      material: m.material,
+      percentage: m.percentage,
+      carbon_intensity: m.carbon_intensity,
+    })),
+    diy_ideas: Array.isArray(result.diyIdeas) ? result.diyIdeas : [],
+  };
+}

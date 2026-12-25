@@ -4,6 +4,7 @@ import assert from 'node:assert';
 import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips } from '../src/lib/diy-inflight.ts';
 import { fetchAllRows, findExistingNames } from '../src/lib/pagination.ts';
 import { parseMaxMinutes } from '../src/lib/diy-filters.ts';
+import { isSavedScanId, mayRenderDataParam, scanResultFromStored } from '../src/lib/results-scan.ts';
 import { compareCreatedAt, leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard } from '../src/lib/leaderboard.ts';
 import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../src/lib/prompt-guard.ts';
 import { readFileSync } from 'node:fs';
@@ -792,5 +793,20 @@ console.log(`\n${passed} passed`);
     } catch { /* page may not exist */ }
   }
   check('no literal unicode escapes in JSX text', literalEscapes === 0);
+  // Results isolation: saved scans never render URL data param.
+  check('results data param only for unsaved temp scans',
+    isSavedScanId('1365f479-42e6-40cc-9901-34691d6f3abe') && !mayRenderDataParam('1365f479-42e6-40cc-9901-34691d6f3abe')
+    && mayRenderDataParam('temp_123') && !isSavedScanId('temp_123'));
+  const mapped = scanResultFromStored({ scan: { product_name: 'Box', materials: ['cardboard'], carbon_footprint: '0.12', recyclability_score: 95, scan_source: 'manual' }, packagingType: 'box', diyIdeas: [], research: { estimated_weight_kg: 0.1, material_breakdown: [{ material: 'cardboard', percentage: 100 }] } });
+  check('stored scan maps to ScanResult', mapped?.product_name === 'Box' && mapped.carbon_footprint_kg === 0.12 && mapped.scan_source === 'manual');
+  check('stored scan mapper rejects missing scan', scanResultFromStored({}) === null);
+  const resultsPage = readFileSync(new URL('../src/app/results/page.tsx', import.meta.url), 'utf8');
+  check('results page fetches saved scan ownership-checked, strips data',
+    resultsPage.includes('storedOnly=1') && resultsPage.includes("params.delete('data')")
+    && !resultsPage.includes("params.set('data'"));
+  const diyContinue = readFileSync(new URL('../src/lib/diy-continue.ts', import.meta.url), 'utf8');
+  const historyPage = readFileSync(new URL('../src/app/history/page.tsx', import.meta.url), 'utf8');
+  check('producers put no scan data in results URL',
+    !diyContinue.includes('data: JSON.stringify') && !historyPage.includes('data: JSON.stringify'));
   console.log(`\n${passed} passed total`);
 }

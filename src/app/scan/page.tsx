@@ -840,7 +840,11 @@ export default function ScanPage() {
       // And pass a low-confidence detail warning through the same way.
       const queryParams = new URLSearchParams({
         scanId: result.scanId || '',
-        data: JSON.stringify(result.data),
+        // Saved scans are fetched by scanId with ownership check;
+        // data rides only for unsaved temp_ scans (no server row).
+        ...(String(result.scanId || '').startsWith('temp_')
+          ? { data: JSON.stringify(result.data) }
+          : {}),
         ...(result.saveError ? {
           saveError: result.saveError,
           version: result.version || '',
