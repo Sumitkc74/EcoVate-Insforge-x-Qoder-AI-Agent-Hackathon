@@ -25,16 +25,19 @@
  * EXIF-stripped before any provider sees it, fail closed.
  *
  * Returns { provider, model, material, materials,
- * packaging_type, latency_ms, daily_cap: { limit, used } }.
- * material is null when the model answers "unknown";
- * materials is then [] (the coarse scorer reads that as trash).
+ * packaging_type, condition, uncertain, latency_ms,
+ * daily_cap: { limit, used } }.
+ * material is null and uncertain true when the model answers
+ * "unknown"; materials is then [] — an abstention, which the
+ * coarse scorer counts separately, never as trash. "trash" is
+ * a positive non-recyclable prediction like any other material.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { ownerTokenMatches } from '@/lib/backup/backup-auth';
 import { serverDb } from '@/lib/data/supabase';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
-import { UNTRUSTED_TEXT_RULE } from '@/lib/prompt-guard';
+import { buildMaterialGuessPrompt, parseMaterialCondition, type MaterialCondition } from '@/lib/vision/material-prompt';
 import { guessMaterialAndPackagingWithGroq } from '@/lib/vision/groq-vision';
 import {
   isGeminiBackedOff,
@@ -63,6 +66,7 @@ const MATERIALS = [
   'cardboard',
   'paper',
   'mixed plastic',
+  'trash',
 ] as const;
 const PACKAGING_TYPES = [
   'bottle',
@@ -78,7 +82,7 @@ const PACKAGING_TYPES = [
 const MAX_IMAGE_CHARS = 3_000_000;
 
 type Provider = 'gemini' | 'groq';
-type Guess = { material: string | null; packaging: string | null };
+type Guess = { material: string | null; packaging: string | null; condition: MaterialCondition | null; uncertain: boolean };
 
 const groqModel = () => process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 
@@ -129,7 +133,7 @@ async function guessWithGemini(dataUrl: string): Promise<Guess | null> {
             {
               parts: [
                 {
-                  text: `${UNTRUSTED_TEXT_RULE} Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: ${MATERIALS.join(', ')}. Also guess the packaging type, choosing only from: ${PACKAGING_TYPES.join(', ')}. Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If the image is blurry or indistinct so a field cannot be identified reliably, use "unknown" for it instead of guessing from shape or colour alone.`,
+                  text: buildMaterialGuessPrompt(MATERIALS, PACKAGING_TYPES),
                 },
                 { inlineData: { mimeType, data: base64 } },
               ],
@@ -157,6 +161,7 @@ async function guessWithGemini(dataUrl: string): Promise<Guess | null> {
     const parsed = JSON.parse(objectMatch[0]) as {
       material?: unknown;
       packaging_type?: unknown;
+      condition?: unknown;
     };
     const material =
       typeof parsed.material === 'string'
@@ -169,8 +174,15 @@ async function guessWithGemini(dataUrl: string): Promise<Guess | null> {
           ) || null
         : null;
     // A parsed answer with material "unknown" is still an
-    // answer (scored as no material), not a provider failure.
-    return { material, packaging };
+    // answer (an abstention, scored separately), not a provider
+    // failure and never trash.
+    const rawMaterial = typeof parsed.material === 'string' ? parsed.material.trim().toLowerCase() : '';
+    return {
+      material,
+      packaging,
+      condition: parseMaterialCondition(parsed.condition),
+      uncertain: rawMaterial === 'unknown' || rawMaterial === 'uncertain',
+    };
   } catch {
     return null;
   }
@@ -178,7 +190,7 @@ async function guessWithGemini(dataUrl: string): Promise<Guess | null> {
 
 async function guessWithGroq(dataUrl: string): Promise<Guess | null> {
   const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
-  return guess ? { material: guess.material, packaging: guess.packaging } : null;
+  return guess ? { material: guess.material, packaging: guess.packaging, condition: guess.condition, uncertain: guess.uncertain } : null;
 }
 
 export async function POST(request: NextRequest) {
@@ -251,6 +263,8 @@ export async function POST(request: NextRequest) {
       material: guess.material,
       materials: guess.material ? [guess.material] : [],
       packaging_type: guess.packaging,
+      condition: guess.condition,
+      uncertain: guess.uncertain,
       latency_ms: latencyMs,
       daily_cap: { limit: BENCHMARK_DAILY_CAP, used: used > 0 ? used : null },
     },

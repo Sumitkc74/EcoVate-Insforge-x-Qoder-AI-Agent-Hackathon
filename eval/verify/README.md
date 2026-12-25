@@ -140,6 +140,12 @@ threshold, cross-check result, synthetic flag/warning).
 
 ## Real data, when it exists
 
+Collection protocol (staging scenarios, consent, duplicate
+cases, pre-committed threshold decision rule):
+`docs/verify-real-photo-protocol.md`. The schema and
+labelling rules below remain the reference for the file
+format and analysis.
+
 Same JSONL schema, with `"synthetic":false` (and no
 `"source":"synthetic"`), one row per labelled attempt:
 

@@ -18,6 +18,7 @@ import {
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
+import { invalidateLeaderboardCache } from '@/lib/leaderboard-cache';
 
 export async function DELETE(request: NextRequest) {
   try {
@@ -31,6 +32,7 @@ export async function DELETE(request: NextRequest) {
       );
     }
     await deleteGuestAccount(user.id);
+    invalidateLeaderboardCache('guest account deleted');
     // The guest is gone, so the photo cookie goes with it: without
     // this a signed link plus the stale cookie would keep proving
     // an identity that no longer exists (validateAnonToken would

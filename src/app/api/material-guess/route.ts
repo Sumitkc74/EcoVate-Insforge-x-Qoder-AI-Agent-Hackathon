@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/vision/groq-vision';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
-import { UNTRUSTED_TEXT_RULE } from '@/lib/prompt-guard';
+import { buildMaterialGuessPrompt, parseMaterialCondition } from '@/lib/vision/material-prompt';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { serverDb } from '@/lib/data/supabase';
 import {
@@ -38,6 +38,9 @@ const MATERIALS = [
   'cardboard',
   'paper',
   'mixed plastic',
+  // Clearly non-recyclable residual waste; "unknown" (below)
+  // stays a separate abstention, never scored/shown as trash.
+  'trash',
 ] as const;
 
 // The packaging types the guess may return. Same words the scan
@@ -108,6 +111,26 @@ export async function POST(request: NextRequest) {
   } finally {
     guessInFlight.delete(key);
   }
+}
+
+// A Groq guess response. An explicit "unknown" is a valid
+// abstention (material null, uncertain true), not a failure to
+// paper over with a forced recyclable guess.
+function groqGuessResponse(
+  guess: NonNullable<Awaited<ReturnType<typeof guessMaterialAndPackagingWithGroq>>>,
+  note: string,
+) {
+  return NextResponse.json({
+    material: guess.material,
+    packaging: guess.packaging,
+    condition: guess.condition,
+    uncertain: guess.uncertain,
+    raw: guess.material ?? 'unknown',
+    source: 'groq',
+    note: guess.uncertain
+      ? 'The material could not be identified from this photo. Enter it yourself, or retake the photo closer.'
+      : note,
+  });
 }
 
 async function handleGuess(
@@ -220,13 +243,7 @@ async function handleGuess(
   if (!apiKey) {
     const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
     if (guess) {
-      return NextResponse.json({
-        material: guess.material,
-        packaging: guess.packaging,
-        raw: guess.material,
-        source: 'groq',
-        note: 'This is a model guess from appearance only — please confirm it before Analyze.',
-      });
+      return groqGuessResponse(guess, 'This is a model guess from appearance only — please confirm it before Analyze.');
     }
     return NextResponse.json(
       { error: 'Material guess unavailable. Enter it yourself.' },
@@ -239,13 +256,7 @@ async function handleGuess(
   if (isGeminiBackedOff()) {
     const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
     if (guess) {
-      return NextResponse.json({
-        material: guess.material,
-        packaging: guess.packaging,
-        raw: guess.material,
-        source: 'groq',
-        note: 'Groq guess — confirm before Analyze.',
-      });
+      return groqGuessResponse(guess, 'Groq guess — confirm before Analyze.');
     }
     return NextResponse.json(
       { error: 'Gemini free-tier quota reached. Try again later, or enter the material yourself.' },
@@ -267,7 +278,7 @@ async function handleGuess(
             {
               parts: [
                 {
-                  text: `${UNTRUSTED_TEXT_RULE} Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: glass, PET plastic, HDPE plastic, aluminum, steel, cardboard, paper, mixed plastic. Also guess the packaging type, choosing only from: bottle, jar, can, box, bag, carton, wrapper, container.${shapeGuessPromptNote(shapeGuess)} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "reason": "clear thin-walled bottle"}. If the image is blurry or indistinct so a field cannot be identified reliably, use "unknown" for it instead of guessing from shape or colour alone.`,
+                  text: buildMaterialGuessPrompt(MATERIALS, PACKAGING_TYPES, shapeGuessPromptNote(shapeGuess)),
                 },
                 { inlineData: { mimeType, data: base64 } },
               ],
@@ -295,13 +306,7 @@ async function handleGuess(
       noteGeminiQuotaHit();
       const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
       if (guess) {
-        return NextResponse.json({
-          material: guess.material,
-          packaging: guess.packaging,
-          raw: guess.material,
-          source: 'groq',
-          note: 'Groq guess — confirm before Analyze.',
-        });
+        return groqGuessResponse(guess, 'Groq guess — confirm before Analyze.');
       }
       return NextResponse.json(
         { error: 'Gemini free-tier quota reached. Try again later, or enter the material yourself.' },
@@ -311,13 +316,7 @@ async function handleGuess(
     if (!response.ok) {
       const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
       if (guess) {
-        return NextResponse.json({
-          material: guess.material,
-          packaging: guess.packaging,
-          raw: guess.material,
-          source: 'groq',
-          note: 'Groq guess — confirm before Analyze.',
-        });
+        return groqGuessResponse(guess, 'Groq guess — confirm before Analyze.');
       }
       // Diagnostic: surface Gemini's own status and error message
       // (never the API key) so a failed guess can actually be
@@ -361,13 +360,18 @@ async function handleGuess(
     // trusted when it comes from the parsed object.
     let material: string | null = null;
     let packaging: string | null = null;
+    let condition: ReturnType<typeof parseMaterialCondition> = null;
+    let uncertain = false;
     const objectMatch = raw.match(/\{[\s\S]*\}/);
     if (objectMatch) {
       try {
-        const parsed = JSON.parse(objectMatch[0]) as { material?: unknown; packaging_type?: unknown };
+        const parsed = JSON.parse(objectMatch[0]) as { material?: unknown; packaging_type?: unknown; condition?: unknown };
         const rawMaterial = parsed.material;
+        condition = parseMaterialCondition(parsed.condition);
         if (typeof rawMaterial === 'string') {
-          material = MATERIALS.find((m) => m.toLowerCase() === rawMaterial.toLowerCase()) || null;
+          const key = rawMaterial.trim().toLowerCase();
+          uncertain = key === 'unknown' || key === 'uncertain';
+          material = MATERIALS.find((m) => m.toLowerCase() === key) || null;
         }
         const rawPackaging = parsed.packaging_type;
         if (typeof rawPackaging === 'string') {
@@ -377,40 +381,32 @@ async function handleGuess(
         // Not usable JSON — fall through to the plain-text read.
       }
     }
-    if (!material) {
+    if (!material && !uncertain) {
       const lower = raw.toLowerCase();
       material = MATERIALS.find((m) => lower.startsWith(m.toLowerCase())) || null;
     }
-    if (!material) {
+    if (!material && !uncertain) {
       const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
       if (guess) {
-        return NextResponse.json({
-          material: guess.material,
-          packaging: guess.packaging,
-          raw: guess.material,
-          source: 'groq',
-          note: 'Groq guess — confirm before Analyze.',
-        });
+        return groqGuessResponse(guess, 'Groq guess — confirm before Analyze.');
       }
     }
     return NextResponse.json({
       material,
       packaging,
+      condition,
+      uncertain,
       raw,
       source: 'gemini',
-      note: 'This is a model guess from appearance only — please confirm it before Analyze.',
+      note: uncertain
+        ? 'The material could not be identified from this photo. Enter it yourself, or retake the photo closer.'
+        : 'This is a model guess from appearance only — please confirm it before Analyze.',
     });
   } catch (err) {
     console.error('Material guess error:', err);
     const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
     if (guess) {
-      return NextResponse.json({
-        material: guess.material,
-        packaging: guess.packaging,
-        raw: guess.material,
-        source: 'groq',
-        note: 'Groq guess — confirm before Analyze.',
-      });
+      return groqGuessResponse(guess, 'Groq guess — confirm before Analyze.');
     }
     return NextResponse.json(
       {

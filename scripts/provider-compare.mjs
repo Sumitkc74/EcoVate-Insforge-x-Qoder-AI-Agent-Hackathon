@@ -124,10 +124,21 @@ if (missingKeys.length) {
   process.exit(2);
 }
 
+// Keep in sync with src/lib/vision/material-prompt.ts: trash is a
+// positive non-recyclable claim, unknown is an abstention, and
+// neither is a default for the other.
 const PROMPT =
-  'Identify this packaging. Respond ONLY with a JSON object: ' +
-  '{"packaging_type": "one of bottle, can, box, jar, bag, pouch, carton, wrapper, tray, tube, other", ' +
-  '"materials": ["material names, e.g. PET plastic, aluminum, glass, cardboard"]}. ' +
+  'Identify this packaging. First decide: a recyclable material, "trash" ' +
+  '(positive evidence it is non-recyclable residual waste, e.g. food-soiled ' +
+  'paper/cardboard, tissues, metallised snack wrappers, flexible film, foam, ' +
+  'ceramics, inseparable composites), or "unknown" (material cannot be told ' +
+  'reliably — never call it trash just because you cannot tell, and never ' +
+  'force a recyclable material). Food/grease soaking paper or cardboard is ' +
+  'trash with condition "contaminated"; inseparably mixed layers are ' +
+  'condition "mixed_materials". Respond ONLY with a JSON object: ' +
+  '{"packaging_type": "one of bottle, can, box, jar, bag, pouch, carton, wrapper, tray, tube, other, unknown", ' +
+  '"materials": ["material names, e.g. PET plastic, aluminum, glass, cardboard, trash, unknown"], ' +
+  '"condition": "clean, contaminated, mixed_materials, or unknown"}. ' +
   'List only materials you can actually see; do not guess.';
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 
@@ -146,9 +157,15 @@ function parsePrediction(text) {
   if (!match) return null;
   try {
     const parsed = JSON.parse(match[0]);
+    const materials = Array.isArray(parsed.materials) ? parsed.materials.map(String) : [];
+    const uncertain =
+      materials.length > 0 &&
+      materials.every((m) => ['unknown', 'uncertain'].includes(m.trim().toLowerCase()));
     return {
       packaging_type: String(parsed.packaging_type || '').toLowerCase(),
-      materials: Array.isArray(parsed.materials) ? parsed.materials.map(String) : [],
+      materials: uncertain ? [] : materials,
+      ...(uncertain ? { uncertain: true } : {}),
+      ...(typeof parsed.condition === 'string' ? { condition: parsed.condition } : {}),
     };
   } catch {
     return null;
@@ -214,7 +231,13 @@ for (const provider of providers) {
     try {
       const pred = provider === 'gemini' ? await callGemini(image) : await callGroq(image);
       if (!pred) {
-        console.error(`skip ${fixture.id}: ${provider} returned no parseable prediction`);
+        rows.push({
+          id: fixture.id, packaging_type: null, materials: [],
+          provider, model: MODELS[provider],
+          latency_ms: Date.now() - started,
+          error: 'no parseable prediction',
+        });
+        console.error(`${provider} ${fixture.id}: no parseable prediction (counted as provider failure)`);
         continue;
       }
       rows.push({
@@ -225,7 +248,13 @@ for (const provider of providers) {
         latency_ms: Date.now() - started,
       });
     } catch (err) {
-      console.error(`skip ${fixture.id}: ${err.message}`);
+      rows.push({
+        id: fixture.id, packaging_type: null, materials: [],
+        provider, model: MODELS[provider],
+        latency_ms: Date.now() - started,
+        error: String(err.message || err).slice(0, 200),
+      });
+      console.error(`${provider} ${fixture.id}: ${err.message} (counted as provider failure)`);
     }
   }
   const out = join(outDir, `predictions-${provider}.jsonl`);

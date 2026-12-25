@@ -323,6 +323,15 @@ ALERT_WEBHOOK_URL=https://example.com/webhook
 # Or email alerts via Resend instead:
 ALERT_EMAIL=you@example.com
 RESEND_API_KEY=your_resend_key
+# Optional alert thresholds (defaults in src/lib/alert-rules.ts):
+# route/provider failures and slow calls per 10 minutes, the
+# slow-call latency bar, and an hourly estimated-cost budget
+# (cost alerting stays off until the budget is set)
+# ALERT_ROUTE_FAILURES=5
+# ALERT_PROVIDER_FAILURES=5
+# ALERT_LATENCY_MS=20000
+# ALERT_LATENCY_COUNT=5
+# ALERT_COST_USD_PER_HOUR=2.50
 ```
 
 Keep `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, and `GROQ_API_KEY` server-side and do not expose or commit them.

@@ -32,8 +32,10 @@
  * the dashboard then honestly reports browser-only hiding
  * instead of claiming the server saved it. A stored value is
  * echoed back exactly, which is how the client tells the two
- * apart. The board itself is cached 60s, so a change can take
- * up to a minute to show there.
+ * apart. A stored opt-out (and any name/avatar change)
+ * invalidates the leaderboard cache on this instance at once;
+ * another instance can still serve its cached board for up to
+ * the 60s TTL (lib/leaderboard-cache.ts).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -47,6 +49,7 @@ import {
   handleRouteError,
 } from '@/lib/auth/server-auth';
 import { warnMissingMigration } from '@/lib/migration-status';
+import { invalidateLeaderboardCache } from '@/lib/leaderboard-cache';
 
 // The caller's stored opt-out, or null when the column does
 // not exist yet (migration not run) — never guess a value.
@@ -186,6 +189,9 @@ export async function PATCH(request: NextRequest) {
         );
       } else {
         leaderboardOptOut = optOutInput;
+        // Stored: the public board must stop showing (or may
+        // resume showing) this user now, not at cache TTL.
+        invalidateLeaderboardCache('leaderboard opt-out changed');
       }
     } else {
       leaderboardOptOut = await readLeaderboardOptOut(user.id);
@@ -203,6 +209,9 @@ export async function PATCH(request: NextRequest) {
 
     const { error } = await serverDb.from('users').update(updates).eq('id', user.id);
     if (error) throw error;
+    // Name/avatar are what the public board shows: drop the
+    // cached board so the old identity is not served on.
+    invalidateLeaderboardCache('profile name/avatar changed');
 
     // The old custom avatar file is unreferenced now — remove it.
     if ('avatar' in updates) {

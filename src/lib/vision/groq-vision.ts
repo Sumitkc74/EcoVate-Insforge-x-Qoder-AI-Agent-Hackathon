@@ -12,6 +12,7 @@ import { matchAsk, physicalSceneAsk } from '../verify/verify-prompts';
 import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
 import { clearGroqBackoff, isGroqBackedOff, noteGroqRateLimit } from './groq-backoff';
 import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../prompt-guard';
+import { buildMaterialGuessPrompt, buildPackagingVisionPrompt, parseMaterialCondition, type MaterialCondition } from './material-prompt';
 
 const GROQ_MODEL = process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 
@@ -215,7 +216,7 @@ export async function guessMaterialAndPackagingWithGroq(
   materials: readonly string[],
   packagingTypes: readonly string[],
   shapeGuess: { label: string; confidence: number } | null = null,
-): Promise<{ material: string; packaging: string | null } | null> {
+): Promise<{ material: string | null; packaging: string | null; condition: MaterialCondition | null; uncertain: boolean } | null> {
   // Temperature 0, matching the Gemini material guess: the same
   // photo must give the same material every time. The other Groq
   // callers keep the default 0.2 — their answers are judgments
@@ -230,7 +231,7 @@ export async function guessMaterialAndPackagingWithGroq(
   // those photos. "unknown" for either field means that field was
   // not guessable, not that the whole guess failed.
   const parsed = await callGroqVision(
-    `${UNTRUSTED_TEXT_RULE} Look at this product packaging photo. Guess the single most likely material of the main packaging, choosing only from: ${materials.join(', ')}. Also guess the packaging type, choosing only from: ${packagingTypes.join(', ')}.${shapeGuessPromptNote(shapeGuess)} If the image is blurry or indistinct so the material or packaging cannot be identified reliably, use "unknown" for that field instead of guessing from shape or colour alone. Reply with a JSON object only: {"material": "<one of the list, or unknown>", "packaging_type": "<one of the list, or unknown>", "reason": "<short reason>"}.`,
+    buildMaterialGuessPrompt(materials, packagingTypes, shapeGuessPromptNote(shapeGuess)),
     imageDataUrl,
     25000,
     0,
@@ -238,14 +239,21 @@ export async function guessMaterialAndPackagingWithGroq(
   if (!parsed) return null;
   const rawMaterial = parsed.material;
   if (typeof rawMaterial !== 'string') return null;
-  const material = materials.find((m) => m.toLowerCase() === rawMaterial.toLowerCase()) || null;
-  if (!material) return null;
   const rawPackaging = parsed.packaging_type;
   const packaging =
     typeof rawPackaging === 'string'
       ? packagingTypes.find((p) => p.toLowerCase() === rawPackaging.toLowerCase()) || null
       : null;
-  return { material, packaging };
+  const condition = parseMaterialCondition(parsed.condition);
+  // An explicit "unknown" is a valid abstention, not a provider
+  // failure: return it as uncertain so callers do not force a
+  // recyclable guess (or score it as trash) instead.
+  if (rawMaterial.trim().toLowerCase() === 'unknown' || rawMaterial.trim().toLowerCase() === 'uncertain') {
+    return { material: null, packaging, condition, uncertain: true };
+  }
+  const material = materials.find((m) => m.toLowerCase() === rawMaterial.toLowerCase()) || null;
+  if (!material) return null;
+  return { material, packaging, condition, uncertain: false };
 }
 
 // Full packaging read (product name, materials, label text,
@@ -257,23 +265,7 @@ export async function analyzePackagingWithGroq(
   timeoutMs = 25000,
 ): Promise<Record<string, unknown> | null> {
   return callGroqVision(
-    `${UNTRUSTED_TEXT_RULE}\n\nAnalyze this product packaging image and extract the following information:
-
-1. Product name: the exact brand and product name as printed on the packaging. If it cannot be read, return "Unknown" rather than guessing.
-2. Detected materials: name the specific material when visible (PET plastic, HDPE plastic, glass, cardboard, paper, metal, etc.), not just "plastic". Include the packaging body material, not only the label: a steel or aluminum can with a paper label is ["steel", "paper"] or ["aluminum", "paper"].
-3. Label text (any recycling symbols, material codes, or environmental claims)
-4. Packaging type (bottle, box, bag, jar, can, wrapper, etc.)
-
-Respond ONLY with a JSON object in this exact format:
-{
-  "product_name": "string",
-  "detected_materials": ["material1", "material2"],
-  "label_text": "string with any text found",
-  "packaging_type": "string",
-  "confidence": number between 0-1
-}
-
-Set confidence to your confidence in the packaging type and detected materials only (an unreadable brand name alone does not lower it). If the image is blurry, indistinct, too small, or occluded so the packaging type or material cannot be identified reliably, do not guess from shape or colour alone: return product_name "Unknown", detected_materials [], label_text "", packaging_type "unknown", and confidence 0.4 or lower.`,
+    buildPackagingVisionPrompt(),
     imageDataUrl,
     timeoutMs,
   );

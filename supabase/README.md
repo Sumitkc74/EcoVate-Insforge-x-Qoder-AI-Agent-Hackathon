@@ -19,6 +19,7 @@ re-running is not needed).
 | 0009 | `migrations/0009_durable_rate_limit.sql` | `rate_limit_buckets` + `check_rate_limit()` durable cross-instance rate limiting | — |
 | 0010 | `migrations/0010_ai_metrics_cache_cost.sql` | ai_metrics cache/cost/token columns | — |
 | 0011 | `migrations/0011_leaderboard_double_count_guard.sql` | Corrected `leaderboard_top20()` / `leaderboard_period_top20()` completion guard (repairs a DB that ran the old 0003; fresh installs already get the fix from 0003) | — |
+| 0012 | `migrations/0012_duplicate_photo_bands.sql` | Generated dHash-band + SHA-256 columns and indexes for the duplicate-photo lookup, plus a trigger backstop against concurrent near-duplicate awards | — |
 
 The migration files are byte-identical copies of the originals
 above. The originals stay where existing docs link to them;
@@ -27,6 +28,6 @@ original ever drift apart, so edit both or neither. New SQL
 goes in as the next numbered migration first, then wherever
 else it needs to be referenced.
 
-The app tolerates 0002–0011 not having run yet (fallbacks are
+The app tolerates 0002–0012 not having run yet (fallbacks are
 noted in each file), so code can deploy before the SQL. 0001 is
 required for a new project.

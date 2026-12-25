@@ -1,21 +1,40 @@
 /**
- * AI failure metrics + optional alerts.
- * Counts aggregate in Supabase (alert_events) across instances;
- * falls back to in-memory counting if the table is missing.
- * No user data, photos, or codes are included.
+ * Operational alerts: AI/provider failures, latency, cost,
+ * and missing migrations.
+ *
+ * Which events become signals and at what thresholds lives in
+ * alert-rules.ts (pure, tested). This module owns counting —
+ * aggregate in Supabase (alert_events) across instances, with
+ * an in-memory fallback if the table is missing — the
+ * once-per-cooldown claim, and delivery by email (Resend) or
+ * webhook. No user data, photos, or codes are included in any
+ * alert text; keys are route/provider/migration labels only.
+ *
+ * Cost alerting sums costed ai_metrics rows over a rolling
+ * hour and only runs when the owner set ALERT_COST_USD_PER_HOUR
+ * and the current row actually carries a cost. Uncosted rows
+ * are never treated as free or as spend, so the sum is a
+ * floor. Until token counts reach callers (see ai-metrics.ts)
+ * provider rows are uncosted and this stays dormant.
  */
 import { after } from 'next/server';
 import { serverDb } from './data/supabase';
 import { aiMetricRow, recordAiMetricRow } from './ai-metrics';
+import {
+  alertSignalsForMetric,
+  alertThresholdsFromEnv,
+  migrationAlertSignal,
+  type AlertSignal,
+} from './alert-rules';
 
-const WINDOW_MS = 10 * 60 * 1000;
-const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
-const failures = new Map<string, number[]>();
+const COST_WINDOW_MS = 60 * 60 * 1000;
+const occurrences = new Map<string, number[]>();
 const lastAlert = new Map<string, number>();
+const costEvents: { at: number; usd: number }[] = [];
 let lastRetention = 0;
 
 export async function deliverTestAlert(): Promise<{ sent: boolean; emailConfigured: boolean; webhookConfigured: boolean; error?: string }> {
-  const result = await deliver('test', 0);
+  const result = await deliver('test', 'EcoVate test alert: delivery works.', 0);
   return {
     sent: result.sent,
     emailConfigured: Boolean(process.env.ALERT_EMAIL && process.env.RESEND_API_KEY),
@@ -24,13 +43,7 @@ export async function deliverTestAlert(): Promise<{ sent: boolean; emailConfigur
   };
 }
 
-async function deliver(route: string, count: number): Promise<{ sent: boolean; error?: string }> {
-  const label = { scan: 'scan', diy: 'DIY idea', verify: 'verification' }[route] || route;
-  const text = route === 'test'
-    ? 'EcoVate test alert: delivery works.'
-    : route === 'guest_limit'
-      ? `EcoVate alert: ${count} guest-limit hits in 10 minutes.`
-      : `EcoVate alert: ${count} ${label} failures in 10 minutes.`;
+async function deliver(key: string, text: string, count: number): Promise<{ sent: boolean; error?: string }> {
   const email = process.env.ALERT_EMAIL;
   const resendKey = process.env.RESEND_API_KEY;
   const url = process.env.ALERT_WEBHOOK_URL;
@@ -42,7 +55,7 @@ async function deliver(route: string, count: number): Promise<{ sent: boolean; e
           body: JSON.stringify({
             from: 'EcoVate <onboarding@resend.dev>',
             to: [email],
-            subject: route === 'test' ? 'EcoVate test alert' : route === 'guest_limit' ? 'EcoVate alert: guest limit' : `EcoVate alert: ${label} failures`,
+            subject: key === 'test' ? 'EcoVate test alert' : `EcoVate alert: ${key}`,
             text,
           }),
           signal: AbortSignal.timeout(5000),
@@ -51,28 +64,28 @@ async function deliver(route: string, count: number): Promise<{ sent: boolean; e
         ? await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, content: text, route, count }),
+            body: JSON.stringify({ text, content: text, route: key, count }),
             signal: AbortSignal.timeout(5000),
           })
         : null;
     if (!response) return { sent: false, error: 'No alert channel configured' };
     if (!response.ok) {
       const error = `${response.status} ${(await response.text()).slice(0, 200)}`;
-      console.error('Alert delivery failed:', route, error);
+      console.error('Alert delivery failed:', key, error);
       return { sent: false, error };
     }
     return { sent: true };
   } catch (err) {
-    console.error('Alert delivery failed:', route, err);
+    console.error('Alert delivery failed:', key, err);
     return { sent: false, error: String(err).slice(0, 200) };
   }
 }
 
-async function aggregatedCount(route: string): Promise<number | null> {
+async function aggregatedCount(key: string, windowMs: number): Promise<number | null> {
   try {
     const { error: insertError } = await serverDb
       .from('alert_events')
-      .insert([{ route, kind: 'failure' }]);
+      .insert([{ route: key, kind: 'failure' }]);
     if (insertError) return null;
     // Retention: at most once a day per instance.
     if (Date.now() - lastRetention > 24 * 60 * 60 * 1000) {
@@ -80,11 +93,11 @@ async function aggregatedCount(route: string): Promise<number | null> {
       await serverDb.from('alert_events').delete()
         .lt('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
     }
-    const since = new Date(Date.now() - WINDOW_MS).toISOString();
+    const since = new Date(Date.now() - windowMs).toISOString();
     const { count, error } = await serverDb
       .from('alert_events')
       .select('id', { count: 'exact', head: true })
-      .eq('route', route)
+      .eq('route', key)
       .eq('kind', 'failure')
       .gte('created_at', since);
     return error ? null : (count ?? 0);
@@ -93,18 +106,136 @@ async function aggregatedCount(route: string): Promise<number | null> {
   }
 }
 
-async function recentlySent(route: string): Promise<boolean> {
+async function recentlySent(key: string, cooldownMs: number): Promise<boolean> {
   try {
-    const since = new Date(Date.now() - ALERT_COOLDOWN_MS).toISOString();
+    const since = new Date(Date.now() - cooldownMs).toISOString();
     const { count, error } = await serverDb
       .from('alert_events')
       .select('id', { count: 'exact', head: true })
-      .eq('route', route)
+      .eq('route', key)
       .eq('kind', 'sent')
       .gte('created_at', since);
     if (!error) return (count ?? 0) > 0;
   } catch { /* fall through to memory */ }
-  return Date.now() - (lastAlert.get(route) || 0) < ALERT_COOLDOWN_MS;
+  return Date.now() - (lastAlert.get(key) || 0) < cooldownMs;
+}
+
+/**
+ * Deliver at most once per cooldown per key, across
+ * instances: insert the claim row first; only the earliest
+ * claim in the cooldown window delivers, others delete
+ * theirs. Without the table, the in-memory lastAlert is the
+ * (per-instance) guard. Bounded retry: 3 attempts.
+ */
+async function claimAndDeliver(
+  key: string,
+  text: string,
+  count: number,
+  cooldownMs: number,
+): Promise<void> {
+  const { data: claim } = await serverDb.from('alert_events')
+    .insert([{ route: key, kind: 'pending' }]).select('id').single();
+  const claimId = (claim as { id?: string } | null)?.id;
+  if (claimId) {
+    const since = new Date(Date.now() - cooldownMs).toISOString();
+    const { data: sentRows } = await serverDb.from('alert_events')
+      .select('id, created_at, kind').eq('route', key)
+      .in('kind', ['sent', 'pending'])
+      .gte('created_at', since)
+      .order('created_at', { ascending: true }).order('id', { ascending: true });
+    const rows = (sentRows as { id: string; created_at: string; kind: string }[] | null) || [];
+    const blocked = rows.some((r) => r.id !== claimId && (
+      r.kind === 'sent' ||
+      (r.kind === 'pending' && Date.now() - Date.parse(r.created_at) < 5 * 60 * 1000 &&
+        rows.findIndex((x) => x.id === r.id) < rows.findIndex((x) => x.id === claimId))
+    ));
+    if (blocked) {
+      await serverDb.from('alert_events').delete().eq('id', claimId);
+      return;
+    }
+  } else if (await recentlySent(key, cooldownMs)) {
+    return;
+  }
+  let delivered = false;
+  for (let attempt = 0; attempt < 3 && !delivered; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, attempt === 1 ? 2000 : 5000));
+    delivered = (await deliver(key, text, count)).sent;
+  }
+  if (delivered) {
+    lastAlert.set(key, Date.now());
+    if (claimId) await serverDb.from('alert_events').update({ kind: 'sent' }).eq('id', claimId);
+  } else if (claimId) {
+    await serverDb.from('alert_events').delete().eq('id', claimId);
+  }
+}
+
+async function recordSignal(signal: AlertSignal): Promise<void> {
+  const now = Date.now();
+  const recent = (occurrences.get(signal.key) || []).filter((t) => now - t < signal.windowMs);
+  recent.push(now);
+  occurrences.set(signal.key, recent);
+  const count = (await aggregatedCount(signal.key, signal.windowMs)) ?? recent.length;
+  if (count < signal.threshold) return;
+  await claimAndDeliver(signal.key, signal.describe(count), count, signal.cooldownMs);
+}
+
+/**
+ * Rolling-hour estimated spend vs the owner's budget. The DB
+ * sum (costed ai_metrics rows) and this instance's in-memory
+ * sum both include the current row approximately; the larger
+ * is the floor used. A missing table/column leaves the
+ * in-memory sum, never a silent zero.
+ */
+async function recordCost(costUsd: number, budgetUsdPerHour: number, cooldownMs: number): Promise<void> {
+  const now = Date.now();
+  costEvents.push({ at: now, usd: costUsd });
+  while (costEvents.length > 0 && now - costEvents[0].at >= COST_WINDOW_MS) costEvents.shift();
+  const memorySum = costEvents.reduce((sum, e) => sum + e.usd, 0);
+  let dbSum = 0;
+  try {
+    const since = new Date(now - COST_WINDOW_MS).toISOString();
+    const { data, error } = await serverDb
+      .from('ai_metrics')
+      .select('cost_usd')
+      .gte('created_at', since)
+      .not('cost_usd', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(5000);
+    if (!error && Array.isArray(data)) {
+      dbSum = (data as { cost_usd: number | string }[])
+        .reduce((sum, row) => sum + (Number(row.cost_usd) || 0), 0);
+    }
+  } catch { /* in-memory sum stands */ }
+  const hourlyUsd = Math.max(memorySum, dbSum);
+  if (hourlyUsd < budgetUsdPerHour) return;
+  await claimAndDeliver(
+    'cost:hourly',
+    `EcoVate alert: estimated AI provider cost $${hourlyUsd.toFixed(2)} in the last hour ` +
+      `(budget $${budgetUsdPerHour.toFixed(2)}/hour; costed rows only, uncosted rows excluded).`,
+    Math.round(hourlyUsd * 100),
+    cooldownMs,
+  );
+}
+
+function schedule(task: () => Promise<void>, label: string): void {
+  try {
+    after(task);
+  } catch (err) {
+    console.error('Alert after() registration failed:', label, err);
+    void task();
+  }
+}
+
+/**
+ * A missing optional-migration object was just warned about
+ * (warnMissingMigration, already throttled hourly per
+ * instance). Alert the owner at most once per object per
+ * day; the fallback staying active is exactly the kind of
+ * silent degrade the warning exists to surface.
+ */
+export function recordMigrationAlert(migrationId: string): void {
+  const signal = migrationAlertSignal(migrationId, alertThresholdsFromEnv());
+  schedule(() => recordSignal(signal), signal.key);
 }
 
 export function recordAiMetric(
@@ -116,61 +247,20 @@ export function recordAiMetric(
   // included) rather than raw extra, so log lines and DB rows
   // carry the same explicit cost semantics. Extra keys that are
   // not metric fields (ideas count, scan source) stay out.
-  console.log('ai_metric', JSON.stringify(aiMetricRow(route, outcome, extra)));
+  const row = aiMetricRow(route, outcome, extra);
+  console.log('ai_metric', JSON.stringify(row));
   // Persist every metric (not just failures) when ai_metrics
   // exists, so /api/metrics can report rates and latency.
   recordAiMetricRow(route, outcome, extra);
-  const failed = outcome === 'error' || outcome === 'hit' || extra.unavailable === true;
-  if (!failed) return;
-  const task = async () => {
-    const now = Date.now();
-    const recent = (failures.get(route) || []).filter((t) => now - t < WINDOW_MS);
-    recent.push(now);
-    failures.set(route, recent);
-    const count = (await aggregatedCount(route)) ?? recent.length;
-    const threshold = route === 'guest_limit' ? 10 : 5;
-    if (count < threshold) return;
-    // Claim before delivery: insert the sent row first; only the
-    // earliest claim in the cooldown window delivers.
-    const { data: claim } = await serverDb.from('alert_events')
-      .insert([{ route, kind: 'pending' }]).select('id').single();
-    const claimId = (claim as { id?: string } | null)?.id;
-    if (claimId) {
-      const since = new Date(Date.now() - ALERT_COOLDOWN_MS).toISOString();
-      const { data: sentRows } = await serverDb.from('alert_events')
-        .select('id, created_at, kind').eq('route', route)
-        .in('kind', ['sent', 'pending'])
-        .gte('created_at', since)
-        .order('created_at', { ascending: true }).order('id', { ascending: true });
-      const rows = (sentRows as { id: string; created_at: string; kind: string }[] | null) || [];
-      const blocked = rows.some((r) => r.id !== claimId && (
-        r.kind === 'sent' ||
-        (r.kind === 'pending' && Date.now() - Date.parse(r.created_at) < 5 * 60 * 1000 &&
-          rows.findIndex((x) => x.id === r.id) < rows.findIndex((x) => x.id === claimId))
-      ));
-      if (blocked) {
-        await serverDb.from('alert_events').delete().eq('id', claimId);
-        return;
-      }
-    } else if (await recentlySent(route)) {
-      return;
+  const thresholds = alertThresholdsFromEnv();
+  const signals = alertSignalsForMetric(route, outcome, extra, thresholds);
+  const costUsd = typeof row.cost_usd === 'number' && row.cost_usd > 0 ? row.cost_usd : null;
+  const budget = thresholds.costUsdPerHour;
+  if (signals.length === 0 && !(costUsd !== null && budget !== null)) return;
+  schedule(async () => {
+    for (const signal of signals) await recordSignal(signal);
+    if (costUsd !== null && budget !== null) {
+      await recordCost(costUsd, budget, thresholds.cooldownMs);
     }
-    let delivered = false;
-    for (let attempt = 0; attempt < 3 && !delivered; attempt++) {
-      if (attempt > 0) await new Promise((r) => setTimeout(r, attempt === 1 ? 2000 : 5000));
-      delivered = (await deliver(route, count)).sent;
-    }
-    if (delivered) {
-      lastAlert.set(route, Date.now());
-      if (claimId) await serverDb.from('alert_events').update({ kind: 'sent' }).eq('id', claimId);
-    } else if (claimId) {
-      await serverDb.from('alert_events').delete().eq('id', claimId);
-    }
-  };
-  try {
-    after(task);
-  } catch (err) {
-    console.error('Alert after() registration failed:', route, err);
-    void task();
-  }
+  }, route);
 }

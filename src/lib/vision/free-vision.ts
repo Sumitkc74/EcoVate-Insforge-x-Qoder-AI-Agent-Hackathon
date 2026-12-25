@@ -22,7 +22,7 @@ import { mergeVisionWithHints, isVagueVision } from './vision-merge';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
 import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from './retry-policy';
-import { UNTRUSTED_TEXT_RULE } from '../prompt-guard';
+import { buildPackagingVisionPrompt, parseMaterialCondition, type MaterialCondition } from './material-prompt';
 
 export interface FreeVisionResult {
   product_name: string;
@@ -30,6 +30,7 @@ export interface FreeVisionResult {
   label_text: string;
   packaging_type: string;
   confidence: number;
+  condition?: MaterialCondition | null;
 }
 
 
@@ -69,26 +70,12 @@ const KNOWN_MATERIALS = [
   'mixed plastic',
   'bioplastic',
   'tetra pak',
+  // A clearly non-recyclable item is a positive "trash" read,
+  // distinct from [] (material unknown).
+  'trash',
 ] as const;
 
-const VISION_PROMPT = `${UNTRUSTED_TEXT_RULE}\n\nAnalyze this product packaging image and extract the following information:
-
-1. Product name: the exact brand and product name as printed on the packaging. If it cannot be read, return "Unknown" rather than guessing.
-2. Detected materials: name the specific material when visible (PET plastic, HDPE plastic, glass, cardboard, paper, metal, etc.), not just "plastic". Include the packaging body material, not only the label: a steel or aluminum can with a paper label is ["steel", "paper"] or ["aluminum", "paper"].
-3. Label text (any recycling symbols, material codes, or environmental claims)
-4. Packaging type (bottle, box, bag, jar, can, wrapper, etc.)
-
-Respond ONLY with a JSON object in this exact format:
-{
-  "product_name": "string",
-  "detected_materials": ["material1", "material2"],
-  "label_text": "string with any text found",
-  "packaging_type": "string",
-  "confidence": number between 0-1
-}
-
-Set confidence to your confidence in the packaging type and detected materials only (an unreadable brand name alone does not lower it). If the image is blurry, indistinct, too small, or occluded so the packaging type or material cannot be identified reliably, do not guess from shape or colour alone: return product_name "Unknown", detected_materials [], label_text "", packaging_type "unknown", and confidence 0.4 or lower.`;
-
+const VISION_PROMPT = buildPackagingVisionPrompt();
 // Validate + normalize a model's reply. Returns null when the reply
 // is unusable (not JSON, or missing the product name). The packaging
 // type is validated against the known list and materials against the
@@ -138,6 +125,7 @@ function normalizeVision(parsed: unknown): FreeVisionResult | null {
     detected_materials,
     label_text: typeof p['label_text'] === 'string' ? p['label_text'] : '',
     packaging_type: packaging,
+    condition: parseMaterialCondition(p['condition']),
     confidence: Math.min(1, Math.max(0, Number(p['confidence']) || 0)),
   };
 }

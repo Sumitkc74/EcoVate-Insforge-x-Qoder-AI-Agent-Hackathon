@@ -14,16 +14,20 @@ leaderboard, recycle guidance, export, staging isolation,
 e2e/coverage/CI), but the three measurements that back its
 core promises are not done:
 
-1. **300-fixture TrashNet benchmark not run.** Fixtures were
-   expanded to 300 rows (50/class, seed 42) on 2026-12-24, but
-   the only live run is n=20/provider from the earlier 150-row
-   sample (`eval/RESULTS.md`). Gemini scored 18/20 coarse exact
-   (0.90, macro F1 0.883) — a smoke result with wide
-   uncertainty, not a 1.0 accuracy claim. Note the deployed
-   benchmark route caps at 40 calls/day, so a 300-per-provider
-   run needs either several days at the cap or a deliberate,
-   owner-approved cap change for the run — decide that before
-   starting, and record cap use in `eval/RESULTS.md`.
+1. **Trash/unknown prompt fix unmeasured.** The 300-fixture
+   TrashNet Gemini run completed 2026-12-24/25 and was
+   re-scored 2026-12-25 after fixing the scorer (empty/unknown
+   had been counted as trash): exact match 0.777 (233/300,
+   Wilson 95% CI 0.726–0.820; valid-only 0.823), macro F1
+   0.737, trash precision — / recall 0.00 / F1 0.00 (trash was
+   never predicted — the run-time prompt had no trash option).
+   The temporary 340/day benchmark cap was restored to the
+   default 40/day after the run. The vision prompt now offers
+   trash distinct from unknown with contaminated/mixed
+   detection, but that change has no measured number yet, and
+   the seed-42 fixtures informed it, so it needs a held-out
+   run on disjoint images before any improvement is quoted
+   (`eval/RESULTS.md`, `eval/README.md`).
 2. **Groq provider still blocked.** In the 2026-12-24 run only
    3 of 20 Groq calls answered; 17 returned HTTP 503
    (quota/backoff). That is a reliability result, not accuracy,
@@ -51,10 +55,14 @@ Carried over from the 0.2.0 notes, also confirm before 1.0.0:
 
 ## Blockers checklist (all must be checked to release)
 
-- [ ] 300-fixture TrashNet run completed for Gemini (or a
-      smaller n explicitly agreed and justified in
-      `eval/RESULTS.md`), with per-class P/R/F1, latency, date,
-      model, and cap use recorded; predictions files kept.
+- [x] 300-fixture TrashNet run completed for Gemini, with
+      per-class P/R/F1, latency, date, model, and cap use
+      recorded in `eval/RESULTS.md` (corrected scoring,
+      2026-12-25); predictions files kept.
+- [ ] Held-out run of the fixed trash/unknown prompt on
+      disjoint TrashNet images (excluding the seed-42 fixture
+      ids), with trash precision/recall reported; no accuracy
+      improvement quoted before then.
 - [ ] Groq completes a valid run (failures counted and
       reported separately, not scored as accuracy); provider
       comparison quoted only from that run.
@@ -80,8 +88,11 @@ EcoVate 1.0.0 — first stable release.
   recyclability score, and carbon-saving estimate with ranges
   and a published methodology (`docs/environmental-methodology.md`).
   Coarse-material accuracy on the TrashNet benchmark:
-  [n=…, exact …, macro F1 …, model …, date …] — coarse
-  material only, no packaging-type or weight claim.
+  n=300, exact 0.777 (233/300, Wilson 95% CI 0.726–0.820;
+  valid-only 0.823), macro F1 0.737, trash recall 0.00,
+  `gemini-3.5-flash-lite`, 2026-12-24/25 (corrected scoring)
+  — coarse material only, no packaging-type or weight claim.
+  [Held-out result for the fixed trash/unknown prompt: …]
 - DIY reuse ideas with safety warnings, and photo verification
   with an inconclusive band that earns no points rather than
   guessing. Verification error rates on real labelled photos:

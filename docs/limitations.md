@@ -48,9 +48,28 @@ guess from the UI.
   failing silently.
 - Photos and history are stored in Supabase; backups are
   weekly, so a restore can lose up to a week of activity.
+- Points-mode verification needs a JPEG or PNG photo. The
+  server checks each awarded photo against earlier ones by
+  decoding it itself, and there is no WebP decoder in the
+  declared dependencies, so a WebP photo is refused for
+  points (with a plain message) instead of being waved
+  through on a browser-supplied hash. Feedback-only
+  verification still accepts WebP. The in-app camera flow
+  already produces JPEG.
+- Leaderboard scores can lag a new completion by up to a
+  minute (the board is cached). Privacy changes do not lag:
+  opting out, renaming, changing your avatar, or deleting
+  your account is checked on the next board read.
 
 ## Evaluation
 
 - Accuracy numbers come from the evaluation scaffold in
-  `eval/`; until a labelled benchmark run is published there,
-  no accuracy percentage should be quoted for EcoVate.
+  `eval/` (results in `eval/RESULTS.md`, coarse material
+  only). Assumed packaging weights are unvalidated
+  (`docs/weights-validation.md`), verification
+  false-accept/reject rates are unknown
+  (`docs/verify-real-photo-protocol.md`), and no household
+  dataset exists yet (`docs/household-waste-dataset-plan.md`).
+  How runs are recorded is in
+  `docs/benchmark-reproducibility.md`; location coverage and
+  its expansion rules are in `docs/location-guidance-plan.md`.

@@ -46,6 +46,37 @@ Neither field is a database column yet. Until a migration adds
 `ai_metric` log lines and any caller-built rows; DB-sourced
 summaries report them as zero/uncosted rather than guessing.
 
+## Operational alerts
+
+Sustained problems alert the owner by email (Resend) or
+webhook — whichever of `ALERT_EMAIL`+`RESEND_API_KEY` /
+`ALERT_WEBHOOK_URL` is set; neither set means alerts are
+counted in `alert_events` but delivered nowhere, and
+`POST /api/alerts/test` says so. Rules and defaults live in
+`src/lib/alert-rules.ts`; counting/cooldown/delivery in
+`src/lib/alerts.ts`. Each signal delivers at most once per
+cooldown (1 hour; migrations 24 hours), claimed across
+instances through `alert_events`.
+
+| Signal | Default trigger (rolling 10 min) | Env |
+| --- | --- | --- |
+| Route failures (scan/DIY/verify) | 5 failures | `ALERT_ROUTE_FAILURES` |
+| Guest-limit hits | 10 hits | `ALERT_GUEST_LIMIT_HITS` |
+| Provider failures (per provider) | 5 failures | `ALERT_PROVIDER_FAILURES` |
+| Latency (per route) | 5 calls ≥ 20s | `ALERT_LATENCY_COUNT`, `ALERT_LATENCY_MS` |
+| Estimated cost | hourly sum ≥ budget | `ALERT_COST_USD_PER_HOUR` (unset = off) |
+| Missing optional migration | first warning per object | — (daily cooldown) |
+
+Honest limits: provider alerts only fire where the caller
+knows the provider (benchmark today; scan/DIY/verify
+failures still alert by route). Cost sums costed
+`ai_metrics` rows only — uncosted rows are excluded, never
+treated as free, so the sum is a floor; until token counts
+reach callers, provider rows are uncosted and cost alerting
+is dormant even with a budget set. Alert text carries
+route/provider/migration labels and counts only — no user
+data, photos, or codes.
+
 ## Backup restore test
 
 Weekly backups are the age-encrypted `/api/backup` JSON plus
@@ -65,6 +96,23 @@ project, run `supabase/migrations/` in order, insert the rows
 in the printed order, restore photos from the ZIP, point a
 local build at the scratch project, and only then consider
 production.
+
+For the fuller simulation — restore into a throwaway
+in-memory database, rows the current unique indexes would
+quarantine (duplicate completions, reused awarded photo
+hashes), guarded leaderboard recompute vs the score cache,
+photo `storage_key` count, file SHA-256:
+
+```sh
+node scripts/backup-restore-isolated.mjs path/to/ecovate-backup.json
+node scripts/backup-restore-isolated.mjs   # built-in sample
+```
+
+Also dry-run only, no apply mode, no network. Real parallel
+concurrency against staging (scan dedupe, DIY refresh, verify
+award race) is `scripts/concurrency-staging.mjs` — dry-run
+plan by default, `--live` staging-guarded; see
+`docs/db-config-validation.md`.
 
 ## Load test
 

@@ -9,10 +9,19 @@ No labels are invented here. To use:
 3. Run: `node eval/score.mjs eval/fixtures.jsonl eval/predictions.jsonl`
 Rows still needing labelling are skipped and counted. Report n with every score.
 
-The scorer reports packaging accuracy, materials exact-match,
-per-material precision/recall/F1 (with support), materials
-micro/macro F1, the packaging confusion map, and latency
-percentiles when predictions carry `latency_ms`.
+The scorer reports packaging accuracy, materials exact-match
+(over attempted rows and over valid answers, each with a Wilson
+95% interval), per-material precision/recall/F1 (with support),
+materials micro/macro F1 (zero classes included at F1 0), the
+packaging confusion map, a material confusion matrix, outcome
+counts, and latency percentiles when predictions carry
+`latency_ms`. Outcome categories stay separate: valid
+(correct/incorrect), uncertain (explicit unknown), missing
+material (empty answer), provider failure (error row), and
+missing (labelled fixture with no prediction row). Empty or
+unknown is never scored as trash — trash is a positive
+non-recyclable claim. Duplicate rows for the same id+provider
+keep the last row and are counted in `duplicate_rows_dropped`.
 
 ## Comparing providers
 
@@ -41,7 +50,7 @@ cat eval/predictions-gemini.jsonl eval/predictions-groq.jsonl > /tmp/predictions
 node eval/score.mjs eval/fixtures.jsonl /tmp/predictions.jsonl
 ```
 
-Note: a concatenated file scores every prediction row, so the
+Note: a concatenated file scores every (deduplicated) prediction row, so the
 headline `labelled` counts rows (fixtures x providers) and
 pools providers; `by_provider` is the per-provider comparison.
 Score each provider file separately for single-provider
@@ -81,6 +90,15 @@ that `eval/score.mjs` and `scripts/provider-compare.mjs` ignore):
 - `split`: `"sample"` — a seeded stratified sample, not an
   official TrashNet train/test split; do not report it as one.
 
+Held-out rule: the seed-42 300 fixtures informed the
+trash/unknown prompt fix (2026-12-25), so they are a
+development sample for that prompt, not a held-out test.
+Measure prompt changes on disjoint TrashNet images — generate
+fixtures with a different seed and exclude every id in
+`fixtures-trashnet.jsonl` (a different seed alone can resample
+the same images) — and do not tune the prompt on the held-out
+set. Report which split a number came from.
+
 `--fixtures` also writes the committed `eval/trashnet-manifest.json`
 (dataset name, licence, citation, source/download URLs, class
 totals, sample seed, per-class and generated counts; no images),
@@ -89,7 +107,8 @@ so the sample is reproducible without committing fixtures or data.
 Fixtures carry coarse material labels only (no packaging type,
 weight or proportions), so score with `--coarse`, which collapses
 EcoVate materials (PET/HDPE/mixed plastic -> plastic,
-aluminum/steel -> metal, unknown/empty -> trash):
+aluminum/steel -> metal; unknown/empty stays an abstention,
+never trash):
 
 ```
 ECOVATE_PROVIDER_COMPARE_CONFIRM=spend node scripts/provider-compare.mjs \
@@ -102,3 +121,27 @@ sample seed. Do not claim PET-vs-HDPE or aluminium-vs-steel
 accuracy from TrashNet, and do not pool it with human-labelled
 EcoVate fixtures. Verification false-accept/reject still needs
 real completed-project photos — no public dataset covers that.
+
+## Groq 300 (resumable, not yet run)
+
+`scripts/run-groq-300.mjs` runs all 300 TrashNet fixtures
+through Groq on the deployed benchmark route, in the same
+stratified order as the Gemini 300 run, appending each row to
+`eval/predictions-groq-300.jsonl` as it lands. Restarting
+skips recorded fixtures; error rows are retried; a 401/429
+stops without recording that fixture. Dry run by default:
+
+```
+node scripts/run-groq-300.mjs              # plan, no calls
+node scripts/run-groq-300.mjs --score-only # score recorded rows
+ECOVATE_BENCHMARK_CONFIRM=spend node scripts/run-groq-300.mjs --live
+```
+
+Cap note: the route caps `BENCHMARK_DAILY_CAP` calls per
+rolling 24h, default 40 in Vercel. One 300-call run needs the
+owner to temporarily raise it there (e.g. 340), redeploy, run,
+then remove it to restore 40 — the runner changes no env.
+Without that it stops at the 429 and resumes on later days
+(~8 days at 40/day); `--max-calls 40` chunks deliberately.
+No Groq 300 numbers exist until this is run live; do not quote
+the 20-row smoke file as the 300 result.

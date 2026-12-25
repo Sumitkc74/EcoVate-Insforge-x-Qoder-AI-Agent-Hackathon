@@ -78,6 +78,54 @@ export function dhashFromGrayscale(pixels: ArrayLike<number>): string {
   return hex;
 }
 
+/**
+ * Indexed near-duplicate lookup bands. The duplicate check used
+ * to page through every awarded row of the user (500 at a time)
+ * and compare hashes in JS — fine for dozens of awards, linear
+ * forever after. Splitting the 64-bit dHash into 6 bands makes
+ * it an indexed lookup instead: two hashes within the
+ * near-duplicate distance (<=5 differing bits) can touch at
+ * most 5 of the 6 bands, so at least one band is identical
+ * (pigeonhole). Querying rows that share any band (plus exact
+ * SHA-256 matches) therefore returns every possible duplicate
+ * and only a handful of false candidates, which
+ * isDuplicatePhoto then decides exactly as before.
+ *
+ * Bands are hex-character slices (3/3/3/3/2/2 chars) so the
+ * database can derive them from the stored string with plain
+ * substr() in generated columns — see
+ * supabase/migrations/0012_duplicate_photo_bands.sql, whose
+ * band boundaries must match these.
+ */
+export const DHASH_BAND_RANGES: readonly (readonly [number, number])[] = [
+  [0, 3], [3, 6], [6, 9], [9, 12], [12, 14], [14, 16],
+];
+
+export function dhashBands(dhash: string): string[] | null {
+  if (!isValidDhash(dhash)) return null;
+  return DHASH_BAND_RANGES.map(([from, to]) => dhash.slice(from, to));
+}
+
+/**
+ * PostgREST or-filter for the indexed candidate lookup, or
+ * null when the candidate has neither hash (points mode
+ * refuses earlier, so this is only a guard). Values are
+ * validated hex, so interpolating them is safe.
+ */
+export function duplicateLookupFilter(hashes: PhotoHashes): string | null {
+  const parts: string[] = [];
+  const bands = hashes.dhash ? dhashBands(hashes.dhash) : null;
+  if (bands) {
+    bands.forEach((band, i) => {
+      parts.push(`verify_photo_dhash_band${i + 1}.eq.${band}`);
+    });
+  }
+  if (hashes.sha256 && SHA256_RE.test(hashes.sha256)) {
+    parts.push(`verify_photo_sha256.eq.${hashes.sha256}`);
+  }
+  return parts.length > 0 ? parts.join(',') : null;
+}
+
 export function hammingDistance(a: string, b: string): number | null {
   if (!isValidDhash(a) || !isValidDhash(b)) return null;
   let distance = 0;

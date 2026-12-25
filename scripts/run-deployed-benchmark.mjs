@@ -153,21 +153,23 @@ for (const provider of providers) {
         break;
       }
       if (!res.ok) {
-        // Counted in the score as an empty prediction: a
-        // provider failure is a benchmark result, not a skip.
+        // Counted in the score as a provider failure: it is a
+        // benchmark result, not a skip and not a trash claim.
         rows.push({
           id: fixture.id, packaging_type: null, materials: [],
           provider, model: json.model || null,
           latency_ms: json.latency_ms ?? Date.now() - started,
           error: `HTTP ${res.status}`,
         });
-        console.error(`${provider} ${fixture.id}: HTTP ${res.status} (counted as empty)`);
+        console.error(`${provider} ${fixture.id}: HTTP ${res.status} (counted as provider failure)`);
         continue;
       }
       rows.push({
         id: fixture.id,
         packaging_type: json.packaging_type ?? null,
         materials: Array.isArray(json.materials) ? json.materials : [],
+        ...(json.uncertain ? { uncertain: true } : {}),
+        ...(json.condition ? { condition: json.condition } : {}),
         provider: json.provider || provider,
         model: json.model || null,
         latency_ms: json.latency_ms ?? Date.now() - started,
@@ -179,7 +181,7 @@ for (const provider of providers) {
         provider, model: null, latency_ms: Date.now() - started,
         error: String(err.message || err).slice(0, 200),
       });
-      console.error(`${provider} ${fixture.id}: ${err.message} (counted as empty)`);
+      console.error(`${provider} ${fixture.id}: ${err.message} (counted as provider failure)`);
     }
   }
   const out = join(outDir, `predictions-${provider}.jsonl`);

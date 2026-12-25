@@ -51,7 +51,7 @@ import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
 import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
 import { withVerifyOutcome } from '@/lib/verify/outcome-store';
-import { formatPhotoHashes, isDuplicatePhoto, parsePhotoHashes, resolvePhotoHashes } from '@/lib/verify/photo-hash';
+import { duplicateLookupFilter, formatPhotoHashes, isDuplicatePhoto, parsePhotoHashes, resolvePhotoHashes } from '@/lib/verify/photo-hash';
 import { assessServerPhotoHash } from '@/lib/verify/server-photo-hash';
 import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { diyPointsForScan } from '@/lib/emission-factors';
@@ -127,6 +127,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function handleVerify(userId: string, isAnonymous: boolean, formData: FormData) {
+  const verifyStartedAt = Date.now();
   try {
     const imageFile = formData.get('image') as File;
     const scanId = formData.get('scanId') as string;
@@ -417,15 +418,24 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // diy_completed rows are compared, so retrying the same
     // project after a failed or inconclusive attempt is never
     // blocked. Checked before the cap and AI work, like the
-    // already-verified 409 above, so it burns no attempt. Every
-    // awarded row is compared, paged 500 at a time with an early
-    // exit on a match — the old newest-200 window let a photo
-    // older than 200 awards earn points again. Until the
-    // verify_photo_hash column exists the first page errors with
-    // a missing-object error, the check is skipped, and a
-    // migration warning is logged (not silent); the DB unique
-    // index in docs/security-privacy.sql backstops exact-hash
-    // races once it runs. Any OTHER error fails closed (503
+    // already-verified 409 above, so it burns no attempt. The
+    // lookup is indexed (migration 0012): generated dHash band
+    // columns + SHA-256 column return only rows that could
+    // possibly match (see duplicateLookupFilter), paged 500 at
+    // a time with an early exit — the check no longer reads
+    // every awarded row as a user's history grows. Until 0012
+    // runs, the indexed query errors with a missing-object
+    // error and the check falls back to paging every awarded
+    // row (the old newest-200 window let a photo older than
+    // 200 awards earn points again), with a migration warning
+    // logged (not silent); until verify_photo_hash itself
+    // exists that fallback also errors and the check is
+    // skipped, again warned. Concurrent submissions are
+    // backstopped in the DB: the exact-hash unique index
+    // (docs/security-privacy.sql) plus 0012's trigger, which
+    // serializes awarded inserts per user and raises 23505 on
+    // a near-duplicate — answered 409 at insert below. Any
+    // OTHER error fails closed (503
     // before any attempt is claimed or AI runs): treating a DB
     // hiccup as "not a duplicate" would let the same photo earn
     // points again.
@@ -452,7 +462,45 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const photoHashes = resolvedHashes.hashes;
     const DUPLICATE_PAGE = 500;
     let duplicate = false;
-    for (let from = 0; !duplicate; from += DUPLICATE_PAGE) {
+    // Indexed candidate lookup first (migration 0012). A
+    // missing-object error means the band columns do not exist
+    // yet: warn and fall through to the full paged scan below.
+    // Any other error fails closed, exactly like the scan.
+    const lookupFilter = duplicateLookupFilter(photoHashes);
+    let indexedLookupDone = false;
+    if (lookupFilter) {
+      for (let from = 0; !duplicate; from += DUPLICATE_PAGE) {
+        const { data: candidateRows, error: candidateError } = await serverDb
+          .from('user_actions')
+          .select('verify_photo_hash')
+          .eq('user_id', userId)
+          .eq('action_type', 'diy_completed')
+          .or(lookupFilter)
+          .order('id', { ascending: true })
+          .range(from, from + DUPLICATE_PAGE - 1);
+        if (candidateError || !Array.isArray(candidateRows)) {
+          if (candidateError && isMissingObjectError(candidateError)) {
+            warnMissingMigration(
+              'user_actions.verify_photo_hash_bands',
+              `duplicate-photo check fell back to full scan (${candidateError.message}); run supabase/migrations/0012_duplicate_photo_bands.sql`,
+            );
+            break;
+          }
+          console.error('Duplicate-photo check failed (fail-closed):', candidateError);
+          return NextResponse.json(
+            { error: 'We could not check this photo right now. Please try again in a minute.' },
+            { status: 503 },
+          );
+        }
+        indexedLookupDone = true;
+        duplicate = candidateRows.some((row) =>
+          isDuplicatePhoto(photoHashes, parsePhotoHashes((row as { verify_photo_hash?: unknown }).verify_photo_hash)),
+        );
+        if (candidateRows.length < DUPLICATE_PAGE) break;
+      }
+    }
+    // Full-scan fallback, only until migration 0012 runs.
+    for (let from = 0; !indexedLookupDone && !duplicate; from += DUPLICATE_PAGE) {
       const { data: awardedRows, error: awardedError } = await serverDb
         .from('user_actions')
         .select('verify_photo_hash')
@@ -680,7 +728,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     }
     // No cache on this route; token counts do not reach the
     // caller, so the row is explicitly uncosted_no_tokens.
-    recordAiMetric('verify', actionType, { unavailable: verificationUnavailable, cacheHit: false });
+    recordAiMetric('verify', actionType, { unavailable: verificationUnavailable, cacheHit: false, latencyMs: Date.now() - verifyStartedAt });
     let duplicateRace = false;
     let saved = true;
     let saveError: string | null = null;
@@ -774,8 +822,11 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     }
 
     if (duplicateRace) {
+      // A concurrent submission won: either this scan was
+      // already awarded, or this photo already earned points
+      // on another scan (exact-hash index / 0012 trigger).
       return NextResponse.json(
-        { error: 'Already verified. Points awarded.' },
+        { error: 'Already verified. Points were already awarded for this project or photo.' },
         { status: 409 },
       );
     }

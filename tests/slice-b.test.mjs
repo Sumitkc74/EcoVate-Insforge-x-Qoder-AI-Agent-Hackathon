@@ -117,9 +117,9 @@ const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok
   check('eval per-material glass precision/recall',
     out.per_material.glass.support === 2 && out.per_material.glass.precision === 0.5 && out.per_material.glass.recall === 0.5);
   check('eval provider breakdown separate',
-    out.by_provider['gemini:m2'].packaging_accuracy === 1 &&
-    out.by_provider['groq:m1'].packaging_accuracy === 0.5 &&
-    out.by_provider['groq:m1'].latency_ms.avg === 200);
+    out.by_provider.gemini.packaging_accuracy === 1 &&
+    out.by_provider.groq.packaging_accuracy === 0.5 &&
+    out.by_provider.groq.latency_ms.avg === 200);
 }
 
 // --- Provider compare: dry-run spends nothing, live refuses unconfirmed

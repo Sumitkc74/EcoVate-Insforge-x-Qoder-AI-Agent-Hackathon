@@ -31,6 +31,14 @@ export function warnMissingMigration(id: string, detail: string): void {
   if (now - (warnedAt.get(id) || 0) < WARN_INTERVAL_MS) return;
   warnedAt.set(id, now);
   console.warn(`[migration-missing] ${id}: ${detail}`);
+  // Also alert the owner (once per object per day, claimed in
+  // alert_events): a fallback staying active should not depend
+  // on someone reading logs. Dynamic import keeps this
+  // module's pure helpers importable in tests without Supabase
+  // env vars; a failed import must never break the caller.
+  void import('./alerts')
+    .then((alerts) => alerts.recordMigrationAlert(id))
+    .catch(() => { /* log line above still stands */ });
 }
 
 export interface MigrationCheck {
@@ -87,6 +95,11 @@ const PROBES: Probe[] = [
     id: 'rate_limit_buckets',
     sql: 'supabase/migrations/0009_durable_rate_limit.sql',
     run: async (serverDb) => serverDb.from('rate_limit_buckets').select('bucket_key').limit(1),
+  },
+  {
+    id: 'user_actions.verify_photo_hash_bands',
+    sql: 'supabase/migrations/0012_duplicate_photo_bands.sql',
+    run: async (serverDb) => serverDb.from('user_actions').select('verify_photo_dhash_band1').limit(1),
   },
   {
     id: 'alert_events',

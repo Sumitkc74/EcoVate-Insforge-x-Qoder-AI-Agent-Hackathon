@@ -1,18 +1,37 @@
 // Score packaging/material predictions against human labels.
 //
-// Usage: node eval/score.mjs fixtures.jsonl predictions.jsonl
+// Usage: node eval/score.mjs [--coarse] fixtures.jsonl predictions.jsonl
 //
 // Prediction rows may carry provider fields — {"provider",
-// "model", "latency_ms"} — written by scripts/provider-compare.mjs;
-// when present, the same headline scores are also broken down
-// per provider so Gemini vs Groq is one file, not two runs.
-// Materials are scored per material (precision/recall/F1 with
-// support) plus micro/macro averages, because exact-match alone
-// hides which material is being missed or over-claimed.
+// "model", "latency_ms"} — written by scripts/provider-compare.mjs
+// or scripts/run-deployed-benchmark.mjs; when present, the same
+// headline scores are also broken down per provider so Gemini vs
+// Groq is one file, not two runs.
+//
+// Outcome categories are kept separate, never pooled into a
+// material claim:
+//   valid            concrete material answer (correct or not)
+//   incorrect        valid answer that is not an exact match
+//   uncertain        explicit unknown/uncertain abstention
+//   missing_material answered with no material (empty list)
+//   provider_failure error row (HTTP failure, quota, timeout)
+//   missing          labelled fixture with no prediction row
+// Empty/unknown is NOT trash (see eval/coarse.mjs): abstentions
+// and failures count as a miss for the gold class (FN, no FP),
+// so they cannot earn trash true-positives. Exact match is
+// reported over attempted rows and over valid rows, each with a
+// Wilson 95% interval. Duplicate prediction rows for the same
+// id+provider keep the last row and are counted, not scored
+// twice. Materials are scored per material (precision/recall/F1
+// with support) plus micro/macro averages; macro F1 includes
+// zero classes (F1 = 0, never null/excluded) — with --coarse the
+// full TrashNet class list is always present. A material
+// confusion matrix (gold -> predicted) is included; abstentions
+// and failures appear as their own predicted labels.
 // Rows still needing labelling are skipped and counted; every
 // score reports its n. No labels are invented here.
 import { readFileSync } from 'node:fs';
-import { coarseMaterialSet } from './coarse.mjs';
+import { coarseMaterialSet, TRASHNET_CLASSES, ABSTENTION_CLASSES } from './coarse.mjs';
 
 const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const coarse = process.argv.includes('--coarse');
@@ -24,39 +43,110 @@ if (!fixturesPath || !predictionsPath) {
 const rows = (p) =>
   readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const fixtures = rows(fixturesPath);
-// Multiple rows per id are allowed (one per provider): every row
-// is scored, headline numbers pool all rows, by_provider splits.
-const preds = new Map();
-for (const r of rows(predictionsPath)) {
-  if (!preds.has(r.id)) preds.set(r.id, []);
-  preds.get(r.id).push(r);
-}
 
 const norm = (s) => String(s ?? '').trim().toLowerCase();
 const normSet = (list) => new Set((Array.isArray(list) ? list : []).map(norm).filter(Boolean));
 const ratio = (num, den) => (den > 0 ? num / den : null);
-const f1 = (precision, recall) =>
-  precision === null || recall === null || precision + recall === 0
-    ? null
-    : (2 * precision * recall) / (precision + recall);
+// F1 is 0 whenever there are no true positives — a class the
+// model never gets right (or never predicts) drags the macro
+// average down instead of vanishing from it.
+const f1 = (precision, recall, tp) => {
+  if (tp === 0) return 0;
+  if (precision === null || recall === null || precision + recall === 0) return 0;
+  return (2 * precision * recall) / (precision + recall);
+};
+
+// Wilson score interval for a binomial proportion (exact match).
+export function wilsonInterval(successes, n, z = 1.96) {
+  if (!n) return null;
+  const p = successes / n;
+  const den = 1 + (z * z) / n;
+  const centre = (p + (z * z) / (2 * n)) / den;
+  const half = (z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / den;
+  return {
+    successes,
+    n,
+    rate: p,
+    low: Math.max(0, centre - half),
+    high: Math.min(1, centre + half),
+    z,
+  };
+}
+
+// Dedupe: same id+provider keeps the LAST row (a re-run that
+// appended to the file supersedes the earlier attempt); the
+// dropped rows are counted per provider and overall.
+const predRows = rows(predictionsPath);
+const deduped = new Map();
+let duplicateRows = 0;
+const duplicatesByProvider = {};
+for (const r of predRows) {
+  const key = `${r.id}\u0000${norm(r.provider)}`;
+  if (deduped.has(key)) {
+    duplicateRows += 1;
+    const provider = norm(r.provider) || '(none)';
+    duplicatesByProvider[provider] = (duplicatesByProvider[provider] || 0) + 1;
+  }
+  deduped.set(key, r);
+}
+const preds = new Map();
+for (const r of deduped.values()) {
+  if (!preds.has(r.id)) preds.set(r.id, []);
+  preds.get(r.id).push(r);
+}
+
+function classify(pred, predMaterials) {
+  const status = norm(pred.status);
+  if (
+    pred.error ||
+    pred.provider_failure === true ||
+    (typeof pred.http_status === 'number' && pred.http_status >= 400) ||
+    ['error', 'failed', 'failure', 'unavailable', 'provider_failure'].includes(status)
+  ) {
+    return 'provider_failure';
+  }
+  if (
+    pred.uncertain === true ||
+    norm(pred.material) === 'unknown' ||
+    norm(pred.material) === 'uncertain' ||
+    (predMaterials.size > 0 &&
+      [...predMaterials].every((m) => ABSTENTION_CLASSES.includes(m)))
+  ) {
+    return 'uncertain';
+  }
+  if (predMaterials.size === 0) return 'missing_material';
+  return 'valid';
+}
 
 function newBucket() {
   return {
-    labelled: 0,
+    attempted: 0,
+    valid: 0,
+    correct: 0,
+    incorrect: 0,
+    uncertain: 0,
+    missingMaterial: 0,
+    providerFailure: 0,
+    missing: 0,
     packagingLabelled: 0,
     packagingCorrect: 0,
     materialExact: 0,
     latencyMs: [],
+    latencyValidMs: [],
+    models: new Set(),
     // material -> {tp, fp, fn} (support = tp + fn)
     materials: new Map(),
     confusion: {},
+    materialConfusion: {},
   };
 }
 
+function materialSet(list) {
+  return coarse ? coarseMaterialSet(list) : normSet(list);
+}
+
 function scoreInto(bucket, fixture, pred) {
-  bucket.labelled += 1;
-  // Packaging accuracy only over rows that carry a packaging
-  // label (TrashNet fixtures have materials only).
+  bucket.attempted += 1;
   const gold = norm(fixture.label.packaging_type);
   const got = norm(pred.packaging_type);
   if (gold) {
@@ -65,14 +155,44 @@ function scoreInto(bucket, fixture, pred) {
     bucket.confusion[`${gold} -> ${got}`] = (bucket.confusion[`${gold} -> ${got}`] || 0) + 1;
   }
 
-  const goldMaterials = coarse ? coarseMaterialSet(fixture.label.materials) : normSet(fixture.label.materials);
-  const predMaterials = coarse ? coarseMaterialSet(pred.materials) : normSet(pred.materials);
-  if (
+  const goldMaterials = materialSet(fixture.label.materials);
+  const rawPredMaterials = materialSet(pred.materials);
+  const outcome = classify(pred, rawPredMaterials);
+  // Only a valid concrete answer makes material claims.
+  // Abstentions/failures claim nothing: FN for each gold
+  // material, FP for none — in particular never a trash claim.
+  const predMaterials = outcome === 'valid' ? rawPredMaterials : new Set();
+  const exact =
+    outcome === 'valid' &&
     goldMaterials.size === predMaterials.size &&
-    [...goldMaterials].every((m) => predMaterials.has(m))
-  ) {
-    bucket.materialExact += 1;
-  }
+    [...goldMaterials].every((m) => predMaterials.has(m));
+  if (outcome === 'valid') {
+    bucket.valid += 1;
+    if (exact) {
+      bucket.correct += 1;
+      bucket.materialExact += 1;
+    } else {
+      bucket.incorrect += 1;
+    }
+  } else if (outcome === 'uncertain') bucket.uncertain += 1;
+  else if (outcome === 'missing_material') bucket.missingMaterial += 1;
+  else bucket.providerFailure += 1;
+
+  // Confusion matrix: gold label(s) -> predicted label(s), with
+  // abstention/failure as distinct predicted labels.
+  const goldLabel = [...goldMaterials].sort().join('+') || '(none)';
+  const predLabel =
+    outcome === 'valid'
+      ? [...predMaterials].sort().join('+')
+      : outcome === 'uncertain'
+        ? [...rawPredMaterials].sort().join('+') || 'unknown'
+        : outcome === 'missing_material'
+          ? 'missing_material'
+          : 'provider_failure';
+  if (!bucket.materialConfusion[goldLabel]) bucket.materialConfusion[goldLabel] = {};
+  bucket.materialConfusion[goldLabel][predLabel] =
+    (bucket.materialConfusion[goldLabel][predLabel] || 0) + 1;
+
   for (const m of new Set([...goldMaterials, ...predMaterials])) {
     const cell = bucket.materials.get(m) || { tp: 0, fp: 0, fn: 0 };
     if (goldMaterials.has(m) && predMaterials.has(m)) cell.tp += 1;
@@ -80,20 +200,27 @@ function scoreInto(bucket, fixture, pred) {
     else cell.fn += 1;
     bucket.materials.set(m, cell);
   }
+  if (pred.model) bucket.models.add(String(pred.model));
   if (typeof pred.latency_ms === 'number' && Number.isFinite(pred.latency_ms)) {
     bucket.latencyMs.push(pred.latency_ms);
+    if (outcome === 'valid') bucket.latencyValidMs.push(pred.latency_ms);
   }
 }
 
-function summarize(bucket) {
+function summarize(bucket, labelledFixtures) {
   const perMaterial = {};
   let microTp = 0, microFp = 0, microFn = 0;
   const f1s = [];
-  for (const [material, cell] of [...bucket.materials.entries()].sort()) {
+  // With --coarse every TrashNet class is reported even at zero
+  // support/predictions, and its F1 (0) counts in the macro.
+  const materialNames = new Set(bucket.materials.keys());
+  if (coarse) for (const c of TRASHNET_CLASSES) materialNames.add(c);
+  for (const material of [...materialNames].sort()) {
+    const cell = bucket.materials.get(material) || { tp: 0, fp: 0, fn: 0 };
     const precision = ratio(cell.tp, cell.tp + cell.fp);
     const recall = ratio(cell.tp, cell.tp + cell.fn);
-    const score = f1(precision, recall);
-    if (score !== null) f1s.push(score);
+    const score = f1(precision, recall, cell.tp);
+    f1s.push(score);
     microTp += cell.tp; microFp += cell.fp; microFn += cell.fn;
     perMaterial[material] = {
       support: cell.tp + cell.fn,
@@ -104,54 +231,123 @@ function summarize(bucket) {
   }
   const microPrecision = ratio(microTp, microTp + microFp);
   const microRecall = ratio(microTp, microTp + microFn);
-  const latencies = [...bucket.latencyMs].sort((a, b) => a - b);
+  const latencySummary = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted.length
+      ? {
+          n: sorted.length,
+          avg: Math.round(sorted.reduce((sum, v) => sum + v, 0) / sorted.length),
+          p50: sorted[Math.floor((sorted.length - 1) / 2)],
+          p95: sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)],
+        }
+      : null;
+  };
+  // Zero-fill the coarse confusion matrix so absent cells are
+  // visibly 0, not missing.
+  const materialConfusion = {};
+  const goldLabels = coarse
+    ? [...new Set([...TRASHNET_CLASSES, ...Object.keys(bucket.materialConfusion)])]
+    : Object.keys(bucket.materialConfusion).sort();
+  for (const goldLabel of goldLabels) {
+    const row = { ...(bucket.materialConfusion[goldLabel] || {}) };
+    if (coarse) {
+      for (const c of [...TRASHNET_CLASSES, 'unknown', 'uncertain', 'missing_material', 'provider_failure']) {
+        if (!(c in row)) row[c] = 0;
+      }
+    }
+    materialConfusion[goldLabel] = Object.fromEntries(
+      Object.entries(row).sort(([a], [b]) => a.localeCompare(b)),
+    );
+  }
   return {
-    labelled: bucket.labelled,
+    labelled_fixtures: labelledFixtures,
+    // Back-compat: `labelled` used to mean scored rows.
+    labelled: bucket.attempted,
+    attempted: bucket.attempted,
+    missing: bucket.missing,
+    coverage: ratio(bucket.attempted, labelledFixtures),
+    outcomes: {
+      valid: bucket.valid,
+      correct: bucket.correct,
+      incorrect: bucket.incorrect,
+      uncertain: bucket.uncertain,
+      missing_material: bucket.missingMaterial,
+      provider_failure: bucket.providerFailure,
+      missing: bucket.missing,
+    },
     packaging_accuracy: ratio(bucket.packagingCorrect, bucket.packagingLabelled),
     packaging_labelled: bucket.packagingLabelled,
-    materials_exact_match: ratio(bucket.materialExact, bucket.labelled),
+    // Exact match over every attempted row (abstentions and
+    // failures are not exact) and over valid answers only.
+    materials_exact_match: ratio(bucket.materialExact, bucket.attempted),
+    materials_exact_match_wilson95: wilsonInterval(bucket.materialExact, bucket.attempted),
+    materials_exact_match_valid: ratio(bucket.materialExact, bucket.valid),
+    materials_exact_match_valid_wilson95: wilsonInterval(bucket.materialExact, bucket.valid),
     materials_micro: {
       precision: microPrecision,
       recall: microRecall,
-      f1: f1(microPrecision, microRecall),
+      f1: f1(microPrecision, microRecall, microTp),
     },
     materials_macro_f1: f1s.length ? f1s.reduce((s, v) => s + v, 0) / f1s.length : null,
+    materials_macro_classes: f1s.length,
     per_material: perMaterial,
     confusion: bucket.confusion,
-    latency_ms: latencies.length
-      ? {
-          n: latencies.length,
-          avg: Math.round(latencies.reduce((s, v) => s + v, 0) / latencies.length),
-          p50: latencies[Math.floor((latencies.length - 1) / 2)],
-          p95: latencies[Math.min(latencies.length - 1, Math.ceil(0.95 * latencies.length) - 1)],
-        }
-      : null,
+    material_confusion: materialConfusion,
+    models: [...bucket.models].sort(),
+    latency_ms: latencySummary(bucket.latencyMs),
+    latency_valid_ms: latencySummary(bucket.latencyValidMs),
   };
 }
 
+const labelledFixtures = fixtures.filter(
+  (f) => !f.needs_labelling && (f.label?.packaging_type || f.label?.materials?.length),
+);
+const skipped = fixtures.length - labelledFixtures.length;
 const overall = newBucket();
 const byProvider = new Map();
-let skipped = 0;
-for (const fixture of fixtures) {
-  if (fixture.needs_labelling || !(fixture.label?.packaging_type || fixture.label?.materials?.length)) { skipped += 1; continue; }
-  const predRows = preds.get(fixture.id);
-  if (!predRows?.length) { skipped += 1; continue; }
-  for (const pred of predRows) {
+// Bucket by provider, not provider:model: provider-failure rows
+// carry no model tag, and splitting them into a model-less bucket
+// would hide the failures from the provider that made them. The
+// models seen are listed in each bucket's summary instead.
+const providerKey = (pred) => norm(pred.provider) || null;
+// Pre-create provider buckets so `missing` can be counted per
+// provider (labelled fixtures that provider never attempted).
+for (const pred of deduped.values()) {
+  const key = providerKey(pred);
+  if (key && !byProvider.has(key)) byProvider.set(key, newBucket());
+}
+for (const fixture of labelledFixtures) {
+  const predRowsForFixture = preds.get(fixture.id);
+  if (!predRowsForFixture?.length) {
+    overall.missing += 1;
+    for (const bucket of byProvider.values()) bucket.missing += 1;
+    continue;
+  }
+  const seenProviders = new Set();
+  for (const pred of predRowsForFixture) {
     scoreInto(overall, fixture, pred);
-    const provider = norm(pred.provider) || null;
-    if (provider) {
-      const key = pred.model ? `${provider}:${pred.model}` : provider;
-      if (!byProvider.has(key)) byProvider.set(key, newBucket());
+    const key = providerKey(pred);
+    if (key) {
+      seenProviders.add(key);
       scoreInto(byProvider.get(key), fixture, pred);
     }
+  }
+  for (const [key, bucket] of byProvider.entries()) {
+    if (!seenProviders.has(key)) bucket.missing += 1;
   }
 }
 
 console.log(JSON.stringify({
   coarse_materials: coarse,
-  ...summarize(overall),
+  prediction_rows: predRows.length,
+  duplicate_rows_dropped: duplicateRows,
+  ...(duplicateRows ? { duplicate_rows_by_provider: duplicatesByProvider } : {}),
+  ...summarize(overall, labelledFixtures.length),
+  skipped_needs_labelling: skipped,
+  // Back-compat name; missing predictions are now reported
+  // separately above instead of pooled into this count.
   skipped_needs_labelling_or_prediction: skipped,
   ...(byProvider.size
-    ? { by_provider: Object.fromEntries([...byProvider.entries()].sort().map(([k, b]) => [k, summarize(b)])) }
+    ? { by_provider: Object.fromEntries([...byProvider.entries()].sort().map(([k, b]) => [k, summarize(b, labelledFixtures.length)])) }
     : {}),
 }, null, 2));

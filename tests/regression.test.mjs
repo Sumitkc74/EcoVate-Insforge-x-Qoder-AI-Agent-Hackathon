@@ -8,7 +8,10 @@ import { isSavedScanId, mayRenderDataParam, scanResultFromStored } from '../src/
 import { allTimePointsByUser, compareCreatedAt, leaderboardFromRpc, leaderboardPointsByUser, leaderboardRpcFallbackReason, periodPointsByUser, rankLeaderboard } from '../src/lib/leaderboard.ts';
 import { countVerifiedImpactOnce } from '../src/lib/analytics.ts';
 import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../src/lib/prompt-guard.ts';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 let passed = 0;
 const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok - ${name}`); };
@@ -668,10 +671,113 @@ console.log(`\n${passed} passed`);
     && coarseMaterial('mixed plastic') === 'plastic');
   check('coarse aluminum/steel collapse to metal',
     coarseMaterial('aluminum') === 'metal' && coarseMaterial('steel') === 'metal');
-  check('coarse unknown/empty is trash, unmapped stays own class',
-    coarseMaterial('unknown') === 'trash'
-    && [...coarseMaterialSet([])][0] === 'trash'
+  check('coarse unknown/empty is NOT trash, unmapped stays own class',
+    coarseMaterial('unknown') === 'unknown'
+    && coarseMaterial('uncertain') === 'uncertain'
+    && coarseMaterialSet([]).size === 0
+    && coarseMaterial('trash') === 'trash'
+    && coarseMaterial('contaminated') === 'contaminated'
     && coarseMaterial('bioplastic') === 'bioplastic');
+
+  // Scorer: outcome categories stay separate, duplicates keep
+  // last, zero classes count in macro F1, Wilson interval present.
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'ecovate-score-'));
+    const fixtures = join(dir, 'fixtures.jsonl');
+    const preds = join(dir, 'predictions.jsonl');
+    const fx = (id, material) => JSON.stringify({
+      id, image: `${id}.jpg`, needs_labelling: false,
+      label: { packaging_type: null, materials: [material] },
+    });
+    writeFileSync(fixtures, [
+      fx('a', 'glass'), fx('b', 'trash'), fx('c', 'trash'),
+      fx('d', 'paper'), fx('e', 'metal'), fx('f', 'plastic'),
+      fx('g', 'cardboard'),
+    ].join('\n'));
+    const pr = (id, materials, extra = {}) => JSON.stringify({
+      id, packaging_type: null, materials, provider: 'gemini', model: 'm', ...extra,
+    });
+    writeFileSync(preds, [
+      pr('a', ['paper']),            // duplicate: superseded below
+      pr('a', ['glass']),            // keep last -> correct
+      pr('b', []),                   // missing material, NOT trash TP
+      pr('c', ['unknown']),          // uncertain, NOT trash TP
+      pr('d', [], { error: 'HTTP 503' }), // provider failure
+      pr('e', ['aluminum']),         // correct (coarse metal)
+      pr('f', ['paper']),            // valid but incorrect
+      // g: no row -> missing
+    ].join('\n'));
+    const out = JSON.parse(execFileSync(
+      'node', ['eval/score.mjs', '--coarse', fixtures, preds], { encoding: 'utf8' },
+    ));
+    check('scorer dedupes id+provider keeping last',
+      out.duplicate_rows_dropped === 1 && out.attempted === 6
+      && out.material_confusion.glass.glass === 1);
+    check('scorer separates valid/incorrect/uncertain/missing/failure',
+      out.outcomes.valid === 3 && out.outcomes.correct === 2
+      && out.outcomes.incorrect === 1 && out.outcomes.uncertain === 1
+      && out.outcomes.missing_material === 1
+      && out.outcomes.provider_failure === 1 && out.outcomes.missing === 1
+      && out.missing === 1);
+    check('scorer empty/unknown earns no trash true-positive',
+      out.per_material.trash.tp === 0 && out.per_material.trash.predicted === 0
+      && out.per_material.trash.recall === 0 && out.per_material.trash.f1 === 0
+      && out.material_confusion.trash.missing_material === 1
+      && out.material_confusion.trash.unknown === 1
+      && out.material_confusion.paper.provider_failure === 1);
+    check('scorer macro F1 includes zero classes',
+      out.materials_macro_classes === 6
+      && out.per_material.cardboard.f1 === 0
+      && Math.abs(out.materials_macro_f1 - (1 + 1) / 6) < 1e-9);
+    check('scorer exact match attempted vs valid with Wilson CI',
+      Math.abs(out.materials_exact_match - 2 / 6) < 1e-9
+      && Math.abs(out.materials_exact_match_valid - 2 / 3) < 1e-9
+      && out.materials_exact_match_wilson95.successes === 2
+      && out.materials_exact_match_wilson95.n === 6
+      && out.materials_exact_match_wilson95.low < 2 / 6
+      && out.materials_exact_match_wilson95.high > 2 / 6
+      && out.materials_exact_match_valid_wilson95.n === 3);
+    check('scorer by_provider buckets failures with their provider',
+      out.by_provider.gemini.outcomes.provider_failure === 1
+      && out.by_provider.gemini.missing === 1);
+  }
+
+  // Vision prompt: trash is answerable, unknown is not trash,
+  // contaminated/mixed detection is asked for on every path.
+  {
+    const { buildMaterialGuessPrompt, buildPackagingVisionPrompt, parseMaterialCondition } =
+      await import('../src/lib/vision/material-prompt.ts');
+    const guess = buildMaterialGuessPrompt(
+      ['glass', 'PET plastic', 'trash'], ['bottle', 'wrapper'],
+    );
+    check('guess prompt offers trash and unknown as distinct answers',
+      guess.includes('glass, PET plastic, trash, or "unknown"')
+      && guess.includes('Unknown is not trash')
+      && guess.includes('never as a default'));
+    check('guess prompt covers contaminated and mixed items',
+      guess.includes('"contaminated"') && guess.includes('"mixed_materials"')
+      && guess.includes('food-soiled') && guess.includes('metallised'));
+    const full = buildPackagingVisionPrompt();
+    check('full vision prompt trash vs unknown materials',
+      full.includes('["trash"]') && full.includes('not ["trash"]')
+      && full.includes('"condition"'));
+    check('condition parser validates vocabulary',
+      parseMaterialCondition('mixed materials') === 'mixed_materials'
+      && parseMaterialCondition('contaminated') === 'contaminated'
+      && parseMaterialCondition('banana') === null
+      && parseMaterialCondition(undefined) === null);
+    for (const path of [
+      '../src/app/api/material-guess/route.ts',
+      '../src/app/api/benchmark/material/route.ts',
+    ]) {
+      const route = readFileSync(new URL(path, import.meta.url), 'utf8');
+      check(`${path.split('/').slice(-2).join('/')} vocabulary includes trash, prompt shared`,
+        route.includes("'trash'") && route.includes('buildMaterialGuessPrompt'));
+    }
+    const groq = readFileSync(new URL('../src/lib/vision/groq-vision.ts', import.meta.url), 'utf8');
+    check('groq unknown is an abstention, not a failure',
+      groq.includes('uncertain: true') && groq.includes('buildPackagingVisionPrompt'));
+  }
 
   const { isSeattlePlace, getSeattleRules, SEATTLE_RULES_SOURCE } =
     await import('../src/lib/seattle-recycling.ts');

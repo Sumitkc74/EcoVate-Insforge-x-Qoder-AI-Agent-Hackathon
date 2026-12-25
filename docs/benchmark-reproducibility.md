@@ -1,0 +1,116 @@
+# Benchmark reproducibility
+
+How an EcoVate benchmark number is recorded so someone
+else — or EcoVate in six months — can tell exactly what
+was run, re-score it, and judge how much to trust it.
+Applies to the TrashNet runs in `eval/RESULTS.md`, future
+household-dataset runs
+(`docs/household-waste-dataset-plan.md`), and verification
+runs (`docs/verify-real-photo-protocol.md`).
+
+## The run record
+
+Every published number gets a record with:
+
+- **Date and timezone** the calls were made.
+- **Model and provider** exactly as returned per row
+  (`provider`/`model` fields in the predictions file), not
+  as intended. The 2026-12-24/25 Gemini 300 run is the
+  cautionary example: 296 of 300 rows carry the model tag
+  and 4 untagged rows were scored as empty — that belongs
+  in the record, and it is in `eval/RESULTS.md`.
+- **Code commit**: `git rev-parse HEAD` of the deployed
+  app for deployed runs (`POST /api/benchmark/material`),
+  or of the local tree for `scripts/provider-compare.mjs`
+  runs. A model name without a commit does not identify
+  the prompt, and the prompt is half the system.
+- **Fixtures**: file, row count, sample seed and per-class
+  count, plus the manifest (`eval/trashnet-manifest.json`)
+  that regenerates them. Fixtures and images are
+  gitignored; the manifest is the committed provenance.
+- **Predictions**: file name, row count, and a SHA-256 of
+  the file recorded in the results doc. Predictions are
+  gitignored (`/eval/predictions*.jsonl`), so without the
+  hash a later reader cannot confirm the file they hold is
+  the file that produced the published score. Failed calls
+  stay in the file as empty predictions with their error —
+  a provider failure is a result, not a row to delete.
+- **Scoring command** verbatim, e.g.
+  `node eval/score.mjs --coarse eval/fixtures-trashnet.jsonl eval/predictions-gemini-300.jsonl`.
+- **Conditions**: benchmark cap in force (default 40/day;
+  any temporary raise and its restoration), pacing, and
+  anything that interrupted the run.
+
+## Confusion matrix
+
+`eval/score.mjs` already emits a `confusion` map
+(`"gold -> predicted"` counts) per provider bucket.
+Publish it, or at least its largest off-diagonal cells,
+with every headline number: the Gemini 300 result
+(trash recall 0.12, plastic over-predicted 83 vs 50) is
+only interpretable from the confusion structure, and
+per-class precision/recall alone hides where the errors
+go. Quote counts, not just rates, so the matrix can be
+rebuilt.
+
+## Uncertainty (confidence intervals)
+
+Not yet computed by the scorer — until it is, add them by
+hand in the results doc and say how:
+
+- **Exact-match / recall / FAR-style proportions**: Wilson
+  score interval at 95%. It behaves at small n and near
+  0/1, where the normal approximation does not. Example of
+  why it matters: 18/20 (0.90) has a Wilson interval of
+  roughly 0.70–0.97, which is why the n=20 smoke numbers
+  were superseded rather than quoted.
+- **Macro F1 and other compound metrics**: bootstrap over
+  fixture rows (resample rows with replacement, re-score,
+  report the 2.5–97.5 percentile band), seeded so the
+  interval itself is reproducible.
+- Never compare two providers or two thresholds on point
+  estimates whose intervals overlap heavily and call one
+  better. State n beside every number, always.
+
+Adding Wilson intervals and the bootstrap to
+`eval/score.mjs` output is the natural follow-up; it is a
+code change and is not claimed as done here.
+
+## Resumable runs — current state and required behaviour
+
+**Current state (checked 2026-12-25): runs are not
+resumable.** `scripts/run-deployed-benchmark.mjs` and
+`scripts/provider-compare.mjs` hold rows in memory and
+write the predictions file at the end of each provider's
+loop, overwriting any previous file. A crash, a 429 cap
+stop, or a quota outage mid-run means re-running from the
+first fixture and re-spending quota on rows already
+answered — or, worse, quietly scoring a partial file as
+if it were the planned sample. `--limit` selects a
+stratified prefix; there is no offset, so chunked runs
+cannot tile the fixture set either.
+
+Required behaviour before the next large run (spec for the
+code change, not yet implemented):
+
+1. Append each prediction row to the output JSONL as soon
+   as it returns (flush per row), so an interruption loses
+   at most the in-flight call.
+2. On start, if the output file exists, load completed
+   fixture ids and skip them; refuse to mix rows from a
+   different provider/model/fixtures file into one output
+   (check the recorded fields, fail loudly on mismatch).
+3. A `--fresh` flag to deliberately start over, which
+   archives the old file rather than deleting it.
+4. On a 429/cap stop, print exactly how many rows are
+   complete, how many remain, and the command to resume.
+5. The final score is computed over the union file, and
+   the run record notes every interruption and resume —
+   a benchmark assembled across two days may span a model
+   or deployment change, and that must be visible, with
+   per-row dates available to check.
+
+Until that lands, keep runs within one day's cap, or raise
+the cap deliberately for one sitting (as the 300 run did)
+and record it — do not hand-merge partial prediction files
+without recording that that is what happened.

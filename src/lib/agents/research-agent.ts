@@ -73,6 +73,9 @@ const RECYCLABILITY_HEURISTIC: Record<string, number> = {
   'mixed plastic': 40,
   bioplastic: 30,
   'tetra pak': 60,
+  // Clearly non-recyclable residual waste: a determined 0,
+  // unlike an unknown material, which scores null.
+  trash: 0,
 };
 
 function recyclabilityFor(material: string): number | null {

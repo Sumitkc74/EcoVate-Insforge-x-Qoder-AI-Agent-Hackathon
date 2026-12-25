@@ -5,14 +5,48 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Leaderboard privacy: opt-out, rename, avatar change, and
+  account deletion now invalidate the cached board and every
+  cache hit is revalidated against the users table, so a
+  privacy change shows on the next board read instead of at
+  cache TTL; the shared-cache (`s-maxage`) header is gone.
+  Duplicate-photo check is an indexed lookup (migration
+  0012: generated dHash-band/SHA-256 columns + indexes, with
+  a trigger backstop so concurrent near-duplicate awards
+  answer 409; full-scan fallback until it runs).
+  Operational alerts extended beyond route failures:
+  per-provider failures, slow-call latency, hourly estimated
+  cost vs an owner-set budget, and missing-migration alerts
+  (thresholds in `src/lib/alert-rules.ts`, env-tunable).
+  WebP verification stays fail-closed for points (no WebP
+  decoder in declared dependencies; documented in
+  `docs/limitations.md`).
+- Benchmark scoring correction: empty/unknown answers are no
+  longer scored as trash, and provider failures, uncertain,
+  missing-material, and missing rows are counted separately
+  (duplicate id+provider rows keep last; macro F1 includes
+  zero classes; exact match carries a Wilson 95% interval;
+  material confusion matrix added). Corrected Gemini 300
+  TrashNet result: exact match 0.777 (233/300; valid-only
+  0.823), macro F1 0.737, trash recall 0.00 — superseding the
+  first scoring (0.797 / 0.767). The temporary 340/day
+  benchmark cap was restored to the default 40/day after the
+  run. Vision prompts now offer "trash" as a positive
+  non-recyclable answer distinct from "unknown", with
+  contaminated/mixed-material detection (shared prompt in
+  `src/lib/vision/material-prompt.ts`); that prompt change is
+  unmeasured until a held-out run. See `eval/RESULTS.md`.
+
 ### 1.0.0 — DRAFT, NOT RELEASED
 
 Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 `v1.0.0` tag exists until the blockers in
 `docs/release-notes-v1.0.0.md` are cleared: the 300-fixture
-TrashNet benchmark has not been run (only n=20/provider so
-far), Groq answered only 3/20 calls in that run (17 HTTP 503,
-no valid accuracy), and verification thresholds are still
+TrashNet Gemini run is done and corrected (exact 0.777, macro
+F1 0.737, trash recall 0.00; the fixed trash/unknown prompt
+still needs a held-out run), Groq answered only 3/20 calls in
+the smoke run (17 HTTP 503, no valid accuracy), and
+verification thresholds are still
 calibrated on synthetic cases only, with no real labelled
 completed-project photos. Draft notes and the full blockers
 checklist: `docs/release-notes-v1.0.0.md`. When released, this

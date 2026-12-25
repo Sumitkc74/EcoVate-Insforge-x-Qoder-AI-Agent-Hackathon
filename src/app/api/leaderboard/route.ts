@@ -35,25 +35,94 @@ import {
   leaderboardRpcFallbackReason,
   parseLeaderboardPeriod,
   rankLeaderboard,
-  type LeaderboardPeriod,
   type LeaderboardUser,
   type PeriodAction,
 } from '@/lib/leaderboard';
 import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
 import { isMissingObjectError, warnMissingMigration } from '@/lib/migration-status';
+import {
+  getCachedBoard,
+  invalidateLeaderboardCache,
+  leaderboardCacheGeneration,
+  setCachedBoard,
+  type CachedBoard,
+} from '@/lib/leaderboard-cache';
 
 // The board changes only when someone completes a DIY project, so
-// a 60-second cache is plenty — without it every dashboard load
-// re-reads the whole user_actions table. The response is identical
-// for every viewer (public by design, emails stripped), so it is
-// safe to cache in memory and at the edge. A fresh completion shows
-// up within a minute.
-const CACHE_TTL_MS = 60_000;
-// One cache slot per period (all / week / month).
-const cachedBoards = new Map<
-  LeaderboardPeriod,
-  { at: number; body: { success: true; period: LeaderboardPeriod; leaderboard: unknown[] } }
->();
+// a 60-second in-memory cache is plenty — without it every
+// dashboard load re-reads the whole user_actions table. The
+// response is identical for every viewer (public by design,
+// emails stripped). A fresh completion shows up within a minute.
+//
+// Privacy changes (opt-out, rename, avatar, account deletion)
+// invalidate this cache on the instance that stored the change
+// (lib/leaderboard-cache.ts), and every cache hit is revalidated
+// against the users table below before serving — routes are
+// separate functions in production, so invalidation alone might
+// not reach this instance. There is deliberately no s-maxage
+// shared-cache header anymore: a CDN copy cannot be invalidated
+// or revalidated by the app, so it would keep publishing an
+// opted-out user after they asked to be hidden.
+
+interface BoardMember { id: string; name: string; avatar: string | null }
+
+/**
+ * Is a cached board still safe to serve? Checks board members
+ * only (<=20 primary-key rows plus the opted-out set): anyone
+ * who opted out (including on a merged duplicate row, matched
+ * by email), was deleted, or changed name/avatar since the
+ * board was computed makes it stale. Scores and new members
+ * are not checked — those stay TTL-fresh. A missing opt-out
+ * column warns and skips only that check (no opt-out can be
+ * recorded until it exists); any other error throws, so the
+ * board fails closed instead of serving unverified.
+ */
+async function cachedBoardStillCurrent(cached: CachedBoard): Promise<boolean> {
+  const members = cached.body.leaderboard as BoardMember[];
+  if (members.length === 0) return true;
+  const ids = members.map((m) => m.id);
+  const [identity, optedOut] = await Promise.all([
+    serverDb.from('users')
+      .select('id, name, avatar, leaderboard_opt_out')
+      .in('id', ids),
+    serverDb.from('users')
+      .select('id, email')
+      .eq('leaderboard_opt_out', true),
+  ]);
+  let identityRows = identity.data as
+    { id: string; name: string | null; avatar: string | null; leaderboard_opt_out?: boolean }[] | null;
+  if (identity.error) {
+    if (!isMissingObjectError(identity.error)) throw identity.error;
+    warnMissingMigration(
+      'users.leaderboard_opt_out',
+      `cache revalidation cannot read opt-outs (${identity.error.message}); run docs/leaderboard.sql`,
+    );
+    const retry = await serverDb.from('users').select('id, name, avatar').in('id', ids);
+    if (retry.error) throw retry.error;
+    identityRows = retry.data as typeof identityRows;
+  }
+  if (!optedOut.error && Array.isArray(optedOut.data)) {
+    const outIds = new Set((optedOut.data as { id: string }[]).map((u) => u.id));
+    const outEmails = new Set(
+      (optedOut.data as { email: string | null }[])
+        .map((u) => (u.email || '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (ids.some((id) => outIds.has(id))) return false;
+    if (cached.memberEmails.some((email) => outEmails.has(email))) return false;
+  } else if (optedOut.error && !isMissingObjectError(optedOut.error)) {
+    throw optedOut.error;
+  }
+  const byId = new Map((identityRows ?? []).map((row) => [row.id, row]));
+  for (const member of members) {
+    const row = byId.get(member.id);
+    if (!row) return false; // deleted since the board was computed
+    if (row.leaderboard_opt_out === true) return false;
+    if ((row.name || '') !== (member.name || '')) return false;
+    if ((await imageUrlForDisplay(row.avatar || null)) !== (member.avatar || null)) return false;
+  }
+  return true;
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -61,18 +130,27 @@ export async function GET(request: NextRequest) {
     // user_actions dates; anything else is the all-time board.
     const period = parseLeaderboardPeriod(request.nextUrl.searchParams.get('period'));
     const since = leaderboardPeriodStart(period);
-    const cachedBoard = cachedBoards.get(period);
-    if (cachedBoard && Date.now() - cachedBoard.at < CACHE_TTL_MS) {
-      return NextResponse.json(cachedBoard.body, {
-        headers: { 'Cache-Control': 's-maxage=60, stale-while-revalidate=30' },
-      });
-    }
-
     // Public by design (names and scores only — emails are stripped
     // below), but the service client is still needed to read other
     // users' actions, so a missing service key is a 503, not a
-    // silent empty board.
+    // silent empty board. Asserted before the cache too: a hit is
+    // revalidated against the users table before serving.
     assertServiceKey();
+    const cachedBoard = getCachedBoard(period);
+    if (cachedBoard) {
+      if (await cachedBoardStillCurrent(cachedBoard)) {
+        return NextResponse.json(cachedBoard.body, {
+          headers: { 'Cache-Control': 'private, max-age=0, must-revalidate' },
+        });
+      }
+      // A member opted out / was deleted / changed profile:
+      // drop every period board and recompute below.
+      invalidateLeaderboardCache('cached board failed privacy revalidation');
+    }
+    // Captured before computing: if a privacy change invalidates
+    // the cache while this read is in flight, the result must
+    // not repopulate the cache with the pre-change board.
+    const cacheGeneration = leaderboardCacheGeneration();
     // Scores are derived, never stored: add up each user's History
     // actions. The users.sustainability_score column is not read —
     // it is a stale cache (a scan once reset it to 0) and a number
@@ -214,9 +292,16 @@ export async function GET(request: NextRequest) {
       period,
       leaderboard: board,
     };
-    cachedBoards.set(period, { at: Date.now(), body });
+    setCachedBoard(
+      period,
+      body,
+      cacheGeneration,
+      rankedUsers
+        .map((u) => (u.email || '').trim().toLowerCase())
+        .filter(Boolean),
+    );
     return NextResponse.json(body, {
-      headers: { 'Cache-Control': 's-maxage=60, stale-while-revalidate=30' },
+      headers: { 'Cache-Control': 'private, max-age=0, must-revalidate' },
     });
 
   } catch (error) {

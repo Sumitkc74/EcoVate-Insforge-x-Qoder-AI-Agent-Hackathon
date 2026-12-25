@@ -106,7 +106,7 @@ for (const file of files) {
 const REQUIRED = {
   users: ['id', 'email', 'name', 'avatar', 'sustainability_score', 'leaderboard_opt_out', 'created_at'],
   scans: ['id', 'user_id', 'product_name', 'materials', 'carbon_footprint', 'recyclability_score', 'image_url', 'packaging_type', 'estimated_co2_saved', 'label_text', 'diy_ideas', 'corrected_weight_kg', 'corrected_material_breakdown', 'scan_error', 'image_hash', 'scan_source', 'created_at'],
-  user_actions: ['id', 'user_id', 'scan_id', 'action_type', 'impact_score', 'image_url', 'feedback', 'project_title', 'verify_match_confidence', 'verify_code_seen', 'verify_code_ok', 'packaging_type', 'estimated_co2_saved', 'verify_photo_hash', 'verify_outcome', 'verify_reason', 'created_at'],
+  user_actions: ['id', 'user_id', 'scan_id', 'action_type', 'impact_score', 'image_url', 'feedback', 'project_title', 'verify_match_confidence', 'verify_code_seen', 'verify_code_ok', 'packaging_type', 'estimated_co2_saved', 'verify_photo_hash', 'verify_photo_dhash', 'verify_photo_sha256', 'verify_photo_dhash_band1', 'verify_photo_dhash_band2', 'verify_photo_dhash_band3', 'verify_photo_dhash_band4', 'verify_photo_dhash_band5', 'verify_photo_dhash_band6', 'verify_outcome', 'verify_reason', 'created_at'],
   usage_attempts: ['id', 'user_id', 'kind', 'scan_id', 'created_at'],
   alert_events: ['id', 'route', 'kind', 'created_at'],
   ai_metrics: ['id', 'route', 'outcome', 'provider', 'latency_ms', 'unavailable', 'created_at'],
