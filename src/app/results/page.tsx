@@ -993,11 +993,11 @@ function ResultsContent() {
                     </div>
                     {!sharesValid || shareSum <= 0 ? (
                       <p className="text-sm text-red-600 mb-3">
-                        Each share must be 0\u2013100, and at least one must be above 0.
+                        Each share must be 0–100, and at least one must be above 0.
                       </p>
                     ) : Math.round(shareSum) !== 100 ? (
                       <p className="text-sm text-gray-600 mb-3">
-                        Shares add to {Math.round(shareSum)}% \u2014 they are scaled to 100% for the
+                        Shares add to {Math.round(shareSum)}% — they are scaled to 100% for the
                         calculation.
                       </p>
                     ) : null}

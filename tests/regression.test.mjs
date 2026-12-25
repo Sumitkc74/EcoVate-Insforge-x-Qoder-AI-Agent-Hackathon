@@ -778,5 +778,19 @@ console.log(`\n${passed} passed`);
     && securitySql.includes("'verify_feedback'")
     && securitySql.includes('user_actions_one_award_per_photo_hash')
     && securitySql.includes('RAISE NOTICE'));
+  // Literal unicode escapes in JSX text render verbatim (badge \u00b7 bug);
+  // escapes inside JS strings are fine, so only flag unquoted occurrences.
+  const jsxFiles = ['dashboard', 'results', 'verify', 'project', 'page', 'scan', 'history', 'leaderboard'];
+  let literalEscapes = 0;
+  for (const name of jsxFiles) {
+    try {
+      const src = readFileSync(new URL(`../src/app/${name === 'page' ? 'page' : name + '/page'}.tsx`, import.meta.url), 'utf8');
+      for (const line of src.split('\n')) {
+        const stripped = line.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, '');
+        if (/\\u[0-9a-fA-F]{4}/.test(stripped)) literalEscapes++;
+      }
+    } catch { /* page may not exist */ }
+  }
+  check('no literal unicode escapes in JSX text', literalEscapes === 0);
   console.log(`\n${passed} passed total`);
 }

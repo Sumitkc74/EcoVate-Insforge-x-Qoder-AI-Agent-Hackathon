@@ -1051,7 +1051,7 @@ export default function DashboardPage() {
                 }`}
                 title={badge.detail}
               >
-                {badge.label} \u00b7 {badge.detail}
+                {badge.label} · {badge.detail}
               </span>
             ))}
           </div>

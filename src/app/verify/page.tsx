@@ -991,7 +991,7 @@ function VerifyContent() {
         <div className="bg-white rounded-2xl shadow-lg p-4 mt-6">
           <h2 className="font-semibold text-gray-900 mb-1">Extra photos (optional)</h2>
           <p className="text-sm text-gray-500 mb-3">
-            Add up to 3 more photos, such as a close-up. Each is checked for feedback only \u2014
+            Add up to 3 more photos, such as a close-up. Each is checked for feedback only —
             no points, and your main photo is unchanged.
           </p>
           {extraPhotos.length > 0 && (
