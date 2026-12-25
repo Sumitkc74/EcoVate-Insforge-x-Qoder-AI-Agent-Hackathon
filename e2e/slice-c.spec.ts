@@ -96,22 +96,24 @@ test('barcode lookup failure keeps manual entry available', async ({ page }) => 
     contentType: 'application/json',
     body: JSON.stringify({ error: 'That barcode was not found. You can still enter the details yourself.' }),
   }));
-  await page.route('**/api/material-guess**', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({}),
-  }));
   await page.goto('/scan');
-  // 1x1 PNG upload to reach the details/barcode form.
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
-    'base64',
-  );
-  await page.locator('input[type="file"]').first().setInputFiles({
-    name: 'mock.png', mimeType: 'image/png', buffer: png,
-  });
-  await page.getByLabel('Barcode numbers').fill('3017624010701');
-  await page.getByRole('button', { name: 'Look up' }).click();
+  // The barcode form is on the initial scan page — do NOT upload a
+  // photo first: that switches to the preview branch, unmounts this
+  // form, and the fill below then waits on a detached input forever.
+  const barcode = page.getByLabel('Barcode numbers');
+  await expect(barcode).toBeVisible();
+  await expect(barcode).toBeEditable();
+  // Hydration can re-render and detach the input mid-fill; poll so a
+  // detached node is retried against the fresh one instead of timing out.
+  await expect.poll(async () => {
+    await barcode.fill('3017624010701');
+    return barcode.inputValue();
+  }).toBe('3017624010701');
+  const lookup = page.getByRole('button', { name: 'Look up' });
+  await expect(lookup).toBeEnabled();
+  await lookup.click();
   await expect(page.getByRole('status')).toContainText('not found');
-  await expect(page.getByLabel('Barcode numbers')).toBeEditable();
+  await expect(barcode).toBeEditable();
 });
 
 for (const path of ['/', '/login', '/privacy', '/terms', '/cookie']) {
