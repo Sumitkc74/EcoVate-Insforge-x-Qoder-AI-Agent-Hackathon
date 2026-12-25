@@ -1,0 +1,195 @@
+# Staging cross-account isolation
+
+`tests/cross-account-isolation.mjs` proves one signed-in account
+(B) cannot reach another account's (A's) data on **staging**:
+not through the app API (History, Dashboard, signed photo URL,
+delete) and, when configured, not by querying Supabase directly
+with B's own token (Row Level Security).
+
+It is non-destructive when isolation holds. The only write it
+attempts is B deleting A's seeded scan, which must be refused
+(404), after which it checks A's scan still exists.
+
+## Warning: staging currently shares the production database
+
+Today there is no separate staging database — staging shares the
+production Supabase project. **Do not run this check live until
+staging has its own Supabase project** (step 1 below). Pointing
+it at anything backed by production would run delete attempts
+and token-bearing requests against real user data. The staging
+guard (host allowlist + `ECOVATE_STAGING_CONFIRM=staging`) is a
+safety net against accidents, not a substitute for a separate
+staging project: never add a production host to the allowlist.
+
+## Setup
+
+1. **Create a separate staging Supabase project.** In the
+   Supabase dashboard, create a new project used only for
+   staging. Run the SQL in `supabase/migrations/` in order
+   (0001–0007, see `supabase/README.md`) in its SQL editor.
+   0001 (schema) and 0004 (RLS fix) are the minimum for this
+   check; running all of them keeps staging identical to
+   production.
+2. **Deploy a staging copy of the app against it.** Set the
+   staging deployment's `NEXT_PUBLIC_SUPABASE_URL`,
+   `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and
+   `SUPABASE_SERVICE_ROLE_KEY` to the *staging* project's
+   values, and configure Google sign-in redirect URLs for the
+   staging host. Verify the staging deployment is not reading
+   production data before seeding anything.
+3. **Seed two accounts and one scan.** Sign in to staging as
+   account A and account B (two separate Google accounts you
+   control). As A, scan one item with a photo, recently, so it
+   sits in A's first History page (the check reads the first
+   50). Note that scan's id — it is `ECOVATE_SCAN_ID`.
+4. **Collect tokens.** `ECOVATE_TOKEN_A` / `ECOVATE_TOKEN_B`
+   are each account's Supabase session access token from the
+   staging deployment. They are short-lived, so collect them
+   right before a live run and expect to refresh them. Never
+   commit them, paste them into chat, or reuse production
+   tokens. The script never prints token values.
+5. **Optional cookies.** The image proxy proves photo ownership
+   by session cookie, not bearer token. Set `ECOVATE_COOKIE_A`
+   (A's session cookie header for the staging host) to also
+   assert the photo opens for its owner; without it that one
+   assertion is skipped and the B/anon-blocked assertions still
+   run. `ECOVATE_COOKIE_B` is optional the same way.
+
+## Environment variables
+
+| Variable | Required for live | Purpose |
+| --- | --- | --- |
+| `ECOVATE_STAGING_URL` | yes | Staging app base URL |
+| `ECOVATE_TOKEN_A` | yes | Bearer token, account A (scan owner) |
+| `ECOVATE_TOKEN_B` | yes | Bearer token, account B |
+| `ECOVATE_SCAN_ID` | yes | A's seeded scan id (with photo, recent) |
+| `ECOVATE_STAGING_HOSTS` | yes | Comma-separated host allowlist (see below) |
+| `ECOVATE_STAGING_CONFIRM` | yes | Must be exactly `staging` |
+| `ECOVATE_STAGING_SUPABASE_URL` | no | Staging Supabase project URL, e.g. `https://<ref>.supabase.co` (no path); enables direct RLS checks with the anon key |
+| `ECOVATE_STAGING_SUPABASE_ANON_KEY` | no | Staging project's anon key |
+| `ECOVATE_PHOTO_URL` | no | A's signed photo URL; defaults to the `image_url` A gets from `/api/history` |
+| `ECOVATE_COOKIE_A` | no | A's session cookie; enables the owner-opens-photo assertion |
+| `ECOVATE_COOKIE_B` | no | B's session cookie |
+| `ECOVATE_STAGING_REQUIRED` | no | `1` forces a live run and fails on missing fixtures |
+
+`ECOVATE_STAGING_HOSTS` lists hostnames only (no scheme, no
+port), comma-separated, for **every** host the script contacts:
+the staging app host, the photo URL host if it differs, and the
+staging Supabase host (`<ref>.supabase.co`). Tokens are only
+ever sent to allowlisted hosts; any other host aborts the run
+before a request is made.
+
+## Dry-run vs live
+
+Dry-run is the default. It prints the plan and which env vars
+are present/missing (never their values), makes no network
+calls, and exits 0 — safe anywhere, including with no fixtures
+set at all:
+
+```bash
+node tests/cross-account-isolation.mjs
+```
+
+A live run needs an explicit opt-in, either flag or env:
+
+```bash
+node tests/cross-account-isolation.mjs --live
+# or
+ECOVATE_STAGING_REQUIRED=1 node tests/cross-account-isolation.mjs
+```
+
+In live mode, missing required fixtures **fail** (exit 1)
+instead of skipping. `CI=true` alone no longer forces a live
+run — CI jobs that should enforce this set
+`ECOVATE_STAGING_REQUIRED=1` explicitly (the workflow below
+does).
+
+On Windows PowerShell, set env vars for the session first, then
+run the same node command:
+
+```powershell
+$env:ECOVATE_STAGING_URL = "https://<staging-host>"
+$env:ECOVATE_STAGING_HOSTS = "<staging-host>,<ref>.supabase.co"
+$env:ECOVATE_STAGING_CONFIRM = "staging"
+# ... tokens, scan id, Supabase URL/anon key ...
+node tests/cross-account-isolation.mjs        # dry-run first
+node tests/cross-account-isolation.mjs --live
+```
+
+## What a live run checks
+
+1. **History** — A sees the seeded scan; B's scans and actions
+   never reference it.
+2. **Dashboard** — A and B resolve to different profiles; B's
+   recent scans/actions exclude A's scan.
+3. **Direct Supabase RLS** (only when both
+   `ECOVATE_STAGING_SUPABASE_URL` and
+   `ECOVATE_STAGING_SUPABASE_ANON_KEY` are set; setting exactly
+   one is a misconfiguration and fails). These bypass the app
+   API, whose service-role key ignores RLS, and query PostgREST
+   directly:
+   - As B (`apikey` = anon key, `Authorization: Bearer
+     <ECOVATE_TOKEN_B>`): `GET /rest/v1/users?select=id,email`
+     returns at most B's own row — no other users' emails.
+   - As B: `GET /rest/v1/scans?select=id,user_id` does not
+     contain A's scan id (and every row belongs to B).
+   - Anon (anon key only, no user token): both queries return
+     an empty list or 401.
+   The Supabase host must be in `ECOVATE_STAGING_HOSTS`, same as
+   the app host. Row contents and emails are never printed.
+4. **Photo** — A's signed photo URL returns 404 for B and for
+   an anonymous request (and 200 for A when
+   `ECOVATE_COOKIE_A` is set).
+5. **Write isolation** — B deleting A's scan is refused (404)
+   and A's scan survives.
+
+## CI (manual workflow)
+
+`.github/workflows/staging-isolation.yml` runs the live check
+on `workflow_dispatch` only — never on push or pull request, so
+it cannot fire with stale tokens. It sets
+`ECOVATE_STAGING_REQUIRED=1` and
+`ECOVATE_STAGING_CONFIRM=staging`, reads everything else from
+repository secrets, and runs
+`node tests/cross-account-isolation.mjs --live`.
+
+Create these repository secrets (Settings → Secrets and
+variables → Actions), all staging-only values:
+
+- `ECOVATE_STAGING_URL`
+- `ECOVATE_STAGING_HOSTS`
+- `ECOVATE_TOKEN_A`
+- `ECOVATE_TOKEN_B`
+- `ECOVATE_SCAN_ID`
+- `ECOVATE_PHOTO_URL` (optional)
+- `ECOVATE_COOKIE_A` (optional)
+- `ECOVATE_COOKIE_B` (optional)
+- `ECOVATE_STAGING_SUPABASE_URL`
+- `ECOVATE_STAGING_SUPABASE_ANON_KEY`
+
+Unset optional secrets arrive as empty strings and are treated
+as missing, so the photo-owner assertion and — if both Supabase
+secrets are unset — the direct RLS checks are skipped with a
+visible `skip` line in the log. Set both Supabase secrets for
+full coverage. Tokens expire, so refresh `ECOVATE_TOKEN_A/B`
+(and cookies, if used) shortly before dispatching a run.
+
+Note: workflow files cannot be pushed through the push-files
+route (it lacks the Workflows permission), so
+`staging-isolation.yml` has to be added through the GitHub web
+UI. The script and this doc push normally.
+
+## Troubleshooting
+
+- **Refusing staging target / Supabase URL / photo URL** — the
+  host is not in `ECOVATE_STAGING_HOSTS`, or
+  `ECOVATE_STAGING_CONFIRM` is not `staging`. Fix the allowlist;
+  never add a production host to make it pass.
+- **A history loads but seeded scan missing** — the scan fell
+  out of A's first 50 History rows, or `ECOVATE_SCAN_ID` is
+  stale. Seed a fresh scan as A and update the id.
+- **401s everywhere** — tokens expired. Collect fresh session
+  tokens for both accounts and re-run.
+- **RLS checks skipped** — one or both Supabase env vars are
+  unset. Set both (and allowlist the Supabase host) to enable.
+- **Owner photo assertion skipped** — set `ECOVATE_COOKIE_A`.

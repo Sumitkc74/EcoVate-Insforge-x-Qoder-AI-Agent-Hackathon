@@ -30,8 +30,38 @@ import { TRASHNET_CLASSES } from '../eval/coarse.mjs';
 const DATA_DIR = 'eval/data/trashnet';
 const ZIP_PATH = 'eval/data/dataset-resized.zip';
 const FIXTURES_PATH = 'eval/fixtures-trashnet.jsonl';
+const MANIFEST_PATH = 'eval/trashnet-manifest.json';
+const SOURCE_URL = 'https://github.com/garythung/trashnet';
 const DOWNLOAD_URL =
   'https://huggingface.co/datasets/garythung/trashnet/resolve/main/dataset-resized.zip';
+
+// Known full-dataset totals for the resized TrashNet archive
+// (2,527 images). These describe the source dataset, not the
+// seeded sample written to the fixtures file.
+export const TRASHNET_CLASS_COUNTS_TOTAL = {
+  glass: 501,
+  paper: 594,
+  cardboard: 403,
+  plastic: 482,
+  metal: 410,
+  trash: 137,
+};
+
+// Provenance metadata carried on every fixture row. Extra
+// fields are ignored by eval/score.mjs and
+// scripts/provider-compare.mjs, which read only
+// id/image/label/needs_labelling/coarse_class. `split` is
+// 'sample' because TrashNet has no official split used here:
+// rows are a seeded stratified sample, not a test split.
+export const TRASHNET_FIXTURE_METADATA = {
+  dataset: 'trashnet',
+  dataset_licence: 'MIT',
+  label_provenance: 'folder class (Thung & Yang)',
+  coarse_only: true,
+  class_counts_total: TRASHNET_CLASS_COUNTS_TOTAL,
+  image_dimensions_note: '512x384 resized',
+  split: 'sample',
+};
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -136,6 +166,9 @@ export function buildFixtures(classRoot, perClass, seed) {
         needs_labelling: false,
         source: 'trashnet',
         coarse_class: cls,
+        ...TRASHNET_FIXTURE_METADATA,
+        sample_seed: seed,
+        per_class: perClass,
       });
     }
   }
@@ -153,6 +186,41 @@ async function download() {
   console.log(JSON.stringify({ downloaded_bytes: buffer.length, files_extracted: written, data_dir: DATA_DIR }, null, 2));
 }
 
+// Committed provenance record for the generated sample. It
+// carries dataset metadata only — no images and no fixture
+// rows — so the sample is reproducible from the seed without
+// committing the gitignored fixtures or dataset.
+export function buildManifest(fixtures, perClass, seed) {
+  const generatedCounts = {};
+  for (const cls of TRASHNET_CLASSES) {
+    generatedCounts[cls] = fixtures.filter((f) => f.coarse_class === cls).length;
+  }
+  return {
+    dataset: 'trashnet',
+    dataset_name: 'TrashNet',
+    dataset_licence: 'MIT',
+    citation: 'Thung & Yang, TrashNet (Stanford CS229)',
+    source_url: SOURCE_URL,
+    download_url: DOWNLOAD_URL,
+    label_provenance: 'folder class (Thung & Yang)',
+    coarse_only: true,
+    split: 'sample',
+    image_dimensions_note: '512x384 resized',
+    class_counts_total: TRASHNET_CLASS_COUNTS_TOTAL,
+    total_images: Object.values(TRASHNET_CLASS_COUNTS_TOTAL)
+      .reduce((sum, n) => sum + n, 0),
+    sample_seed: seed,
+    per_class: perClass,
+    generated_count: fixtures.length,
+    generated_counts: generatedCounts,
+    fixtures: FIXTURES_PATH,
+    note: 'Seeded stratified sample, not an official TrashNet split. '
+      + 'Fixtures and images are gitignored and never committed; '
+      + 'regenerate with: node scripts/trashnet-eval.mjs --fixtures '
+      + `--per-class ${perClass} --seed ${seed}`,
+  };
+}
+
 function generateFixtures() {
   const perClass = Math.max(1, Math.floor(Number(opt('--per-class', '25')) || 25));
   const seed = Math.floor(Number(opt('--seed', '42')) || 42);
@@ -163,8 +231,10 @@ function generateFixtures() {
   }
   const { fixtures, counts } = buildFixtures(classRoot, perClass, seed);
   writeFileSync(FIXTURES_PATH, fixtures.map((f) => JSON.stringify(f)).join('\n') + '\n');
+  writeFileSync(MANIFEST_PATH, JSON.stringify(buildManifest(fixtures, perClass, seed), null, 2) + '\n');
   console.log(JSON.stringify({
-    fixtures: FIXTURES_PATH, total: fixtures.length, per_class: perClass, seed, counts,
+    fixtures: FIXTURES_PATH, manifest: MANIFEST_PATH,
+    total: fixtures.length, per_class: perClass, seed, counts,
     note: 'Coarse material labels only. Score with eval/score.mjs --coarse.',
   }, null, 2));
 }

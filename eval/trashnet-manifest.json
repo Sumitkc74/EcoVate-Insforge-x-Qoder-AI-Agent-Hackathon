@@ -1,0 +1,34 @@
+{
+  "dataset": "trashnet",
+  "dataset_name": "TrashNet",
+  "dataset_licence": "MIT",
+  "citation": "Thung & Yang, TrashNet (Stanford CS229)",
+  "source_url": "https://github.com/garythung/trashnet",
+  "download_url": "https://huggingface.co/datasets/garythung/trashnet/resolve/main/dataset-resized.zip",
+  "label_provenance": "folder class (Thung & Yang)",
+  "coarse_only": true,
+  "split": "sample",
+  "image_dimensions_note": "512x384 resized",
+  "class_counts_total": {
+    "glass": 501,
+    "paper": 594,
+    "cardboard": 403,
+    "plastic": 482,
+    "metal": 410,
+    "trash": 137
+  },
+  "total_images": 2527,
+  "sample_seed": 42,
+  "per_class": 25,
+  "generated_count": 150,
+  "generated_counts": {
+    "glass": 25,
+    "paper": 25,
+    "cardboard": 25,
+    "plastic": 25,
+    "metal": 25,
+    "trash": 25
+  },
+  "fixtures": "eval/fixtures-trashnet.jsonl",
+  "note": "Seeded stratified sample, not an official TrashNet split. Fixtures and images are gitignored and never committed; regenerate with: node scripts/trashnet-eval.mjs --fixtures --per-class 25 --seed 42"
+}

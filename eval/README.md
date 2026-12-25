@@ -63,6 +63,29 @@ node scripts/trashnet-eval.mjs --fixtures --per-class 25 --seed 42
 node scripts/trashnet-eval.mjs --smoke      # scoring pipeline, no AI
 ```
 
+Each fixture row also carries provenance metadata (extra fields
+that `eval/score.mjs` and `scripts/provider-compare.mjs` ignore):
+
+- `dataset`: `"trashnet"`; `dataset_licence`: `"MIT"`.
+- `label_provenance`: `"folder class (Thung & Yang)"` — the label
+  is the dataset folder the image came from, not a human
+  re-labelling.
+- `coarse_only`: `true` — coarse material only, no packaging
+  type, weight, proportions or verify outcome.
+- `sample_seed` / `per_class`: the seed and per-class count the
+  sample was generated with (defaults 42 / 25).
+- `class_counts_total`: known full-dataset totals per class
+  (glass 501, paper 594, cardboard 403, plastic 482, metal 410,
+  trash 137; 2,527 total) — source-dataset size, not sample size.
+- `image_dimensions_note`: `"512x384 resized"`.
+- `split`: `"sample"` — a seeded stratified sample, not an
+  official TrashNet train/test split; do not report it as one.
+
+`--fixtures` also writes the committed `eval/trashnet-manifest.json`
+(dataset name, licence, citation, source/download URLs, class
+totals, sample seed, per-class and generated counts; no images),
+so the sample is reproducible without committing fixtures or data.
+
 Fixtures carry coarse material labels only (no packaging type,
 weight or proportions), so score with `--coarse`, which collapses
 EcoVate materials (PET/HDPE/mixed plastic -> plastic,
