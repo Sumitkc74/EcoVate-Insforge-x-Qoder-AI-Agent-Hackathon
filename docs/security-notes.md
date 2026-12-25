@@ -240,3 +240,74 @@ Input guard (added Dec 22, 2026, `src/lib/prompt-guard.ts`):
   instead of forcing a public GitHub issue. It is public by
   design (NEXT_PUBLIC_), so only publish an address meant for
   that.
+
+## Privacy fail-closed audit + durable rate limiting (Dec 24, 2026, slice A)
+
+Grepped the privacy-sensitive paths (image, profile, leaderboard
+opt-out, export, delete, verify duplicate, anon) for fallbacks
+that turn an error into "allow". Rule applied: a
+missing-migration error may degrade gracefully only when the
+protected state cannot exist yet (no column = no recorded
+opt-outs/hashes); any other error must fail closed.
+
+Real fail-opens found and fixed:
+
+- **Leaderboard opt-out re-check** (`/api/leaderboard`): any
+  error left the board as computed, so a transient DB failure
+  could publish an opted-out user (e.g. via an older RPC).
+  Now a missing column still warns and serves (nothing can be
+  recorded yet); any other error throws and the board is not
+  served. The 60s board cache still means an opt-out can take
+  up to a minute to appear — documented, unchanged.
+- **Verify duplicate-photo check** (`/api/verify`): any error
+  skipped the check, so a DB hiccup let an already-awarded
+  photo earn points again. Now only a missing
+  `verify_photo_hash` column skips (with the migration
+  warning); any other error answers 503 before an attempt is
+  claimed or AI runs.
+- **Account/history deletes**: `deleteGuestAccount` and the
+  history bulk/linked deletes ignored row-delete errors and
+  reported success while rows survived. Row-delete errors now
+  throw (500, not "deleted"); a missing optional table
+  (`usage_attempts`, `project_checklists`, `user_supplies`
+  before their SQL) is still tolerated — nothing to delete in
+  a table that does not exist. Photo-file removal stays
+  best-effort (orphan sweep is the backstop), as before.
+
+Checked and already fail-closed (no change):
+
+- `/api/image`: signature + owning session both required,
+  every failure is the same 404, auth exceptions return false.
+  Avatars remain public by design. `existingPhotoKeys` fails
+  open only about whether to mint a signed URL for the owner's
+  own row; `/api/image` still enforces signature + session, so
+  it cannot disclose another user's photo.
+- Profile opt-out: unreadable/unwritable opt-out echoes `null`
+  (honest "not stored", browser-only hiding), never a guessed
+  stored value.
+- Export (`/api/backup`, `/api/backup/photos`): token unset =
+  every request refused; constant-time compare; listing/table
+  errors throw instead of exporting a partial dump as success.
+- Anon/guest: HMAC token plus a live users row required (dead
+  account = dead token); guest pool, daily caps, velocity and
+  attempt claims already fail closed on counting errors, with
+  missing-table legacy fallbacks warned via
+  `[migration-missing]`.
+
+Durable rate limiting (supersedes the barcode in-memory note
+above): `GET /api/barcode` now counts 30/minute per source and
+300/minute globally in Postgres
+(`supabase/migrations/0009_durable_rate_limit.sql`,
+`rate_limit_buckets` + atomic `check_rate_limit()`, RLS on, no
+policies, service-role only), shared across instances instead
+of multiplied by them. The client IP is HMAC-hashed before it
+reaches the database, so no raw IPs are stored; buckets idle
+over a day can be removed with `prune_rate_limit_buckets()`.
+Until the SQL runs — or on any DB error/malformed result — the
+old per-instance in-memory limiter decides and a warning is
+logged (`[migration-missing]` for the missing migration, also
+probed on `/api/metrics`): degraded, never unlimited. Fixed
+window, so a burst straddling a boundary can reach 2x the
+limit across two adjacent windows; acceptable for this
+unauthenticated soft brake, per-account AI caps remain in
+`usage_attempts`.

@@ -39,12 +39,26 @@ export async function GET(request: NextRequest) {
   let rows: AiMetricRow[] = [];
   let truncated = false;
   try {
-    const { data, error } = await serverDb
+    // Cache/cost columns ride along once their migration has
+    // run (see lib/ai-metrics.ts header); before that the
+    // select errors and the base-column select below serves,
+    // with cache/cost reported as unknown/uncosted.
+    let data: AiMetricRow[] | null = null;
+    let error: unknown = null;
+    ({ data, error } = await serverDb
       .from('ai_metrics')
-      .select('route, outcome, provider, latency_ms, unavailable, created_at')
+      .select('route, outcome, provider, latency_ms, unavailable, created_at, cache_hit, cost_usd, input_tokens, output_tokens, cost_status')
       .gte('created_at', since)
       .order('created_at', { ascending: false })
-      .limit(MAX_ROWS);
+      .limit(MAX_ROWS));
+    if (error) {
+      ({ data, error } = await serverDb
+        .from('ai_metrics')
+        .select('route, outcome, provider, latency_ms, unavailable, created_at')
+        .gte('created_at', since)
+        .order('created_at', { ascending: false })
+        .limit(MAX_ROWS));
+    }
     if (!error && Array.isArray(data)) {
       source = 'ai_metrics';
       rows = data as AiMetricRow[];

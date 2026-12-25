@@ -84,6 +84,11 @@ const PROBES: Probe[] = [
     run: async (serverDb) => serverDb.from('provider_circuit').select('provider').limit(1),
   },
   {
+    id: 'rate_limit_buckets',
+    sql: 'supabase/migrations/0009_durable_rate_limit.sql',
+    run: async (serverDb) => serverDb.from('rate_limit_buckets').select('bucket_key').limit(1),
+  },
+  {
     id: 'alert_events',
     sql: 'docs/concurrency-constraints.sql',
     run: async (serverDb) => serverDb.from('alert_events').select('id').limit(1),

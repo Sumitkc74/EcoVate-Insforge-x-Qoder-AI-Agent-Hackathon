@@ -21,7 +21,7 @@ import { municipalRulesForPlace } from '@/lib/municipal-recycling';
 import { diySafetyWarnings } from '@/lib/diy-safety';
 import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/local-recycling';
 import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
-import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, uncertaintyRange, EMISSION_FACTOR_REFERENCES } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -904,7 +904,7 @@ function ResultsContent() {
                     <h2 className="font-semibold text-gray-900">Estimated Saving if Upcycled</h2>
                     <span className="text-2xl font-bold text-green-700">{upcyclePotential ? formatCo2eRange(upcyclePotential) : 'Unavailable'}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{upcyclePotential ? `A separate estimate from recycling: keeping this item out of landfill, plus assuming the finished project replaces about half an equivalent new item (the range runs from no replacement to full replacement). It is potential until your completion photo is verified — verification proves the project was made, the saving itself stays an estimate. Worth ${diyPointsIfVerified} points if verified. Do not add this to the recycling figure: one item, one route.` : 'No published factor covers this material, so no upcycle saving figure is shown; finishing a project still earns the base points if verified.'}</p>
+                  <p className="text-sm text-gray-600">{upcyclePotential ? `${UPCYCLE_ESTIMATE_LABEL} It is potential until your completion photo is verified — verification proves the project was made, the saving itself stays an estimate. Worth ${diyPointsIfVerified} points if verified.` : 'No published factor covers this material, so no upcycle saving figure is shown; finishing a project still earns the base points if verified.'}</p>
                   <p className="text-xs text-gray-500 mt-2">
                     Factor sources:{' '}
                     {EMISSION_FACTOR_REFERENCES.map((ref, i) => (

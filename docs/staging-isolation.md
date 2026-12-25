@@ -10,22 +10,24 @@ It is non-destructive when isolation holds. The only write it
 attempts is B deleting A's seeded scan, which must be refused
 (404), after which it checks A's scan still exists.
 
-## Warning: staging currently shares the production database
+## Staging has its own Supabase project
 
-Today there is no separate staging database — staging shares the
-production Supabase project. **Do not run this check live until
-staging has its own Supabase project** (step 1 below). Pointing
-it at anything backed by production would run delete attempts
-and token-bearing requests against real user data. The staging
-guard (host allowlist + `ECOVATE_STAGING_CONFIRM=staging`) is a
-safety net against accidents, not a substitute for a separate
-staging project: never add a production host to the allowlist.
+Staging now runs on a separate Supabase project,
+`ppdtwqmpnrvstnksmdkb` (`https://ppdtwqmpnrvstnksmdkb.supabase.co`),
+not the production project. Live staging checks may run against
+it once the setup below is confirmed — in particular that the
+staging deployment's Supabase env vars point at this project and
+that `supabase/migrations/` has been applied there. The staging
+guard (host allowlist + `ECOVATE_STAGING_CONFIRM=staging`) stays
+as a safety net against accidents: never add a production host
+to the allowlist, and never reuse production tokens.
 
 ## Setup
 
-1. **Create a separate staging Supabase project.** In the
-   Supabase dashboard, create a new project used only for
-   staging. Run the SQL in `supabase/migrations/` in order
+1. **Use the staging Supabase project `ppdtwqmpnrvstnksmdkb`.**
+   It already exists and is used only for staging; do not create
+   another one or point staging at production. Confirm the SQL
+   in `supabase/migrations/` has been run there in order
    (0001–0007, see `supabase/README.md`) in its SQL editor.
    0001 (schema) and 0004 (RLS fix) are the minimum for this
    check; running all of them keeps staging identical to

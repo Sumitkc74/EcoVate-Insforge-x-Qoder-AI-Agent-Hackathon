@@ -6,7 +6,7 @@
  */
 import { after } from 'next/server';
 import { serverDb } from './data/supabase';
-import { recordAiMetricRow } from './ai-metrics';
+import { aiMetricRow, recordAiMetricRow } from './ai-metrics';
 
 const WINDOW_MS = 10 * 60 * 1000;
 const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
@@ -112,7 +112,11 @@ export function recordAiMetric(
   outcome: string,
   extra: Record<string, unknown> = {},
 ): void {
-  console.log('ai_metric', JSON.stringify({ route, outcome, ...extra }));
+  // Log the normalized row (cache_hit/cost_usd/cost_status
+  // included) rather than raw extra, so log lines and DB rows
+  // carry the same explicit cost semantics. Extra keys that are
+  // not metric fields (ideas count, scan source) stay out.
+  console.log('ai_metric', JSON.stringify(aiMetricRow(route, outcome, extra)));
   // Persist every metric (not just failures) when ai_metrics
   // exists, so /api/metrics can report rates and latency.
   recordAiMetricRow(route, outcome, extra);

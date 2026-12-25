@@ -26,7 +26,7 @@ import { recordAiMetric } from '../alerts';
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage, supabase, normalizeUser } from '../data/supabase';
 import { storageKeyFromUrl } from '../data/storage';
-import { warnMissingMigration } from '../migration-status';
+import { isMissingObjectError, warnMissingMigration } from '../migration-status';
 
 // Thrown when the server itself is misconfigured (the service key is
 // missing). Distinct from an auth failure so routes can answer 503.
@@ -300,7 +300,7 @@ export async function guestPoolResetAt(): Promise<string | null> {
 
 export async function guestPoolMessage(): Promise<string> {
   // Metric only: no user data, photos, or codes in logs.
-  recordAiMetric('guest_limit', 'hit');
+  recordAiMetric('guest_limit', 'hit', { provider: 'none', cacheHit: false, noProviderCall: true });
   const resetAt = await guestPoolResetAt();
   if (!resetAt) return GUEST_POOL_MESSAGE;
   return `Guest logins are exhausted for the day. Guest access resets at ${new Date(resetAt).toUTCString()}. Sign in with Google to continue now.`;
@@ -900,14 +900,29 @@ export async function deleteGuestAccount(userId: string): Promise<void> {
     // Photos are best effort; the rows still go.
   }
   // Rows: scans and actions reference users.id, so the users row
-  // goes last. A missing usage_attempts table just returns an
-  // error object, not a throw.
-  await serverDb.from('usage_attempts').delete().eq('user_id', userId);
-  await serverDb.from('user_actions').delete().eq('user_id', userId);
-  await serverDb.from('scans').delete().eq('user_id', userId);
-  await serverDb.from('project_checklists').delete().eq('user_id', userId);
-  await serverDb.from('user_supplies').delete().eq('user_id', userId);
-  await serverDb.from('users').delete().eq('id', userId);
+  // goes last. A delete error is NOT swallowed: reporting
+  // "account deleted" while rows survive is a privacy failure,
+  // so any real error throws and the caller answers 500 instead
+  // of success (the expiry sweep catches per account and retries
+  // next run). The one tolerated error is a missing optional
+  // table (usage_attempts / project_checklists / user_supplies
+  // before their one-time SQL ran) — there is nothing in a table
+  // that does not exist to delete.
+  const rowDeletes: [string, PromiseLike<{ error: unknown }>][] = [
+    ['usage_attempts', serverDb.from('usage_attempts').delete().eq('user_id', userId)],
+    ['user_actions', serverDb.from('user_actions').delete().eq('user_id', userId)],
+    ['scans', serverDb.from('scans').delete().eq('user_id', userId)],
+    ['project_checklists', serverDb.from('project_checklists').delete().eq('user_id', userId)],
+    ['user_supplies', serverDb.from('user_supplies').delete().eq('user_id', userId)],
+    ['users', serverDb.from('users').delete().eq('id', userId)],
+  ];
+  for (const [table, deletion] of rowDeletes) {
+    const { error } = await deletion;
+    if (error && !isMissingObjectError(error)) {
+      console.error(`Account delete failed on ${table} (fail-closed):`, error);
+      throw error;
+    }
+  }
 }
 
 // Sweep guests inactive for GUEST_EXPIRY_DAYS or more. Last

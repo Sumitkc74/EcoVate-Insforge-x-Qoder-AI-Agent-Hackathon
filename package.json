@@ -1,13 +1,14 @@
 {
   "name": "sustain-ify",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx tests/regression.test.mjs",
+    "test": "tsx tests/regression.test.mjs && tsx tests/slice-a.test.mjs && tsx tests/slice-b2.test.mjs && node tests/db-integration.mjs",
+    "test:db": "node tests/db-integration.mjs",
     "test:staging": "node tests/staging-regression.mjs",
     "test:e2e": "playwright test"
   },

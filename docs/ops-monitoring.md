@@ -77,3 +77,34 @@ LOAD_TEST_CONFIRM=yes LOAD_TEST_URL=http://localhost:3000 \
 Public read-only pages only, small fixed rate, production
 target refused. AI routes are excluded on purpose: they spend
 real quota and caps.
+
+## Recorded runs — 2026-12-24
+
+Honest scope: these were local dry/local runs, not production
+proof. No real backup file was available locally, and the load
+target was a local build, not the deployed site.
+
+- **Backup-restore dry run:** `node scripts/backup-restore-test.mjs`
+  (built-in sample, no file argument) — OK. It validated the
+  sample shape (users 1, scans 1, user_actions 1,
+  usage_attempts 0), printed the insert order, and wrote
+  nothing. This proves the validator runs; it does **not**
+  prove a real weekly backup restores. That still needs the
+  decrypted real export validated the same way, then a scratch
+  project restore (see above).
+- **Load test, dry:** `node scripts/load-test.mjs` — printed the
+  plan (20 requests: 5 rounds × `/`, `/login`, `/privacy`,
+  `/terms`, concurrency 4), sent nothing.
+- **Load test, local run:** against a local `next start` build
+  on `http://localhost:3217` (existing `.next` build, warmed
+  with one request first):
+  `LOAD_TEST_CONFIRM=yes LOAD_TEST_URL=http://localhost:3217 node scripts/load-test.mjs --run`
+  — 20 requests, 0 failures, p50 59ms, p95 95ms. Small,
+  read-only, public pages only, local machine: a smoke result,
+  not a capacity claim for the deployed site. AI routes were
+  excluded as designed.
+- **DB integration, mock:** `npm run test:db` — 9 assertions
+  passed, no network. Live staging mode was not run (no staging
+  credentials in this environment); it is read-only and refused
+  for any host but the staging project
+  `ppdtwqmpnrvstnksmdkb.supabase.co`.

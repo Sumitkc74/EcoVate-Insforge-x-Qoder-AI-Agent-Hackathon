@@ -14,15 +14,21 @@
  * hints for the user to check and edit.
  *
  * Rate limited: this route is unauthenticated and proxies a
- * third party, so one source gets 30 lookups/minute and one
- * instance serves at most 300/minute (in-memory soft brake —
- * see lib/rate-limit.ts). Repeat lookups are also edge-cached
- * below, so normal use never approaches either bound.
+ * third party, so one source gets 30 lookups/minute and the
+ * app serves at most 300/minute. The counters are durable and
+ * shared across instances (lib/durable-rate-limit.ts, SQL in
+ * supabase/migrations/0009_durable_rate_limit.sql; the client
+ * IP is hashed before it reaches the database). Until that SQL
+ * runs — or on any DB error — the per-instance in-memory brake
+ * (lib/rate-limit.ts) decides instead: degraded, never
+ * unlimited. Repeat lookups are also edge-cached below, so
+ * normal use never approaches either bound.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { mapOpenFoodFactsProduct, normalizeBarcode } from '@/lib/barcode';
 import { SlidingWindowRateLimiter, clientIpFromHeaders } from '@/lib/rate-limit';
+import { checkDurableRateLimit } from '@/lib/durable-rate-limit';
 
 const perIpLimiter = new SlidingWindowRateLimiter(30, 60_000);
 const globalLimiter = new SlidingWindowRateLimiter(300, 60_000);
@@ -33,8 +39,21 @@ const OFF_FIELDS =
 export async function GET(request: NextRequest) {
   // Count every request, valid code or not: probing with junk
   // codes must not be cheaper than real lookups.
-  const perIp = perIpLimiter.check(clientIpFromHeaders(request.headers));
-  const global = perIp.allowed ? globalLimiter.check('barcode') : perIp;
+  const ip = clientIpFromHeaders(request.headers);
+  const perIp = await checkDurableRateLimit({
+    key: `barcode:ip:${ip}`,
+    limit: 30,
+    windowSeconds: 60,
+    fallback: () => perIpLimiter.check(ip),
+  });
+  const global = perIp.allowed
+    ? await checkDurableRateLimit({
+        key: 'barcode:global',
+        limit: 300,
+        windowSeconds: 60,
+        fallback: () => globalLimiter.check('barcode'),
+      })
+    : perIp;
   if (!perIp.allowed || !global.allowed) {
     const retryAfter = Math.max(perIp.retryAfterSeconds, global.retryAfterSeconds);
     return NextResponse.json(

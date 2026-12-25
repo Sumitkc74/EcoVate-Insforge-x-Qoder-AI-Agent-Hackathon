@@ -256,35 +256,135 @@ export function estimateRecyclingCo2e(
  * Upcycle (DIY reuse) route — a different quantity from
  * recycling, and not a published factor. Reuse does not earn
  * WARM's recycling credit (that credit is virgin production
- * displaced by reprocessing). What reuse can avoid is (a)
- * landfilling the item now, and (b) some production of a new
- * item the project replaces — but displacement is unknown for
- * any one project (a planter may replace a bought planter, or
- * nothing). So this is a disclosed scenario range, per kg:
- *   low     = landfill factor only (no displaced purchase);
- *   central = landfill + 50% of the production central factor
- *             (half-displacement assumption, stated wherever
- *             the figure is shown — not a measurement);
- *   high    = landfill + full production high factor
- *             (full displacement of an equivalent new item).
- * Added project materials are not counted (unknown), and the
- * item may still be landfilled later, so even the low end is
- * diversion/delay, not permanent avoidance. A scan counts
- * toward ONE route only: recycling potential and upcycle
- * potential for the same item must never be added together
- * (see countVerifiedImpactOnce in lib/analytics.ts).
+ * displaced by reprocessing), and this estimate counts
+ * AVOIDED PRODUCTION ONLY: keeping the item out of landfill
+ * today is diversion/delay (it may still be landfilled when
+ * the project ends), so no landfill term is added — the
+ * previous version added one, which also double-counted if
+ * the item was later landfilled anyway.
+ *
+ * Avoided production per kg = production factor x
+ * displacement x lifespan/quality, where:
+ * - displacement (0 to <1, never 1) is the share of an
+ *   equivalent new purchase the project actually replaces.
+ *   Even the high scenario caps at 0.8: a handmade substitute
+ *   rarely replaces a bought item one-for-one (different
+ *   function/quality, the purchase may happen anyway, added
+ *   project materials are uncounted).
+ * - lifespan/quality (0 to 1) is the service the project
+ *   gives relative to a new item: a planter that cracks in a
+ *   season displaces only part of a bought planter's life.
+ *   Capped at 1 — outliving a new item earns no extra credit.
+ * Both are stated scenario assumptions, not measurements;
+ * no published factor exists for "this DIY project".
+ *
+ * Scenarios (displacement x lifespan/quality x production):
+ *   low     = 0 x 0.25 x production low = 0
+ *             (nothing displaced: no avoided production);
+ *   central = 0.625 x 0.8 x production central
+ *             (effective 0.5 — deliberately the same effective
+ *             factor as the previous half-displacement central,
+ *             now decomposed, so points pricing barely moves:
+ *             only the dropped landfill term changes it, e.g.
+ *             a cardboard box goes 12 -> 11 points, a PET
+ *             bottle stays 12; past awards are unchanged);
+ *   high    = 0.8 x 1.0 x production high
+ *             (long-lived project, most of a purchase avoided
+ *             — still not full displacement).
+ * upcycleSensitivity() exposes the intermediate short-lived
+ * scenario too. A scan counts toward ONE route only:
+ * recycling potential and upcycle potential for the same
+ * item must never be added together (see
+ * countVerifiedImpactOnce in lib/analytics.ts).
  */
-export const UPCYCLE_DISPLACEMENT_CENTRAL = 0.5;
+export const UPCYCLE_DISPLACEMENT = { low: 0, central: 0.625, high: 0.8 } as const;
+export const UPCYCLE_LIFESPAN_QUALITY = { low: 0.25, central: 0.8, high: 1 } as const;
+/** Displacement share assumed in the central scenario (< 1). */
+export const UPCYCLE_DISPLACEMENT_CENTRAL = UPCYCLE_DISPLACEMENT.central;
+/** Central displacement x lifespan/quality: the effective factor. */
+export const UPCYCLE_EFFECTIVE_CENTRAL =
+  UPCYCLE_DISPLACEMENT.central * UPCYCLE_LIFESPAN_QUALITY.central;
+
+/** Plain-English labels for wherever the upcycle figure is shown. */
+export const UPCYCLE_ESTIMATE_LABEL =
+  'Estimated avoided production only: this assumes the finished project replaces part of an equivalent new item, for part of its life. It does not count keeping the item out of landfill, and it is separate from the recycling figure — one item, one route.';
+export const UPCYCLE_SCENARIO_LABELS = {
+  low: 'No purchase replaced — no avoided production.',
+  shortLived: 'A purchase is partly replaced, but the project lasts only about a quarter as long as a new item.',
+  central: 'The project replaces about five-eighths of a purchase and lasts about four-fifths as long as a new item.',
+  high: 'Long-lived project replacing most (never all) of an equivalent new purchase.',
+} as const;
+
+export interface UpcycleScenario {
+  id: 'low' | 'shortLived' | 'central' | 'high';
+  label: string;
+  displacement: number;
+  lifespanQuality: number;
+  /** displacement x lifespanQuality, applied to the production factor. */
+  effectiveFactor: number;
+  estimate: AvoidedEstimate | null;
+}
+
+function upcycleRangeFor(
+  displacement: number,
+  lifespanQuality: number,
+  production: 'low' | 'central' | 'high',
+): (factor: EmissionFactor) => Co2eRange {
+  const effective = displacement * lifespanQuality;
+  return (factor) => {
+    const value = effective * factor.productionKgCo2ePerKg[production];
+    return { low: value, central: value, high: value };
+  };
+}
+
 export function estimateUpcycleCo2e(
   breakdown: { material: string; percentage: number }[],
   weightKg: number | null | undefined,
 ): AvoidedEstimate | null {
-  return estimateWithFactor(breakdown, weightKg, (factor) => ({
-    low: factor.landfillKgCo2ePerKg,
-    central:
-      factor.landfillKgCo2ePerKg +
-      UPCYCLE_DISPLACEMENT_CENTRAL * factor.productionKgCo2ePerKg.central,
-    high: factor.landfillKgCo2ePerKg + factor.productionKgCo2ePerKg.high,
+  const low = estimateWithFactor(
+    breakdown, weightKg,
+    upcycleRangeFor(UPCYCLE_DISPLACEMENT.low, UPCYCLE_LIFESPAN_QUALITY.low, 'low'),
+  );
+  const central = estimateWithFactor(
+    breakdown, weightKg,
+    upcycleRangeFor(UPCYCLE_DISPLACEMENT.central, UPCYCLE_LIFESPAN_QUALITY.central, 'central'),
+  );
+  const high = estimateWithFactor(
+    breakdown, weightKg,
+    upcycleRangeFor(UPCYCLE_DISPLACEMENT.high, UPCYCLE_LIFESPAN_QUALITY.high, 'high'),
+  );
+  if (!low || !central || !high) return null;
+  return { ...central, low: low.low, high: high.high };
+}
+
+/**
+ * Sensitivity of the upcycle estimate to displacement and
+ * lifespan/quality, as labelled scenarios (production factor
+ * held at central except low/high, which use its low/high).
+ * The central scenario is the points basis; the others exist
+ * so the range is explainable, not a black box.
+ */
+export function upcycleSensitivity(
+  breakdown: { material: string; percentage: number }[],
+  weightKg: number | null | undefined,
+): UpcycleScenario[] {
+  const scenarios: Omit<UpcycleScenario, 'estimate' | 'effectiveFactor'>[] = [
+    { id: 'low', label: UPCYCLE_SCENARIO_LABELS.low, displacement: UPCYCLE_DISPLACEMENT.low, lifespanQuality: UPCYCLE_LIFESPAN_QUALITY.low },
+    { id: 'shortLived', label: UPCYCLE_SCENARIO_LABELS.shortLived, displacement: UPCYCLE_DISPLACEMENT.central, lifespanQuality: UPCYCLE_LIFESPAN_QUALITY.low },
+    { id: 'central', label: UPCYCLE_SCENARIO_LABELS.central, displacement: UPCYCLE_DISPLACEMENT.central, lifespanQuality: UPCYCLE_LIFESPAN_QUALITY.central },
+    { id: 'high', label: UPCYCLE_SCENARIO_LABELS.high, displacement: UPCYCLE_DISPLACEMENT.high, lifespanQuality: UPCYCLE_LIFESPAN_QUALITY.high },
+  ];
+  return scenarios.map((scenario) => ({
+    ...scenario,
+    effectiveFactor: scenario.displacement * scenario.lifespanQuality,
+    estimate: estimateWithFactor(
+      breakdown, weightKg,
+      upcycleRangeFor(
+        scenario.displacement,
+        scenario.lifespanQuality,
+        scenario.id === 'low' ? 'low' : scenario.id === 'high' ? 'high' : 'central',
+      ),
+    ),
   }));
 }
 
@@ -359,7 +459,7 @@ export function formatCo2eRange(range: Co2eRange): string {
  * could inflate the stored number). Now the saving term comes
  * from this table: the scan's detected materials, the assumed
  * (or user-corrected) weight, and the UPCYCLE central scenario
- * (landfill + half-displaced production — see
+ * (avoided production only, effective factor 0.5 — see
  * estimateUpcycleCo2e), deliberately separate from the Impact
  * tab's recycling potential. The AI idea's own estimate is display
  * only and never an input here.

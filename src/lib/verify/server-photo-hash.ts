@@ -9,19 +9,29 @@
  * still only a transitive optional dependency of Next.js and
  * is not imported) — box-averages the pixels to the same 9x8
  * grayscale grid the client uses, and hashes that. The verify
- * route prefers this hash and falls back to the client's only
- * when the server cannot decode:
+ * route uses this hash or none — there is no client fallback
+ * (see resolvePhotoHashes in photo-hash.ts):
  *
  * - WebP has no pure-JS decoder in the declared dependencies
- *   (jpeg-js/pngjs only; sharp arrives transitively via Next
- *   and is not imported, and the usual WebP decoders are WASM,
- *   not pure JS), so WebP submissions keep the client-advisory
- *   hash. Exact-bytes SHA-256 still applies server-side either
- *   way, and the challenge code remains the fraud defence; a
- *   modified client can only weaken the near-duplicate check
- *   for its own WebP uploads. Closing this needs a dependency
- *   decision (declared sharp, or a WASM WebP decoder) — see
- *   docs/security-notes.md.
+ *   (jpeg-js/pngjs only; sharp is present in node_modules
+ *   only as Next's transitive optional dependency and is not
+ *   imported — relying on an undeclared package would break
+ *   on any install that prunes it). Writing a decoder is not
+ *   a feasible subset either: real-world WebP is mostly lossy
+ *   VP8 (a full video codec: DCT, probability tables, loop
+ *   filter) and lossless VP8L adds Huffman + LZ77 + colour/
+ *   predictor transforms, plus extended/animated containers —
+ *   a partial VP8L-only decoder would still refuse most
+ *   genuine WebP photos while adding a large attack surface.
+ *   So points-mode verification fails closed for WebP (and
+ *   for JPEG/PNG the server cannot decode): refused before
+ *   cap/AI spend, plain message asking for JPEG/PNG. The
+ *   in-app flow downscales large photos to JPEG already;
+ *   only a small (<=1024px) WebP passes through unchanged, so
+ *   the refusal mainly meets direct API clients. Feedback-only
+ *   mode (no points, no duplicate guard) still accepts WebP.
+ *   Closing this properly needs a dependency decision
+ *   (declared sharp, or a WASM WebP decoder).
  * - Corrupt/truncated images, and images over the pixel cap
  *   below, return null rather than throwing into the verify
  *   flow; the upload/storage validation rejects truly broken
@@ -144,8 +154,9 @@ export function grayscaleGrid9x8(image: DecodedImage, orientation: number | null
 /**
  * dHash (16 hex chars) computed server-side from the uploaded
  * bytes, or null when the server cannot decode them (WebP,
- * corrupt, over the pixel cap) — the caller then falls back
- * to the client-supplied advisory hash.
+ * corrupt, over the pixel cap). Null means the near-duplicate
+ * check is unavailable and points mode must refuse — never
+ * substitute the client-supplied hash.
  */
 export function serverDhash(bytes: Uint8Array): string | null {
   if (!bytes || bytes.length === 0) return null;
@@ -157,4 +168,30 @@ export function serverDhash(bytes: Uint8Array): string | null {
   if (decoded.data.length < width * height * 4) return null;
   const orientation = jpegExifOrientation(bytes);
   return dhashFromGrayscale(grayscaleGrid9x8(decoded, orientation));
+}
+
+export interface ServerPhotoHashAssessment {
+  dhash: string | null;
+  imageType: ReturnType<typeof detectImageType>;
+  nearDuplicateCheck: 'available' | 'unavailable';
+  /** Why the check is unavailable, for logs/messages; null when available. */
+  unavailableReason: 'webp_no_server_decoder' | 'undecodable' | 'unknown_type' | null;
+}
+
+/** serverDhash plus the reason it is null, so callers can fail closed clearly. */
+export function assessServerPhotoHash(bytes: Uint8Array): ServerPhotoHashAssessment {
+  const imageType = bytes && bytes.length > 0 ? detectImageType(bytes) : null;
+  const dhash = serverDhash(bytes);
+  if (dhash) return { dhash, imageType, nearDuplicateCheck: 'available', unavailableReason: null };
+  return {
+    dhash: null,
+    imageType,
+    nearDuplicateCheck: 'unavailable',
+    unavailableReason:
+      imageType === 'image/webp'
+        ? 'webp_no_server_decoder'
+        : imageType === null
+          ? 'unknown_type'
+          : 'undecodable',
+  };
 }

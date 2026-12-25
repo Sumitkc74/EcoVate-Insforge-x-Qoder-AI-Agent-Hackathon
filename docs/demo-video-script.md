@@ -1,5 +1,11 @@
 # EcoVate demo video script (60–90 seconds)
 
+Status (2026-12-24): the demo video has been recorded following
+this script. The raw file is kept out of git; uploading it
+(GitHub release / YouTube unlisted) and linking it from the
+README is the remaining owner step. Until that link lands, the
+README GIF is a screenshot slideshow, not the video.
+
 Record at https://ecovate.sumitkc74.com.np/ — phone or desktop,
 1080p, captions on. Use a guest account or a clean test account;
 never show email addresses, API keys, or other users' data.

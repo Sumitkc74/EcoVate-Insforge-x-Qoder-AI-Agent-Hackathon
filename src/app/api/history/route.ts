@@ -246,15 +246,20 @@ export async function DELETE(request: NextRequest) {
         const linked = actions.filter((a) => a.scan_id && scanIds.includes(a.scan_id));
         const deletedImpact = linked.reduce((sum, a) => sum + (a.impact_score || 0), 0);
         if (scanIds.length > 0) {
-          await serverDb.from('user_actions').delete().eq('user_id', userId).in('scan_id', scanIds);
-          await serverDb.from('scans').delete().eq('user_id', userId);
+          // Delete errors throw: never report deleted while the
+          // rows (and their photos' references) survive.
+          const { error: actionsError } = await serverDb.from('user_actions').delete().eq('user_id', userId).in('scan_id', scanIds);
+          if (actionsError) throw actionsError;
+          const { error: scansError } = await serverDb.from('scans').delete().eq('user_id', userId);
+          if (scansError) throw scansError;
         }
         return NextResponse.json({ success: true, deletedCount: scanIds.length, deletedImpact, ...(await remainingTotals(userId)) });
       }
 
       // type === 'all-projects': delete every action, keep the scans.
       const deletedImpact = actions.reduce((sum, a) => sum + (a.impact_score || 0), 0);
-      await serverDb.from('user_actions').delete().eq('user_id', userId);
+      const { error: deleteAllError } = await serverDb.from('user_actions').delete().eq('user_id', userId);
+      if (deleteAllError) throw deleteAllError;
       return NextResponse.json({ success: true, deletedCount: actions.length, deletedImpact, ...(await remainingTotals(userId)) });
     }
 
@@ -286,11 +291,12 @@ export async function DELETE(request: NextRequest) {
       );
 
       // Delete linked actions first, then the scan itself.
-      await serverDb
+      const { error: linkedError } = await serverDb
         .from('user_actions')
         .delete()
         .eq('scan_id', id)
         .eq('user_id', userId);
+      if (linkedError) throw linkedError;
       const { error: deleteError } = await serverDb
         .from('scans')
         .delete()

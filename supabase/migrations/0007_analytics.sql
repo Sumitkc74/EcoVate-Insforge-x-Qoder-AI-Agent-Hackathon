@@ -50,7 +50,13 @@ AS $$
       CASE
         WHEN a.action_type = 'diy_completed' AND a.scan_id IS NOT NULL
         THEN ROW_NUMBER() OVER (
-          PARTITION BY a.scan_id
+          -- Partition by action_type too: ranking only within
+          -- completions. Partitioning by scan_id alone let an
+          -- earlier scanned/diy_selected row for the same scan
+          -- take rank 1, pushing the first real completion to
+          -- rank 2 so it was dropped as a "duplicate" (JS
+          -- countVerifiedImpactOnce counts it).
+          PARTITION BY a.scan_id, a.action_type
           ORDER BY a.created_at ASC, a.id ASC
         )
         ELSE 1

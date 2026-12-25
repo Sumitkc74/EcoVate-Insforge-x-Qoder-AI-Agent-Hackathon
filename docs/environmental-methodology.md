@@ -22,12 +22,22 @@ where they are weak. The factor table itself lives in
 - **Estimated (upcycle / DIY)** — a *separate* quantity, not
   the recycling figure. Reuse does not earn WARM's recycling
   credit (virgin production displaced by reprocessing). The
-  upcycle estimate is a disclosed scenario per kg: low =
-  landfill factor only (diversion/delay, no displaced
-  purchase), central = landfill + 50% of the production
-  factor (half-displacement assumption), high = landfill +
-  full production factor. Added project materials are not
-  counted, and the item may still be landfilled later. It
+  upcycle estimate counts **avoided production only**: no
+  landfill term, because keeping the item out of landfill
+  today is diversion/delay (it may still be landfilled when
+  the project ends) and adding one double-counted that case.
+  Per kg it is `production factor × displacement ×
+  lifespan/quality`, where displacement is the share of an
+  equivalent new purchase actually replaced (never 1 — even
+  the high scenario caps at 0.8) and lifespan/quality is the
+  service given relative to a new item (capped at 1).
+  Scenarios: low = 0 × 0.25 (nothing replaced, no avoided
+  production), short-lived = 0.625 × 0.25, central =
+  0.625 × 0.8 (effective 0.5), high = 0.8 × 1.0. These are
+  stated assumptions, not measurements — no published factor
+  exists for a DIY project — and `upcycleSensitivity()` in
+  `src/lib/emission-factors.ts` exposes each labelled
+  scenario. Added project materials are not counted. It
   depends on the item, not on which DIY idea was picked.
   Recycling and upcycle potentials are alternatives for one
   item and are **never added together**; totals count a scan
@@ -148,7 +158,12 @@ A verified DIY project earns
 base 10, plus 20 per kg of the upcycle central scenario
 above (not the recycling figure), with the saving counted
 toward points capped at 1 kg
-(30 points maximum). Realistic savings for one package are
+(30 points maximum). The central effective factor is still
+0.5 (now 0.625 displacement × 0.8 lifespan/quality), so
+awards barely moved when the landfill term was dropped: a
+PET bottle still earns 12 and an aluminium can 13, while a
+cardboard box — whose landfill factor was the largest —
+went 12 → 11. Past awards are unchanged. Realistic savings for one package are
 tens to a few hundred grams, so typical awards are 10–17
 points; the cap only binds on an unusual material/weight
 pairing and bounds what a wrong packaging type could mint.
@@ -235,10 +250,13 @@ tab.
   which is why awards dropped when the basis changed. The
   AI field remains in stored ideas; removing it from the
   generation prompt is a separate cleanup.
-- The upcycle central figure rests on a half-displacement
-  assumption with no published factor behind it; the range
-  (no displacement to full) is the honest statement, and
-  added project materials are uncounted.
+- The upcycle figure rests on displacement (≤0.8, never
+  full) and lifespan/quality assumptions with no published
+  factor behind them; the labelled sensitivity range (no
+  displacement through long-lived, most-of-a-purchase) is
+  the honest statement, and added project materials are
+  uncounted. Whether a given project displaced any purchase
+  at all is unknowable from a photo.
 - Recycling only avoids these emissions if the material is
   actually collected, sorted and reprocessed; contamination
   and local acceptance decide that, not the scan.
@@ -276,12 +294,22 @@ matching an already-awarded (`diy_completed`) photo exactly,
 or within 5 of 64 dHash bits, is refused with 409 before any
 cap or AI spend. Only awarded photos are compared, so
 retrying the same project after a failed or inconclusive
-attempt is never blocked. WebP has no server decoder here, so
-WebP submissions fall back to the browser-computed dHash,
-which stays advisory — a modified client can forge it; the
-exact-bytes hash and the challenge code still apply. Hashes
-stored before server decoding are client hashes of the same
-oriented pixels and remain comparable, within a bit or two of
+attempt is never blocked. The browser-computed dHash is
+never trusted or stored: WebP has no server decoder here
+(no declared pure-JS decoder; sharp is only Next's
+transitive optional dependency, and a VP8/VP8L decoder
+subset would still refuse most real WebP), so points-mode
+verification **fails closed** for WebP — and for JPEG/PNG
+the server cannot decode — refusing before cap/AI spend
+with a plain request for a JPEG/PNG photo. Exact-bytes
+SHA-256 alone cannot stop a re-encoded reuse, so it is not
+enough to award points. Feedback-only mode (no points)
+still accepts WebP, and the in-app flow downscales large
+photos to JPEG, so only a small WebP meets the refusal.
+Stored hashes carry their provenance (`src:server`); legacy
+rows without it hold client hashes of the same oriented
+pixels and remain comparable against the now always
+server-computed candidate, within a bit or two of
 downscale-method difference.
 
 Photos are stripped of EXIF/metadata before any AI provider

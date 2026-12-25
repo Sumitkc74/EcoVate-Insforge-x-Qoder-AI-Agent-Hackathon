@@ -6,7 +6,10 @@ AI-powered circular-economy platform that turns item photos into verified reuse 
 
 ![EcoVate screenshot slideshow](docs/demo.gif)
 
-_Slideshow of the 29 Nov 2026 screenshots, not a screen recording._
+_Slideshow of the 29 Nov 2026 screenshots, not a screen recording.
+A 60–90 second demo video has been recorded following
+[docs/demo-video-script.md](docs/demo-video-script.md); its public
+link will be added here once uploaded (the raw file stays out of git)._
 
 Built for the **Insforge x Qoder AI Agent Hackathon**, forked from [namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon](https://github.com/namumali/EcoVate-Insforge-x-Qoder-AI-Agent-Hackathon).
 
@@ -41,8 +44,10 @@ Beyond the hackathon core, I hardened the app for real public use on free tiers:
 
 ![Scan consent](docs/screenshots/scan-consent.png)
 
+_Scan screen showing the 18+ and photo-consent checkboxes before any upload (29 Nov 2026)._
+
 - **Failed scans can be retried** — if the AI cannot analyse a photo, the scan is saved in History as failed, with the photo kept and a Retry action that re-runs the analysis on the same photo. No generic template ideas are ever shown.
-- **Dashboard and history** — past scans, impact totals, and the leaderboard, with custom display names and avatars. Deleting a scan or project updates the list at once (see [Instant History deletes](#instant-history-deletes)).
+- **Dashboard and history** — past scans, impact totals, and the leaderboard, with custom display names and avatars. Leaderboard opt-out is stored server-side (`users.leaderboard_opt_out`, set via `PATCH /api/profile`) and removes you from every leaderboard path, not just your own browser. Deleting a scan or project updates the list at once (see [Instant History deletes](#instant-history-deletes)).
 - **Guest or Google sign-in** — use it as a guest, or sign in with Google to keep history across devices. A guest account is deleted when it signs out, and inactive guests are swept after 7 days. When the shared guest pool is exhausted, the app shows when it resets and offers Google sign-in that returns you to the same scan with your work intact.
 - **Scan source tags** — Results and History label each scan Manual entry, AI vision, or On-device reading. If both vision providers fail, a one-tap "Continue with these details" confirms the form details manually. Rescanning the same photo dedupes for free unless you corrected the details, which runs a fresh analysis.
 
@@ -55,6 +60,8 @@ Beyond the hackathon core, I hardened the app for real public use on free tiers:
 5. The user picks a project, completes it, and verifies it with a photo of the finished project beside the handwritten challenge code to score points.
 
 ![Verify with the challenge code](docs/screenshots/verify-challenge.png)
+
+_Verification: finished project beside the handwritten 4-character challenge code (29 Nov 2026)._
 
 The agents live in `src/lib/agents`: the coordinator runs the scan, the vision agent reads the photo, the research agent looks up sustainability facts, and the DIY agent writes the reuse projects. If the AI cannot analyse a photo, the scan is saved in History as a failed scan — the photo is kept, the error is shown, and Retry re-runs the analysis on the same photo. There are deliberately no fallback template ideas: a scan with no AI-made ideas is not a scan at all.
 
@@ -214,6 +221,8 @@ Deleting a scan or project from History used to wait on a full refetch of the li
 
 ![End a project from History](docs/screenshots/history-delete.png)
 
+_Ending a project from History (29 Nov 2026)._
+
 Confirming drops the card from the list at once — no waiting spinner.
 
 ## Backups
@@ -237,25 +246,37 @@ Captured from the live demo on 29 November 2026. The scan screen shows the 18+ a
 
 ![Welcome screen](docs/screenshots/home.jpg)
 
+_Signed-out welcome screen with guest and Google sign-in options (29 Nov 2026)._
+
 **Scan packaging**
 
 ![Scan packaging](docs/screenshots/scan.jpg)
+
+_Scan page: take or upload a photo of packaging to analyse (29 Nov 2026)._
 
 **Analyzing your photo**
 
 ![Analyzing your photo](docs/screenshots/analyzing.jpg)
 
+_Analysis in progress while the photo is read on-device and by AI vision (29 Nov 2026)._
+
 **Scan results**
 
 ![Scan results](docs/screenshots/results.jpg)
+
+_Results: detected materials, recyclability score, and estimated carbon footprint (29 Nov 2026)._
 
 **DIY project**
 
 ![DIY project](docs/screenshots/diy-project.jpg)
 
+_A chosen DIY upcycling project with materials and steps (29 Nov 2026)._
+
 **Dashboard and leaderboard**
 
 ![Dashboard and leaderboard](docs/screenshots/dashboard.jpg)
+
+_Dashboard with impact totals, score, and the leaderboard (29 Nov 2026; predates the server-side opt-out toggle)._
 
 ## Tech stack
 
@@ -322,6 +343,8 @@ Run the linter and regression tests:
 npm run lint
 npm test
 ```
+
+`npm run test:db` runs DB integration checks in mock mode (no network, no env). Its `--live` mode is read-only and refused for any host but the staging Supabase project `ppdtwqmpnrvstnksmdkb`, which is separate from production; see `tests/db-integration.mjs` and [docs/staging-isolation.md](docs/staging-isolation.md).
 
 `npm run test:staging` runs photo-lifecycle checks against a staging deployment when `ECOVATE_STAGING_URL`, `ECOVATE_TOKEN_A`, and `ECOVATE_TOKEN_B` are set; otherwise it skips.
 

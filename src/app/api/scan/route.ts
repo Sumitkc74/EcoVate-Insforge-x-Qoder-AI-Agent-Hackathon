@@ -390,7 +390,17 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     console.log('Starting Coordinator Agent...');
     const scanStartedAt = Date.now();
     const coordinatorPromise = runCoordinatorAgent(sanitizedImage, manual, deadlineMs, (step) => sendStep(step)).then((r) => {
-      recordAiMetric('scan', r.success ? 'ok' : 'error', { latencyMs: Date.now() - scanStartedAt, source: r.data?.scan_source ?? null });
+      // scan_source says whether a provider ran at all:
+      // manual/on-device scans cost no provider call (explicit
+      // zero); ai_vision rows are uncosted_no_tokens until the
+      // coordinator returns token counts (it discards usage).
+      const scanSource = r.data?.scan_source ?? null;
+      recordAiMetric('scan', r.success ? 'ok' : 'error', {
+        latencyMs: Date.now() - scanStartedAt,
+        source: scanSource,
+        cacheHit: false,
+        noProviderCall: scanSource === 'manual' || scanSource === 'on_device',
+      });
       return r;
     });
     const uploadPromise = uploadScanImage(sanitizedImage, userId);

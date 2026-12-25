@@ -372,16 +372,17 @@ console.log(`\n${passed} passed`);
   check('no materials, no breakdown', equalShareBreakdown([]).length === 0
     && equalShareBreakdown(null).length === 0);
 
-  // Upcycle basis (separate from recycling): 50 g PET bottle
-  // 0.05 x (0.02 landfill + 0.5 x 3.9 production) = 0.0985 kg
-  // central -> 12 points, whatever any AI idea claimed.
+  // Upcycle basis (separate from recycling, avoided
+  // production only): 50 g PET bottle 0.05 x 0.625
+  // displacement x 0.8 lifespan/quality x 3.9 production
+  // = 0.0975 kg central -> 12 points, whatever any AI idea claimed.
   const bottle = diyPointsForScan(['PET plastic'], 'bottle');
   check('PET bottle upcycle saving and points', bottle.saving !== null
-    && Math.abs(bottle.saving.central - 0.0985) < 1e-9 && bottle.points === 12);
-  // 30 g aluminium can: 0.03 x (0.02 + 0.5 x 9.1) = 0.1371 -> 13.
+    && Math.abs(bottle.saving.central - 0.0975) < 1e-9 && bottle.points === 12);
+  // 30 g aluminium can: 0.03 x 0.5 x 9.1 = 0.1365 -> 13.
   const can = diyPointsForScan(['aluminum'], 'can');
   check('aluminium can upcycle saving and points', can.saving !== null
-    && Math.abs(can.saving.central - 0.1371) < 1e-9 && can.points === 13);
+    && Math.abs(can.saving.central - 0.1365) < 1e-9 && can.points === 13);
   // A validated heavy correction hits the saving cap -> 30.
   check('cap binds on corrected heavy aluminium',
     diyPointsForScan(['aluminum'], 'box', {
@@ -399,11 +400,11 @@ console.log(`\n${passed} passed`);
   check('factor saving null without weight basis',
     factorSavingForScan(['glass'], '') === null);
   // Partial coverage: half glass jar (0.08 kg) counts, bioplastic
-  // share excluded: 0.08 x 0.5 x (0.02 + 0.5 x 1.4) = 0.0288 -> 11.
+  // share excluded: 0.08 x 0.5 x 0.5 x 1.4 = 0.028 -> 11.
   const partial = diyPointsForScan(['glass', 'bioplastic'], 'jar');
   check('partial factor coverage priced on known share', partial.saving !== null
     && partial.saving.knownSharePercent === 50
-    && Math.abs(partial.saving.central - 0.0288) < 1e-9 && partial.points === 11);
+    && Math.abs(partial.saving.central - 0.028) < 1e-9 && partial.points === 11);
   console.log(`\n${passed} passed total`);
 }
 

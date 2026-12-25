@@ -19,10 +19,11 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const upcycle = estimateUpcycleCo2e(pet, 0.05);
   check('recycling = WARM avoided vs landfill', near(recycling.central, 0.06));
   check('estimateAvoidedCo2e remains the recycling figure', near(estimateAvoidedCo2e(pet, 0.05).central, 0.06));
-  // Upcycle central: 0.05 x (0.02 landfill + 0.5 x 3.9 production)
-  check('upcycle central is a different scenario', near(upcycle.central, 0.05 * 1.97));
-  check('upcycle low = landfill diversion only', near(upcycle.low, 0.05 * 0.02));
-  check('upcycle high = landfill + full production', near(upcycle.high, 0.05 * (0.02 + 3.9)));
+  // Upcycle central: 0.05 x 0.625 displacement x 0.8
+  // lifespan/quality x 3.9 production (avoided production only).
+  check('upcycle central is a different scenario', near(upcycle.central, 0.05 * 0.5 * 3.9));
+  check('upcycle low = no displacement, zero', upcycle.low === 0);
+  check('upcycle high = 0.8 displacement, never full', near(upcycle.high, 0.05 * 0.8 * 3.9));
   check('recycle and upcycle differ', recycling.central !== upcycle.central);
   // Aluminium: recycling credit > upcycle central (no reprocessing credit).
   const can = [{ material: 'aluminum', percentage: 100 }];
@@ -32,7 +33,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     estimateUpcycleCo2e([{ material: 'bioplastic', percentage: 100 }], 0.05) === null);
   // Points basis is upcycle, not recycling.
   const bottle = diyPointsForScan(['PET plastic'], 'bottle');
-  check('points from upcycle central', near(bottle.saving.central, 0.05 * 1.97) && bottle.points === 12);
+  check('points from upcycle central', near(bottle.saving.central, 0.05 * 0.5 * 3.9) && bottle.points === 12);
   check('recycling potential for scan separate',
     near(recyclingPotentialForScan(['PET plastic'], 'bottle').central, 0.06));
   check('factorSavingForScan is upcycle basis',

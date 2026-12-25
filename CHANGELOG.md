@@ -5,6 +5,14 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-24
+
+Minor release (pre-1.0): a large feature and hardening batch
+since 0.1.0 with no breaking API or data changes — new
+capabilities, not a patch, and not yet 1.0 while staging
+isolation, labelled evaluation, and a real restore drill are
+still being proven. See `docs/release-tagging.md`.
+
 - Landing: sample text no longer shows literal `\u2014` escapes,
   the sample recyclability score uses the same 0–100% scale as
   results/history, and the guest/Google buttons open the matching
@@ -30,8 +38,9 @@ Dates are when the change landed on `main`.
   no AI is run.
 - Dashboard: weekly and monthly activity, badges, what is left of
   today's allowances, CSV/JSON export of your history, and a
-  leaderboard opt-out toggle (saved in this browser until the
-  server supports it).
+  leaderboard opt-out toggle, stored server-side
+  (`users.leaderboard_opt_out` via `PATCH /api/profile`) and
+  honoured by every leaderboard path, not just this browser.
 - Results: correct the estimated weight and material split on the
   Impact tab and see the saving recomputed. Preview only — the
   saved scan and its points do not change.
@@ -40,6 +49,17 @@ Dates are when the change landed on `main`.
   main photo flow.
 - CodeQL scanning and Dependabot updates on GitHub, plus a local
   coverage report (`node scripts/coverage.mjs`).
+- Staging now has its own Supabase project
+  (`ppdtwqmpnrvstnksmdkb`), separate from production; staging
+  checks are guarded to that project (see
+  `docs/staging-isolation.md`).
+- DB integration checks (`npm run test:db`,
+  `tests/db-integration.mjs`): mock mode by default, live mode
+  read-only and refused for any host but the staging project.
+- Demo video recorded following `docs/demo-video-script.md`
+  (the README GIF remains a screenshot slideshow, not the video).
+- Backup-restore dry run and a local load run recorded in
+  `docs/ops-monitoring.md` (2026-12-24).
 
 ## 2026-12-23
 

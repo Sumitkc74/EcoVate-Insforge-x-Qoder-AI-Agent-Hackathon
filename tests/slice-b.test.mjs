@@ -76,7 +76,7 @@ const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok
   const { aiMetricRow, summarizeAiMetrics } = await import('../src/lib/ai-metrics.ts');
   check('metric row keeps only safe fields',
     JSON.stringify(aiMetricRow('scan', 'ok', { latencyMs: 123.6, source: 'ai_vision', userId: 'secret', ideas: 3 })) ===
-    JSON.stringify({ route: 'scan', outcome: 'ok', provider: 'ai_vision', latency_ms: 124, unavailable: false }));
+    JSON.stringify({ route: 'scan', outcome: 'ok', provider: 'ai_vision', latency_ms: 124, unavailable: false, cache_hit: null, cost_usd: null, input_tokens: null, output_tokens: null, cost_status: 'uncosted_no_tokens' }));
   check('metric row blanks become unknown/null',
     aiMetricRow('', '', {}).route === 'unknown' && aiMetricRow('verify', 'diy_pending', { unavailable: true }).unavailable === true);
 

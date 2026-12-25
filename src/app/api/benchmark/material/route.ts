@@ -236,13 +236,14 @@ export async function POST(request: NextRequest) {
   }
   const latencyMs = Date.now() - started;
   if (!guess || !provider) {
-    recordAiMetric('benchmark', 'error', { latencyMs, provider: requested, unavailable: true });
+    recordAiMetric('benchmark', 'error', { latencyMs, provider: requested, unavailable: true, cacheHit: false });
     return NextResponse.json(
       { error: 'Benchmark provider unavailable', provider: requested, latency_ms: latencyMs },
       { status: 503 },
     );
   }
-  recordAiMetric('benchmark', 'ok', { latencyMs, provider });
+  // Provider known, but guess helpers discard token usage: uncosted_no_tokens.
+  recordAiMetric('benchmark', 'ok', { latencyMs, provider, cacheHit: false });
   return NextResponse.json(
     {
       provider,

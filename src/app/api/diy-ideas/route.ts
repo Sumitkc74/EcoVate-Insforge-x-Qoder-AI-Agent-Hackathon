@@ -217,6 +217,7 @@ async function getDiyIdeas(
   waitedForLeader: boolean,
   leaderIdeas: unknown[] | null,
 ) {
+  const diyRequestStartedAt = Date.now();
   try {
     const userId = user.id;
     // refresh=1 means the user explicitly asked for different ideas
@@ -387,6 +388,9 @@ async function getDiyIdeas(
     // 'diy_refresh'; until then the log fails silently and the cap
     // cannot be enforced.
     if (waitedForLeader && leaderIdeas && leaderIdeas.length > 0) {
+      recordAiMetric('diy', 'cache_hit', {
+        latencyMs: Date.now() - diyRequestStartedAt, provider: 'cache', cacheHit: true, ideas: leaderIdeas.length,
+      });
       return NextResponse.json({
         success: true,
         scan,
@@ -442,6 +446,16 @@ async function getDiyIdeas(
           releaseTips();
         }
       }
+      // Stored set served with no generation call. storedOnly
+      // lookups are read-only page loads and are not counted,
+      // so the cache rate compares generation vs reuse. A
+      // photo-tips backfill may have spent an AI call above,
+      // so that path is not claimed as a zero-cost hit.
+      if (!storedOnly && !needsTips) {
+        recordAiMetric('diy', 'cache_hit', {
+          latencyMs: Date.now() - diyRequestStartedAt, provider: 'cache', cacheHit: true, ideas: ideas.length,
+        });
+      }
       return NextResponse.json({
         success: true,
         scan,
@@ -493,6 +507,9 @@ async function getDiyIdeas(
           } finally {
             releaseStore();
           }
+          recordAiMetric('diy', 'cache_hit', {
+            latencyMs: Date.now() - diyRequestStartedAt, provider: 'cache', cacheHit: true, ideas: cachedIdeas.length,
+          });
           return NextResponse.json({
             success: true,
             scan,
@@ -573,7 +590,9 @@ async function getDiyIdeas(
     const diyStartedAt = Date.now();
     diyLatestStart.set(scanId, diyStartedAt);
     const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
-    recordAiMetric('diy', error ? 'error' : 'ok', { latencyMs: Date.now() - diyStartedAt, ideas: ideas?.length ?? 0 });
+    recordAiMetric('diy', error ? 'error' : 'ok', {
+      latencyMs: Date.now() - diyStartedAt, ideas: ideas?.length ?? 0, cacheHit: false,
+    });
 
     // A failed generation never returns template ideas: there is
     // no fallback set anymore. On a refresh, return an error

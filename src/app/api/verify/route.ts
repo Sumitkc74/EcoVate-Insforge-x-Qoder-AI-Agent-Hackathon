@@ -51,13 +51,13 @@ import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
 import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
 import { withVerifyOutcome } from '@/lib/verify/outcome-store';
-import { formatPhotoHashes, isDuplicatePhoto, isValidDhash, parsePhotoHashes } from '@/lib/verify/photo-hash';
-import { serverDhash } from '@/lib/verify/server-photo-hash';
+import { formatPhotoHashes, isDuplicatePhoto, parsePhotoHashes, resolvePhotoHashes } from '@/lib/verify/photo-hash';
+import { assessServerPhotoHash } from '@/lib/verify/server-photo-hash';
 import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { diyPointsForScan } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { createHash } from 'node:crypto';
-import { warnMissingMigration } from '@/lib/migration-status';
+import { isMissingObjectError, warnMissingMigration } from '@/lib/migration-status';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -407,10 +407,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // Duplicate-photo guard: one awarded photo cannot earn
     // points again on another scan. Exact bytes are hashed
     // server-side, and so is the perceptual dHash (pure-JS
-    // JPEG/PNG decode — see lib/verify/server-photo-hash.ts);
-    // the browser-computed hash is only a fallback for what
-    // the server cannot decode (WebP), where it stays
-    // advisory. Only
+    // JPEG/PNG decode — see lib/verify/server-photo-hash.ts).
+    // The browser-computed hash is never trusted or stored:
+    // when the server cannot decode the photo itself (WebP has
+    // no declared pure-JS decoder), points mode fails closed
+    // below instead of relying on a client claim a modified
+    // client could invent. Feedback mode returned earlier and
+    // still accepts WebP. Only
     // diy_completed rows are compared, so retrying the same
     // project after a failed or inconclusive attempt is never
     // blocked. Checked before the cap and AI work, like the
@@ -418,16 +421,35 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // awarded row is compared, paged 500 at a time with an early
     // exit on a match — the old newest-200 window let a photo
     // older than 200 awards earn points again. Until the
-    // verify_photo_hash column exists the first page errors, the
-    // check is skipped, and a migration warning is logged (not
-    // silent); the DB unique index in docs/security-privacy.sql
-    // backstops exact-hash races once it runs.
-    const photoHashes = {
-      dhash:
-        serverDhash(new Uint8Array(bytes)) ??
-        (isValidDhash(formData.get('photoHash')) ? (formData.get('photoHash') as string) : null),
+    // verify_photo_hash column exists the first page errors with
+    // a missing-object error, the check is skipped, and a
+    // migration warning is logged (not silent); the DB unique
+    // index in docs/security-privacy.sql backstops exact-hash
+    // races once it runs. Any OTHER error fails closed (503
+    // before any attempt is claimed or AI runs): treating a DB
+    // hiccup as "not a duplicate" would let the same photo earn
+    // points again.
+    const serverHash = assessServerPhotoHash(new Uint8Array(bytes));
+    const resolvedHashes = resolvePhotoHashes({
+      serverDhash: serverHash.dhash,
+      clientDhash: formData.get('photoHash'),
       sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
-    };
+    });
+    if (!resolvedHashes.pointsEligible) {
+      // Near-duplicate check unavailable: exact-bytes SHA-256
+      // alone cannot stop a re-encoded reuse, so no points
+      // attempt is spent and no AI quota is burned.
+      console.warn('Verify refused: near-duplicate check unavailable', {
+        imageType: serverHash.imageType,
+        reason: serverHash.unavailableReason,
+        clientDhashIgnored: resolvedHashes.clientDhashIgnored,
+      });
+      return NextResponse.json(
+        { error: 'This photo format cannot be checked for reuse, so points cannot be awarded for it. Please submit the photo as JPEG or PNG.' },
+        { status: 400 },
+      );
+    }
+    const photoHashes = resolvedHashes.hashes;
     const DUPLICATE_PAGE = 500;
     let duplicate = false;
     for (let from = 0; !duplicate; from += DUPLICATE_PAGE) {
@@ -441,6 +463,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         .order('id', { ascending: true })
         .range(from, from + DUPLICATE_PAGE - 1);
       if (awardedError || !Array.isArray(awardedRows)) {
+        if (awardedError && !isMissingObjectError(awardedError)) {
+          console.error('Duplicate-photo check failed (fail-closed):', awardedError);
+          return NextResponse.json(
+            { error: 'We could not check this photo right now. Please try again in a minute.' },
+            { status: 503 },
+          );
+        }
         warnMissingMigration(
           'user_actions.verify_photo_hash',
           `duplicate-photo check skipped (${awardedError?.message || 'no rows returned'}); run docs/security-privacy.sql`,
@@ -649,7 +678,9 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         );
       }
     }
-    recordAiMetric('verify', actionType, { unavailable: verificationUnavailable });
+    // No cache on this route; token counts do not reach the
+    // caller, so the row is explicitly uncosted_no_tokens.
+    recordAiMetric('verify', actionType, { unavailable: verificationUnavailable, cacheHit: false });
     let duplicateRace = false;
     let saved = true;
     let saveError: string | null = null;

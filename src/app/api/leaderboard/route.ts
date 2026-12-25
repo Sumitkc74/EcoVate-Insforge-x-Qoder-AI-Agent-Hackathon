@@ -174,13 +174,18 @@ export async function GET(request: NextRequest) {
     // before the column) returns opted-out users — this keeps
     // the promise either way. Matched by id and by email (merged
     // duplicate rows). A missing column warns and leaves the
-    // board as computed; any other error also leaves it, logged.
+    // board as computed (no opt-out can be recorded until the
+    // column exists, so nothing is being leaked); any OTHER
+    // error fails closed — the board is not served at all,
+    // because serving it unverified could publish someone who
+    // opted out.
     if (rankedUsers.length > 0) {
       const { data: optedOut, error: optOutError } = await serverDb
         .from('users')
         .select('id, email')
         .eq('leaderboard_opt_out', true);
       if (optOutError) {
+        if (!isMissingObjectError(optOutError)) throw optOutError;
         warnMissingMigration(
           'users.leaderboard_opt_out',
           `opt-out re-check skipped (${optOutError.message}); run docs/leaderboard.sql`,

@@ -9,14 +9,26 @@
  *   sends.
  * - a 64-bit difference hash (dHash) of the decoded image,
  *   computed server-side from the uploaded bytes (pure-JS
- *   jpeg-js/pngjs decoders; see server-photo-hash.ts) and
- *   preferred over the browser-canvas hash the verify page
- *   still sends. The client hash is only a fallback for what
- *   the server cannot decode (WebP), where it remains advisory
- *   — a modified client can send a made-up hash for those. The
- *   challenge code remains the actual fraud defence; this only
- *   stops one awarded photo earning points again on another
- *   scan.
+ *   jpeg-js/pngjs decoders; see server-photo-hash.ts). The
+ *   browser-canvas hash the verify page still sends is NEVER
+ *   trusted or stored: a modified client can send a made-up
+ *   hash, so relying on it for formats the server cannot
+ *   decode (WebP) would let a reused photo walk past the
+ *   near-duplicate check by claiming any hash. Points-mode
+ *   verification therefore fails closed when the server
+ *   cannot compute a dHash itself (see resolvePhotoHashes):
+ *   the submission is refused before any cap or AI spend with
+ *   a plain request for a JPEG/PNG photo. Exact-bytes SHA-256
+ *   alone is not enough to award points, because re-encoding
+ *   the same photo changes the bytes. The challenge code
+ *   remains the actual fraud defence; this only stops one
+ *   awarded photo earning points again on another scan.
+ *   Stored strings carry the dHash provenance ("src:server");
+ *   legacy rows without it hold client hashes from before
+ *   server decoding and are still compared against (the
+ *   candidate side is always server-computed now, so an old
+ *   honest hash can still catch reuse; an old forged one
+ *   simply never matches, as before).
  *
  * Storage needs one column (the insert falls back gracefully
  * without it, and the duplicate check then simply finds no
@@ -24,9 +36,13 @@
  * EXISTS verify_photo_hash text;
  */
 
+export type DhashSource = 'server' | 'client';
+
 export interface PhotoHashes {
   dhash: string | null;
   sha256: string | null;
+  /** Where dhash came from; null = legacy stored row, unknown. */
+  dhashSource?: DhashSource | null;
 }
 
 const DHASH_RE = /^[0-9a-f]{16}$/;
@@ -77,20 +93,61 @@ export function hammingDistance(a: string, b: string): number | null {
 
 export function formatPhotoHashes(hashes: PhotoHashes): string | null {
   const parts: string[] = [];
-  if (hashes.dhash && isValidDhash(hashes.dhash)) parts.push(`dhash:${hashes.dhash}`);
+  // A client-supplied dHash is never stored: storing it would
+  // poison future comparisons with an unverifiable value.
+  if (hashes.dhash && isValidDhash(hashes.dhash) && hashes.dhashSource !== 'client') {
+    parts.push(`dhash:${hashes.dhash}`);
+    if (hashes.dhashSource === 'server') parts.push('src:server');
+  }
   if (hashes.sha256 && SHA256_RE.test(hashes.sha256)) parts.push(`sha256:${hashes.sha256}`);
   return parts.length > 0 ? parts.join(';') : null;
 }
 
 export function parsePhotoHashes(stored: unknown): PhotoHashes {
-  const result: PhotoHashes = { dhash: null, sha256: null };
+  const result: PhotoHashes = { dhash: null, sha256: null, dhashSource: null };
   if (typeof stored !== 'string') return result;
   for (const part of stored.split(';')) {
     const [kind, value] = part.split(':');
     if (kind === 'dhash' && isValidDhash(value)) result.dhash = value;
     if (kind === 'sha256' && SHA256_RE.test(value ?? '')) result.sha256 = value;
+    if (kind === 'src' && (value === 'server' || value === 'client')) result.dhashSource = value;
   }
   return result;
+}
+
+export interface ResolvedPhotoHashes {
+  hashes: PhotoHashes;
+  /** 'available' only when the server computed the dHash itself. */
+  nearDuplicateCheck: 'available' | 'unavailable';
+  /** True when a client dHash was supplied and deliberately ignored. */
+  clientDhashIgnored: boolean;
+  /**
+   * Points may be awarded only when both the exact-bytes hash
+   * and a server-computed near-duplicate hash exist. WebP (no
+   * server decoder) and undecodable JPEG/PNG are therefore
+   * refused in points mode rather than waved through on a
+   * client claim; feedback-only mode needs neither.
+   */
+  pointsEligible: boolean;
+}
+
+/**
+ * The one place candidate hashes are assembled, so no caller
+ * can accidentally fall back to the client hash again.
+ */
+export function resolvePhotoHashes(input: {
+  serverDhash: string | null;
+  clientDhash?: unknown;
+  sha256: string | null;
+}): ResolvedPhotoHashes {
+  const serverDhash = isValidDhash(input.serverDhash) ? input.serverDhash : null;
+  const sha256 = input.sha256 && SHA256_RE.test(input.sha256) ? input.sha256 : null;
+  return {
+    hashes: { dhash: serverDhash, sha256, dhashSource: serverDhash ? 'server' : null },
+    nearDuplicateCheck: serverDhash ? 'available' : 'unavailable',
+    clientDhashIgnored: isValidDhash(input.clientDhash),
+    pointsEligible: Boolean(serverDhash && sha256),
+  };
 }
 
 /**
@@ -102,6 +159,10 @@ export function parsePhotoHashes(stored: unknown): PhotoHashes {
  */
 export function isDuplicatePhoto(candidate: PhotoHashes, previous: PhotoHashes): boolean {
   if (candidate.sha256 && previous.sha256 && candidate.sha256 === previous.sha256) return true;
+  // A client-sourced candidate dHash proves nothing (it can be
+  // invented to miss every previous photo), so it is ignored
+  // even if a caller passes one through.
+  if (candidate.dhashSource === 'client') return false;
   if (candidate.dhash && previous.dhash) {
     const distance = hammingDistance(candidate.dhash, previous.dhash);
     if (distance !== null && distance <= DUPLICATE_DHASH_MAX_DISTANCE) return true;
