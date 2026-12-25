@@ -31,8 +31,12 @@ trash 3; seed-42 fixtures, paced 6.5s apart), scored with
 
 ## Reproduce
 
-Fixtures: `eval/fixtures-trashnet.jsonl` — 150 rows
+Fixtures at run time: `eval/fixtures-trashnet.jsonl` — 150 rows
 (25/class, seed 42), TrashNet coarse materials only.
+Expanded 2026-12-24 to 300 rows (50/class, same seed 42;
+the first 25/class are unchanged) for the next run — the
+expanded set has not been run yet (quota), so results above
+remain n=20/provider from the 150-row sample.
 Predictions from this run: `eval/predictions-gemini.jsonl`,
 `eval/predictions-groq.jsonl` (gitignored).
 

@@ -19,16 +19,16 @@
   },
   "total_images": 2527,
   "sample_seed": 42,
-  "per_class": 25,
-  "generated_count": 150,
+  "per_class": 50,
+  "generated_count": 300,
   "generated_counts": {
-    "glass": 25,
-    "paper": 25,
-    "cardboard": 25,
-    "plastic": 25,
-    "metal": 25,
-    "trash": 25
+    "glass": 50,
+    "paper": 50,
+    "cardboard": 50,
+    "plastic": 50,
+    "metal": 50,
+    "trash": 50
   },
   "fixtures": "eval/fixtures-trashnet.jsonl",
-  "note": "Seeded stratified sample, not an official TrashNet split. Fixtures and images are gitignored and never committed; regenerate with: node scripts/trashnet-eval.mjs --fixtures --per-class 25 --seed 42"
+  "note": "Seeded stratified sample, not an official TrashNet split. Fixtures and images are gitignored and never committed; regenerate with: node scripts/trashnet-eval.mjs --fixtures --per-class 50 --seed 42"
 }

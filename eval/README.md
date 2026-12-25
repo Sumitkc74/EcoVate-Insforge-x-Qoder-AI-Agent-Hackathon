@@ -59,7 +59,7 @@ when publishing numbers. Images download into gitignored
 ```
 node scripts/trashnet-eval.mjs              # dry-run plan
 node scripts/trashnet-eval.mjs --download   # ~43 MB resized zip
-node scripts/trashnet-eval.mjs --fixtures --per-class 25 --seed 42
+node scripts/trashnet-eval.mjs --fixtures --per-class 50 --seed 42
 node scripts/trashnet-eval.mjs --smoke      # scoring pipeline, no AI
 ```
 
@@ -73,7 +73,7 @@ that `eval/score.mjs` and `scripts/provider-compare.mjs` ignore):
 - `coarse_only`: `true` — coarse material only, no packaging
   type, weight, proportions or verify outcome.
 - `sample_seed` / `per_class`: the seed and per-class count the
-  sample was generated with (defaults 42 / 25).
+  sample was generated with (defaults 42 / 50; 300 fixtures, 50/class).
 - `class_counts_total`: known full-dataset totals per class
   (glass 501, paper 594, cardboard 403, plastic 482, metal 410,
   trash 137; 2,527 total) — source-dataset size, not sample size.

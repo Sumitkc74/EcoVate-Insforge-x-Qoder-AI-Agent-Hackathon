@@ -15,7 +15,7 @@
 // Usage:
 //   node scripts/trashnet-eval.mjs                 dry-run plan
 //   node scripts/trashnet-eval.mjs --download      fetch+unzip (~43 MB)
-//   node scripts/trashnet-eval.mjs --fixtures [--per-class 25] [--seed 42]
+//   node scripts/trashnet-eval.mjs --fixtures [--per-class 50] [--seed 42]
 //   node scripts/trashnet-eval.mjs --smoke         pipeline check, no AI
 // Then (spends quota, capped 20/run):
 //   ECOVATE_PROVIDER_COMPARE_CONFIRM=spend node scripts/provider-compare.mjs \
