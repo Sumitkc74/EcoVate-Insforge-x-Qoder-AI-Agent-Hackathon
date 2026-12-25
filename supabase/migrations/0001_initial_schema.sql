@@ -63,6 +63,11 @@ create table if not exists public.scans (
   -- dashboard excludes it, and DIY/verify/actions refuse it until
   -- a retry clears it in place.
   scan_error text,
+  -- SHA-256 of the submitted photo (same-photo dedupe in
+  -- /api/scan; index in 0002). Null on older/manual rows.
+  image_hash text,
+  -- How the details were obtained: manual | ai_vision | on_device.
+  scan_source text,
   created_at timestamptz default now(),
   constraint scans_recyclability_score_check
     check ((recyclability_score >= 0) and (recyclability_score <= 100))
@@ -109,6 +114,36 @@ alter table public.users enable row level security;
 alter table public.scans enable row level security;
 alter table public.user_actions enable row level security;
 alter table public.usage_attempts enable row level security;
+
+-- Shared DIY idea cache (packaging+materials key; /api/diy-ideas).
+-- Server-only: RLS on, no policies, service role bypasses.
+create table if not exists public.diy_idea_cache (
+  cache_key text primary key,
+  ideas jsonb not null,
+  updated_at timestamptz default now()
+);
+alter table public.diy_idea_cache enable row level security;
+
+-- Project checklist progress (/api/project-checklist), one row
+-- per user+scan+project. Server-only, as above.
+create table if not exists public.project_checklists (
+  user_id uuid not null references public.users (id) on delete cascade,
+  scan_id uuid not null references public.scans (id) on delete cascade,
+  project_title text not null,
+  checked_steps jsonb not null default '[]'::jsonb,
+  updated_at timestamptz default now(),
+  primary key (user_id, scan_id, project_title)
+);
+alter table public.project_checklists enable row level security;
+
+-- Owned-supplies picks (/api/supplies), one row per user.
+-- Server-only, as above.
+create table if not exists public.user_supplies (
+  user_id uuid primary key references public.users (id) on delete cascade,
+  supplies jsonb not null default '[]'::jsonb,
+  updated_at timestamptz default now()
+);
+alter table public.user_supplies enable row level security;
 
 -- Own row only. (Was using (true) until Dec 22, 2026, which let any
 -- signed-in user read every email; see docs/rls-fix.sql.)

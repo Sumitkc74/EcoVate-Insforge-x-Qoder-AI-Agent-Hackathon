@@ -3,6 +3,10 @@
 CREATE UNIQUE INDEX IF NOT EXISTS user_actions_one_completed
   ON public.user_actions (user_id, scan_id)
   WHERE action_type = 'diy_completed';
+-- Scan dedupe columns first (older installs predate them in
+-- 0001; the index below fails without image_hash):
+ALTER TABLE public.scans ADD COLUMN IF NOT EXISTS image_hash TEXT;
+ALTER TABLE public.scans ADD COLUMN IF NOT EXISTS scan_source TEXT;
 -- Scan dedupe lookup index (not unique: corrected rescans of the
 -- same photo legitimately create a second row):
 CREATE INDEX IF NOT EXISTS scans_user_image_hash
