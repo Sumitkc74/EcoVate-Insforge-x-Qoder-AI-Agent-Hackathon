@@ -18,6 +18,8 @@
  * "verified completion, estimated saving", never measured.
  */
 
+import { compareCreatedAt } from './leaderboard';
+
 export interface AnalyticsAction {
   id?: string;
   scan_id: string | null;
@@ -55,8 +57,14 @@ export interface UserAnalytics {
   incomplete: boolean;
 }
 
+// Microsecond-precision created_at order, then id ASC — the
+// same ranking the SQL guard uses (ORDER BY created_at, id on
+// timestamptz) and the leaderboard fallback uses. Millisecond
+// truncation here could crown the later of two same-millisecond
+// completions as "first" (smaller id) and count its points
+// instead of the real first completion's.
 function byCreatedThenId(a: AnalyticsAction, b: AnalyticsAction): number {
-  const t = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+  const t = compareCreatedAt(a.created_at, b.created_at);
   if (t !== 0) return t;
   return (a.id ?? '') < (b.id ?? '') ? -1 : (a.id ?? '') > (b.id ?? '') ? 1 : 0;
 }

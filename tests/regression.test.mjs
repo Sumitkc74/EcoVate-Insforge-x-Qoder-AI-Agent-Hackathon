@@ -5,7 +5,8 @@ import { acquireDiyGeneration, isStoredOnlyLookup, shouldFillPhotoTips } from '.
 import { fetchAllRows, findExistingNames } from '../src/lib/pagination.ts';
 import { parseMaxMinutes } from '../src/lib/diy-filters.ts';
 import { isSavedScanId, mayRenderDataParam, scanResultFromStored } from '../src/lib/results-scan.ts';
-import { compareCreatedAt, leaderboardFromRpc, leaderboardRpcFallbackReason, rankLeaderboard } from '../src/lib/leaderboard.ts';
+import { allTimePointsByUser, compareCreatedAt, leaderboardFromRpc, leaderboardPointsByUser, leaderboardRpcFallbackReason, periodPointsByUser, rankLeaderboard } from '../src/lib/leaderboard.ts';
+import { countVerifiedImpactOnce } from '../src/lib/analytics.ts';
 import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../src/lib/prompt-guard.ts';
 import { readFileSync } from 'node:fs';
 
@@ -182,6 +183,136 @@ console.log(`\n${passed} passed`);
     { id: 'zzzz-new', email: 'dup@example.com', name: 'New', avatar: '', sustainability_score: 5, created_at: '2026-02-01T00:00:00.123999Z' },
   ]);
   check('microsecond merge newest identity', microMerged[0].id === 'zzzz-new');
+  console.log(`\n${passed} passed total`);
+}
+
+// Leaderboard double-count guard on the ALL-TIME board (slice 1):
+// first diy_completed per scan only — same as period boards and
+// dashboard analytics. Legit first completions unchanged.
+{
+  const actions = [
+    { id: 'a1', user_id: 'u1', scan_id: 's1', action_type: 'scanned', impact_score: 0, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'a2', user_id: 'u1', scan_id: 's1', action_type: 'diy_selected', impact_score: 0, created_at: '2026-01-02T00:00:00Z' },
+    { id: 'a3', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-03T00:00:00Z' },
+    // Duplicate completion for s1: earns nothing again.
+    { id: 'a4', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-04T00:00:00Z' },
+    { id: 'a5', user_id: 'u1', scan_id: 's2', action_type: 'diy_completed', impact_score: 10, created_at: '2026-01-05T00:00:00Z' },
+    // No scan_id: each completion counts (cannot match to an item).
+    { id: 'a6', user_id: 'u1', scan_id: null, action_type: 'diy_completed', impact_score: 3, created_at: '2026-01-06T00:00:00Z' },
+    { id: 'a7', user_id: 'u1', scan_id: null, action_type: 'diy_completed', impact_score: 3, created_at: '2026-01-07T00:00:00Z' },
+    // Non-completion points still count; null is 0; negative subtracts.
+    { id: 'a8', user_id: 'u1', scan_id: 's3', action_type: 'material_guess', impact_score: 2, created_at: '2026-01-08T00:00:00Z' },
+    { id: 'a9', user_id: 'u1', scan_id: 's4', action_type: 'diy_completed', impact_score: null, created_at: '2026-01-09T00:00:00Z' },
+    { id: 'a10', user_id: 'u1', scan_id: 's5', action_type: 'diy_failed', impact_score: -1, created_at: '2026-01-10T00:00:00Z' },
+  ];
+  const allTime = allTimePointsByUser(actions);
+  check('all-time guard: duplicate completion earns once (12+10+3+3+2+0-1=29)',
+    allTime.get('u1').points === 29);
+  check('all-time latestAt is last counted row, not the duplicate',
+    allTime.get('u1').latestAt === '2026-01-10T00:00:00Z');
+  // Dashboard/analytics parity for a single user row.
+  check('all-time points equal analytics totalImpact',
+    countVerifiedImpactOnce(actions).totalImpact === allTime.get('u1').points);
+  // Input order must not matter (route pages by id, not date).
+  check('all-time guard stable reversed input',
+    allTimePointsByUser([...actions].reverse()).get('u1').points === 29);
+  // Period board agrees inside a window covering everything.
+  check('period guard agrees with all-time in full window',
+    periodPointsByUser(actions, '2025-01-01T00:00:00Z').get('u1').points === 29);
+  check('leaderboardPointsByUser null since = all-time',
+    leaderboardPointsByUser(actions, null).get('u1').points === 29);
+
+  // The first completion claims the scan even at 0/null/negative:
+  // a later positive duplicate cannot replace it (SQL rank 1).
+  const claimed = allTimePointsByUser([
+    { id: 'b1', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: null, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'b2', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-02T00:00:00Z' },
+    { id: 'b3', user_id: 'u2', scan_id: 's2', action_type: 'diy_completed', impact_score: -4, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'b4', user_id: 'u2', scan_id: 's2', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-02T00:00:00Z' },
+  ]);
+  check('first completion claims scan at null/negative score',
+    claimed.get('u1').points === 0 && claimed.get('u2').points === -4);
+
+  // Same timestamp: id ASC is first, matching SQL ORDER BY
+  // created_at, id. Same millisecond, different microseconds:
+  // the microsecond-earlier row is first even with larger id,
+  // in both leaderboard and analytics.
+  const sameTime = [
+    { id: 'zzzz-first', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: 7, created_at: '2026-01-01T00:00:00.123001Z' },
+    { id: 'aaaa-second', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: 99, created_at: '2026-01-01T00:00:00.123999Z' },
+  ];
+  check('microsecond-earlier completion claims scan (leaderboard)',
+    allTimePointsByUser(sameTime).get('u1').points === 7);
+  check('microsecond-earlier completion claims scan (analytics)',
+    countVerifiedImpactOnce(sameTime).totalImpact === 7);
+  const exactTie = [
+    { id: 'b-row', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: 99, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'a-row', user_id: 'u1', scan_id: 's1', action_type: 'diy_completed', impact_score: 7, created_at: '2026-01-01T00:00:00Z' },
+  ];
+  check('exact-timestamp duplicate: id ASC claims scan',
+    allTimePointsByUser(exactTie).get('u1').points === 7);
+
+  // Duplicate under a merged duplicate account row still counts
+  // once for the person (guard is per scan, then rows merge).
+  const mergedPoints = allTimePointsByUser([
+    { id: 'c1', user_id: 'old-row', scan_id: 's1', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'c2', user_id: 'new-row', scan_id: 's1', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-02T00:00:00Z' },
+  ]);
+  const mergedBoard = rankLeaderboard([
+    { id: 'old-row', email: 'dup@x.io', name: 'Old', avatar: '', sustainability_score: mergedPoints.get('old-row')?.points || 0, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'new-row', email: 'dup@x.io', name: 'New', avatar: '', sustainability_score: mergedPoints.get('new-row')?.points || 0, created_at: '2026-02-01T00:00:00Z' },
+  ]);
+  check('merged person: duplicate completion across rows counts once',
+    mergedBoard.length === 1 && mergedBoard[0].sustainability_score === 12);
+
+  // Negative / null / zero totals stay off the board; a negative
+  // row subtracts from a positive total instead of being dropped.
+  const eligibility = rankLeaderboard([
+    { id: 'neg', email: 'neg@x.io', name: 'Neg', avatar: '', sustainability_score: -5, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'nul', email: 'nul@x.io', name: 'Nul', avatar: '', sustainability_score: null, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'mix1', email: 'mix@x.io', name: 'Mix', avatar: '', sustainability_score: 10, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'mix2', email: 'mix@x.io', name: 'Mix', avatar: '', sustainability_score: -3, created_at: '2026-01-02T00:00:00Z' },
+  ]);
+  check('negative/null off board, negative subtracts in merge (10-3=7)',
+    eligibility.length === 1 && eligibility[0].sustainability_score === 7);
+  check('rpc negative/null scores filtered',
+    leaderboardFromRpc([
+      { id: 'neg', email: 'neg@x.io', name: 'Neg', avatar: '', sustainability_score: -5, created_at: '2026-01-01T00:00:00Z' },
+      { id: 'nul', email: 'nul@x.io', name: 'Nul', avatar: '', sustainability_score: null, created_at: '2026-01-01T00:00:00Z' },
+      { id: 'pos', email: 'pos@x.io', name: 'Pos', avatar: '', sustainability_score: 5, created_at: '2026-01-01T00:00:00Z' },
+    ], null).map((u) => u.id).join(',') === 'pos');
+
+  // Blank/whitespace emails are separate people (SQL person_key),
+  // never pooled into one merged entry.
+  const blanks = rankLeaderboard([
+    { id: 'blank1', email: '   ', name: 'One', avatar: '', sustainability_score: 10, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'blank2', email: '', name: 'Two', avatar: '', sustainability_score: 10, created_at: '2026-01-02T00:00:00Z' },
+    { id: 'blank3', email: null, name: 'Three', avatar: '', sustainability_score: 10, created_at: '2026-01-03T00:00:00Z' },
+  ]);
+  check('blank emails stay separate, tie newest first',
+    blanks.map((u) => u.id).join(',') === 'blank3,blank2,blank1');
+
+  // SQL parity (source-level): docs and 0003 identical, both
+  // functions guard with (scan_id, action_type) partitions, and
+  // 0011 repairs deployed databases with both functions.
+  const docsSql = readFileSync(new URL('../docs/leaderboard.sql', import.meta.url), 'utf8');
+  const m0003 = readFileSync(new URL('../supabase/migrations/0003_leaderboard_top20.sql', import.meta.url), 'utf8');
+  const m0011 = readFileSync(new URL('../supabase/migrations/0011_leaderboard_double_count_guard.sql', import.meta.url), 'utf8');
+  const partitions = (sql) => (sql.match(/PARTITION BY a\.scan_id, a\.action_type/g) || []).length;
+  const guards = (sql) => (sql.match(/completion_rank > 1/g) || []).length;
+  check('leaderboard SQL docs = 0003, both boards guarded',
+    docsSql === m0003 && partitions(docsSql) === 2 && guards(docsSql) === 2);
+  check('0011 replaces both leaderboard functions with guard',
+    m0011.includes('CREATE OR REPLACE FUNCTION public.leaderboard_top20()')
+    && m0011.includes('CREATE OR REPLACE FUNCTION public.leaderboard_period_top20(p_since timestamptz)')
+    && partitions(m0011) === 2 && guards(m0011) === 2);
+  check('no scan_id-only partition left in leaderboard SQL',
+    !/PARTITION BY a\.scan_id\s*\n/.test(docsSql) && !/PARTITION BY a\.scan_id\s*\n/.test(m0011));
+  // Route wiring: fallback uses the guarded sum for all periods.
+  const route = readFileSync(new URL('../src/app/api/leaderboard/route.ts', import.meta.url), 'utf8');
+  check('leaderboard route fallback uses guarded points (all-time too)',
+    route.includes('leaderboardPointsByUser(allActions, since)')
+    && !route.includes('pointsByUser.set(action.user_id'));
   console.log(`\n${passed} passed total`);
 }
 

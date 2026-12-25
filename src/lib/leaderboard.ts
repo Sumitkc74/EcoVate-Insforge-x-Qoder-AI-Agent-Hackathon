@@ -6,6 +6,12 @@
  * user and action. Until that function exists in Supabase the route
  * falls back to paging through all rows and merging here — same
  * output either way, so deploying before running the SQL is safe.
+ *
+ * Every board (all-time, week, month) uses the same per-scan
+ * double-count guard as dashboard analytics: only the first
+ * diy_completed row for a scan earns its points, so a duplicate
+ * completion (retry, double submit, re-verify) never inflates a
+ * score. Legitimate first completions count exactly as before.
  */
 
 export interface LeaderboardUser {
@@ -62,6 +68,23 @@ function createdAtMicros(value: string): bigint | null {
   return BigInt(baseMs) * BigInt(1000) + micros;
 }
 
+// One person key, matching the SQL person_key: a blank or
+// whitespace-only email is no email (rows stay separate, keyed
+// by id) — merging every blank-email row into one entry would
+// pool strangers' scores. A real email merges case/space-
+// insensitively.
+function personKey(user: Pick<LeaderboardUser, 'id' | 'email'>): string {
+  const email = (user.email || '').trim().toLowerCase();
+  return email ? email : `id:${user.id}`;
+}
+
+// Null / non-finite scores contribute 0 (SQL SUM ignores NULLs);
+// negative scores are real and subtract, exactly as in SQL and
+// analytics. Only the merged total decides board eligibility.
+function finiteScore(value: number | null | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
 // Fallback merge: one entry per person. The same email can have
 // more than one user row (an imported row plus the row created
 // when signing in to a new backend), so rows merge by email,
@@ -76,16 +99,16 @@ export function rankLeaderboard(
   const merged = new Map<string, LeaderboardUser>();
   const tieDates = new Map<string, string>();
   for (const user of users) {
-    const key = user.email ? user.email.trim().toLowerCase() : `id:${user.id}`;
+    const key = personKey(user);
     const tieDate = tieDateByUserId?.get(user.id);
     if (tieDate && compareCreatedAt(tieDate, tieDates.get(key) ?? '') > 0) {
       tieDates.set(key, tieDate);
     }
     const existing = merged.get(key);
     if (!existing) {
-      merged.set(key, { ...user });
+      merged.set(key, { ...user, sustainability_score: finiteScore(user.sustainability_score) });
     } else {
-      existing.sustainability_score += user.sustainability_score || 0;
+      existing.sustainability_score += finiteScore(user.sustainability_score);
       // Opt-out is per person, not per row: if any merged row
       // opted out, the person stays off the board.
       existing.leaderboard_opt_out = Boolean(existing.leaderboard_opt_out || user.leaderboard_opt_out);
@@ -105,10 +128,7 @@ export function rankLeaderboard(
   // ORDER BY points DESC, newest_at DESC, id ASC, so exact ties
   // (including at rank 20) order the same on both paths. Only
   // scores above 0 make the board; unnamed guests stay off too.
-  const tieOf = (u: LeaderboardUser) => {
-    const key = u.email ? u.email.trim().toLowerCase() : `id:${u.id}`;
-    return tieDates.get(key) ?? u.created_at;
-  };
+  const tieOf = (u: LeaderboardUser) => tieDates.get(personKey(u)) ?? u.created_at;
   return [...merged.values()]
     .sort((a, b) =>
       (b.sustainability_score - a.sustainability_score) ||
@@ -190,14 +210,18 @@ export function leaderboardRpcFallbackReason(
   return null;
 }
 
-// --- Weekly / monthly boards -------------------------------------
-// Period boards sum impact_score from user_actions rows whose
-// created_at falls in the rolling window (last 7 / 30 days),
-// with the same per-scan double-count guard as analytics: a
-// second diy_completed for one scan never adds points twice.
+// --- All-time / weekly / monthly boards ---------------------------
+// Boards sum impact_score from user_actions rows (period boards:
+// only rows whose created_at falls in the rolling 7 / 30-day
+// window), with the same per-scan double-count guard as
+// analytics on EVERY board: a second diy_completed for one scan
+// never adds points twice. The all-time board used to sum every
+// row, so a duplicate completion inflated it while the period
+// boards and the dashboard stayed correct.
 // Identity merging / unnamed-guest / tie rules are unchanged
 // (rankLeaderboard); for period boards the tie-break date is
-// the user's latest scoring action in the window.
+// the user's latest scoring action in the window, for all-time
+// it stays the newest merged account row's created_at.
 
 export type LeaderboardPeriod = 'all' | 'week' | 'month';
 
@@ -225,17 +249,29 @@ export interface PeriodAction {
 }
 
 /**
- * Points per user in the window + each user's latest scoring
- * action date (the period tie-breaker). Actions before `since`
- * are ignored, except that an earlier completion of a scan
- * still claims that scan: a duplicate completion inside the
- * window for a scan completed before it earns nothing again.
- * Callers therefore pass completions from before the window
- * too (the route fetches all completions + in-window rows).
+ * Guarded points per user + each user's latest counted action
+ * date. `sinceIso` is the period window start, or null for the
+ * all-time board. Actions before the window earn nothing,
+ * except that an earlier completion of a scan still claims
+ * that scan: a duplicate completion inside the window for a
+ * scan completed before it earns nothing again. Callers
+ * therefore pass completions from before the window too (the
+ * route fetches every action row on the fallback path).
+ *
+ * Guard rules, identical to the SQL ranked CTEs and to
+ * countVerifiedImpactOnce (analytics) for a single user:
+ * completions rank by created_at (microsecond precision),
+ * then id ASC, and only the first diy_completed per scan_id
+ * counts — even when that first row scores 0 / null / negative
+ * (it still claims the scan). Completions with no scan_id each
+ * count (they cannot be matched to an item), non-completion
+ * rows always count, null/non-finite impact_score is 0, and
+ * negative scores subtract. A duplicate completion also does
+ * not move latestAt, so it cannot win a period tie-break.
  */
-export function periodPointsByUser(
+export function leaderboardPointsByUser(
   actions: readonly PeriodAction[],
-  sinceIso: string,
+  sinceIso: string | null,
 ): Map<string, { points: number; latestAt: string }> {
   const countedScans = new Set<string>();
   const byUser = new Map<string, { points: number; latestAt: string }>();
@@ -250,13 +286,28 @@ export function periodPointsByUser(
       if (countedScans.has(action.scan_id)) continue;
       countedScans.add(action.scan_id);
     }
-    if (compareCreatedAt(action.created_at, sinceIso) < 0) continue;
+    if (sinceIso && compareCreatedAt(action.created_at, sinceIso) < 0) continue;
     const entry = byUser.get(action.user_id) ?? { points: 0, latestAt: action.created_at };
-    entry.points += action.impact_score || 0;
+    entry.points += finiteScore(action.impact_score);
     if (compareCreatedAt(action.created_at, entry.latestAt) > 0) {
       entry.latestAt = action.created_at;
     }
     byUser.set(action.user_id, entry);
   }
   return byUser;
+}
+
+/** Period-board points (window start required). See above. */
+export function periodPointsByUser(
+  actions: readonly PeriodAction[],
+  sinceIso: string,
+): Map<string, { points: number; latestAt: string }> {
+  return leaderboardPointsByUser(actions, sinceIso);
+}
+
+/** All-time points, same double-count guard. See above. */
+export function allTimePointsByUser(
+  actions: readonly PeriodAction[],
+): Map<string, { points: number; latestAt: string }> {
+  return leaderboardPointsByUser(actions, null);
 }

@@ -31,9 +31,9 @@ import { fetchAllRows } from '@/lib/pagination';
 import {
   leaderboardFromRpc,
   leaderboardPeriodStart,
+  leaderboardPointsByUser,
   leaderboardRpcFallbackReason,
   parseLeaderboardPeriod,
-  periodPointsByUser,
   rankLeaderboard,
   type LeaderboardPeriod,
   type LeaderboardUser,
@@ -146,27 +146,23 @@ export async function GET(request: NextRequest) {
         ),
       ]);
 
-      if (since) {
-        const periodPoints = periodPointsByUser(allActions, since);
-        rankedUsers = rankLeaderboard(
-          allUsers.map((user) => ({
-            ...user,
-            sustainability_score: periodPoints.get(user.id)?.points || 0,
-          })),
-          new Map([...periodPoints].map(([id, v]) => [id, v.latestAt])),
-        );
-      } else {
-        const pointsByUser = new Map<string, number>();
-        for (const action of allActions) {
-          pointsByUser.set(action.user_id, (pointsByUser.get(action.user_id) || 0) + (action.impact_score || 0));
-        }
-        rankedUsers = rankLeaderboard(
-          allUsers.map((user) => ({
-            ...user,
-            sustainability_score: pointsByUser.get(user.id) || 0,
-          })),
-        );
-      }
+      // Same guarded sum on every board (since=null is
+      // all-time): only the first diy_completed per scan earns
+      // points, matching the SQL RPCs and dashboard analytics.
+      // The all-time fallback used to sum every row, so a
+      // duplicate completion inflated that board alone. Period
+      // ties break by latest counted action; all-time ties keep
+      // the newest merged account row (rankLeaderboard default).
+      const pointsByUser = leaderboardPointsByUser(allActions, since);
+      rankedUsers = rankLeaderboard(
+        allUsers.map((user) => ({
+          ...user,
+          sustainability_score: pointsByUser.get(user.id)?.points || 0,
+        })),
+        since
+          ? new Map([...pointsByUser].map(([id, v]) => [id, v.latestAt]))
+          : undefined,
+      );
     }
 
     // Opt-out re-check against the users table: the current RPC

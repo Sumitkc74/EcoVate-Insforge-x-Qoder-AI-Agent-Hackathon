@@ -6,7 +6,13 @@
 --
 -- Same rules as the fallback in src/lib/leaderboard.ts:
 -- scores are summed from user_actions (never the stale
--- users.sustainability_score cache), duplicate rows for one
+-- users.sustainability_score cache) with the per-scan
+-- double-count guard on EVERY board — only the first
+-- diy_completed per scan earns points (the all-time board
+-- used to sum duplicate completions too, inflating it while
+-- the period boards and dashboard stayed correct; migration
+-- 0011 repairs a database that already ran the old function),
+-- duplicate rows for one
 -- email merge with the newest row's id/name/avatar kept, only
 -- scores above 0 appear, unnamed guests
 -- (@anon.ecovate.local with a blank/'Guest' name) stay off,
@@ -38,9 +44,34 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  WITH scores AS (
+  WITH ranked AS (
+    SELECT
+      a.*,
+      CASE
+        WHEN a.action_type = 'diy_completed' AND a.scan_id IS NOT NULL
+        THEN ROW_NUMBER() OVER (
+          -- Partition by action_type too: completions rank only
+          -- among completions. Partitioning by scan_id alone
+          -- lets an earlier scanned/diy_selected row for the
+          -- same scan take rank 1, pushing the first real
+          -- completion to rank 2 so it is dropped as a
+          -- "duplicate" (the 0008 analytics bug). Ordering is
+          -- created_at then id, matching the TS fallback.
+          PARTITION BY a.scan_id, a.action_type
+          ORDER BY a.created_at ASC, a.id ASC
+        )
+        ELSE 1
+      END AS completion_rank
+    FROM public.user_actions a
+  ),
+  scores AS (
+    -- Counted rows only: duplicate completions earn nothing.
+    -- SUM ignores NULL impact_score; negative scores subtract;
+    -- a user with only NULL scores coalesces to 0 and stays
+    -- off the board (points > 0 below), as in the fallback.
     SELECT user_id, COALESCE(SUM(impact_score), 0) AS points
-    FROM public.user_actions
+    FROM ranked
+    WHERE NOT (action_type = 'diy_completed' AND scan_id IS NOT NULL AND completion_rank > 1)
     GROUP BY user_id
   ),
   merged AS (
@@ -87,9 +118,10 @@ GRANT EXECUTE ON FUNCTION public.leaderboard_top20() TO service_role;
 
 -- Weekly/monthly boards: same rules as leaderboard_top20(),
 -- but points are summed only from user_actions in the rolling
--- window starting at p_since, with the per-scan double-count
--- guard (first diy_completed per scan claims it, even when
--- that first completion predates the window). Tie-break date
+-- window starting at p_since, with the same per-scan
+-- double-count guard (first diy_completed per scan claims it,
+-- even when that first completion predates the window).
+-- Tie-break date
 -- is the latest scoring action in the window, matching
 -- periodPointsByUser + rankLeaderboard in src/lib/leaderboard.ts.
 -- Opted-out users stay off period boards too (any merged row).
@@ -119,7 +151,13 @@ AS $$
       CASE
         WHEN a.action_type = 'diy_completed' AND a.scan_id IS NOT NULL
         THEN ROW_NUMBER() OVER (
-          PARTITION BY a.scan_id ORDER BY a.created_at ASC, a.id ASC
+          -- action_type in the partition, as in
+          -- leaderboard_top20() above: without it an earlier
+          -- scanned/diy_selected row claims rank 1 and the
+          -- first real completion is dropped, under-counting
+          -- legitimate period points vs the TS fallback.
+          PARTITION BY a.scan_id, a.action_type
+          ORDER BY a.created_at ASC, a.id ASC
         )
         ELSE 1
       END AS completion_rank

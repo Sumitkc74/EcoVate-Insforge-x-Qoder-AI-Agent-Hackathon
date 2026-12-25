@@ -5,6 +5,20 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+### 1.0.0 — DRAFT, NOT RELEASED
+
+Prepared 2026-12-24. `package.json` stays `0.2.0` and no
+`v1.0.0` tag exists until the blockers in
+`docs/release-notes-v1.0.0.md` are cleared: the 300-fixture
+TrashNet benchmark has not been run (only n=20/provider so
+far), Groq answered only 3/20 calls in that run (17 HTTP 503,
+no valid accuracy), and verification thresholds are still
+calibrated on synthetic cases only, with no real labelled
+completed-project photos. Draft notes and the full blockers
+checklist: `docs/release-notes-v1.0.0.md`. When released, this
+section becomes `## 1.0.0 — <date>` with the measured numbers
+filled in; do not date or quote it before then.
+
 ## 0.2.0 — 2026-12-24
 
 Minor release (pre-1.0): a large feature and hardening batch

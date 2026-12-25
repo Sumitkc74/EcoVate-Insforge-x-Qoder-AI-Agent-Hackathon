@@ -44,3 +44,23 @@ If a release must be withdrawn: delete the GitHub release,
 `git push origin :refs/tags/v0.2.0`, `git tag -d v0.2.0`, and
 note the withdrawal in the CHANGELOG — do not reuse the version
 number for different code.
+
+## 1.0.0 — NOT RELEASED (prep only, 2026-12-24)
+
+Do not bump `package.json` to `1.0.0` or tag `v1.0.0` yet.
+Blockers (full checklist in `docs/release-notes-v1.0.0.md`):
+the expanded 300-fixture TrashNet benchmark has not been run
+(only n=20/provider; Gemini 18/20 coarse exact), Groq is still
+blocked (3/20 answered, 17 HTTP 503 — no valid accuracy or
+provider comparison), and verify thresholds have no real
+labelled photos (synthetic scaffold only). Live staging
+isolation proof and a real restore drill also remain to be
+confirmed. Draft notes live in `docs/release-notes-v1.0.0.md`
+and as a marked draft under `## Unreleased` in `CHANGELOG.md`.
+
+When every blocker is checked off and the owner approves,
+the release step is the same shape as 0.2.0 above: bump
+`package.json` to `1.0.0`, turn the CHANGELOG draft into
+`## 1.0.0 — <date>` with measured numbers filled in, confirm
+CI green and SQL applied, then tag `v1.0.0` and push — in that
+order, on the owner's explicit word.
