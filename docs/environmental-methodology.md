@@ -233,6 +233,53 @@ The same list is exported as `EMISSION_FACTOR_REFERENCES`
 from `src/lib/emission-factors.ts` and linked on the Impact
 tab.
 
+## Uncertainty budget
+
+Every figure is `weight × material share × factor` (upcycle
+adds displacement × lifespan/quality), so each input's error
+passes through roughly proportionally. Ranked by likely size
+for a single scanned item — this ranking is judgement, not
+measurement, and no total error bar is claimed:
+
+| Source | Affects | Size | Covered by the displayed range? |
+| --- | --- | --- | --- |
+| Assumed weight by packaging type (unvalidated, `docs/weights-validation.md`) | all figures, points | Unknown; a 2 L bottle and a 330 ml bottle both default to 50 g | No — a badly wrong weight sits outside ±30% |
+| Material identification error | all figures | Wrong material = wrong factor entirely (held-out TrashNet: 17/291 valid answers wrong, 9/300 missing-material, `eval/RESULTS.md`) | No |
+| Equal-weight material split | multi-material items | Unknown until component weighing exists; a cap-and-label bottle is not 50/50 | No |
+| Emission factor spread | recycling potential, footprint | Recycling low–high is roughly ±30% (wider for paper/cardboard, see above); production spread is one-sided (recycled content only lowers it) | Recycling: yes, that is the range. Footprint: partly — see below |
+| Displacement × lifespan/quality (upcycle only) | upcycle estimate, points | Scenario range is the whole story: effective factor 0 (low) to 0.8 (high), central 0.5 | Yes, as labelled scenarios, not as a confidence interval |
+| Whether recycling actually happens | recycling potential | Binary: contamination/local acceptance can make the realised saving zero | No — "potential" labelling is the mitigation |
+| Added DIY materials | upcycle estimate | Uncounted, always overstates net saving | No |
+
+Two display details worth stating plainly:
+
+- The **footprint** range shown in the UI is a flat ±30%
+  around the central value (`uncertaintyRange()`), not the
+  production factor's published low–high. For aluminium,
+  whose factor spread is 6.7–13 around 9.1, ±30% understates
+  the low side; for PET (2.2–3.9, central at the high end)
+  ±30% extends above any published variant checked. It is an
+  illustrative range, and this mismatch is a known weakness,
+  not a calibration.
+- The **recycling potential** range is the factor low–high
+  at the assumed (or corrected) weight, so it covers factor
+  spread only — weight and split errors move the whole range.
+
+Worked example, one assumed 50 g PET bottle, single material:
+
+- Footprint: central 0.05 kg × 3.9 = 195 g CO2e; displayed
+  ±30% range ≈ 140–250 g. At the recycled-feedstock factor
+  (2.2) the same bottle is 110 g — below the displayed low.
+- Recycling potential: 0.05 × (0.8–1.2–1.5) = 40–60–75 g.
+  If the bottle actually weighs 25 g, every number halves;
+  nothing in the display says so unless the user corrects
+  the weight.
+- Upcycle estimate: central 195 g × 0.5 ≈ 98 g (12 points);
+  labelled scenarios span 0 g (nothing displaced) to
+  ≈ 160 g (0.8 effective). The scenario spread dwarfs the
+  factor spread, which is why the scenarios are labelled
+  rather than folded into one range.
+
 ## Known weaknesses
 
 - The production footprint assumes primary material at the

@@ -6,12 +6,19 @@
 --
 -- Same rules as the fallback in src/lib/leaderboard.ts:
 -- scores are summed from user_actions (never the stale
--- users.sustainability_score cache) with the per-scan
+-- users.sustainability_score cache) with the per-user+scan
 -- double-count guard on EVERY board — only the first
--- diy_completed per scan earns points (the all-time board
+-- diy_completed per (user_id, scan_id) earns points (the
+-- all-time board
 -- used to sum duplicate completions too, inflating it while
 -- the period boards and dashboard stayed correct; migration
--- 0011 repairs a database that already ran the old function),
+-- 0011 repairs a database that already ran the old function,
+-- and 0014 then makes the guard per user — partitioning by
+-- scan alone let one user's completion claim a scan_id for
+-- every user, dropping another user's legitimate first
+-- completion of the same scan_id; the unique index
+-- user_actions_one_completed is per (user_id, scan_id), so
+-- the award itself is per user and the guard must match),
 -- duplicate rows for one
 -- email merge with the newest row's id/name/avatar kept, only
 -- scores above 0 appear, unnamed guests
@@ -50,14 +57,15 @@ AS $$
       CASE
         WHEN a.action_type = 'diy_completed' AND a.scan_id IS NOT NULL
         THEN ROW_NUMBER() OVER (
-          -- Partition by action_type too: completions rank only
-          -- among completions. Partitioning by scan_id alone
-          -- lets an earlier scanned/diy_selected row for the
-          -- same scan take rank 1, pushing the first real
-          -- completion to rank 2 so it is dropped as a
-          -- "duplicate" (the 0008 analytics bug). Ordering is
-          -- created_at then id, matching the TS fallback.
-          PARTITION BY a.scan_id, a.action_type
+          -- Partition by user_id and action_type too:
+          -- completions rank only among the same user's
+          -- completions. Partitioning by scan_id alone lets an
+          -- earlier scanned/diy_selected row for the same scan
+          -- take rank 1 (the 0008 analytics bug), and without
+          -- user_id one user's completion claims the scan_id
+          -- for everyone. Ordering is created_at then id,
+          -- matching the TS fallback.
+          PARTITION BY a.user_id, a.scan_id, a.action_type
           ORDER BY a.created_at ASC, a.id ASC
         )
         ELSE 1
@@ -118,8 +126,9 @@ GRANT EXECUTE ON FUNCTION public.leaderboard_top20() TO service_role;
 
 -- Weekly/monthly boards: same rules as leaderboard_top20(),
 -- but points are summed only from user_actions in the rolling
--- window starting at p_since, with the same per-scan
--- double-count guard (first diy_completed per scan claims it,
+-- window starting at p_since, with the same per-user+scan
+-- double-count guard (first diy_completed per user+scan
+-- claims it for that user,
 -- even when that first completion predates the window).
 -- Tie-break date
 -- is the latest scoring action in the window, matching
@@ -151,12 +160,14 @@ AS $$
       CASE
         WHEN a.action_type = 'diy_completed' AND a.scan_id IS NOT NULL
         THEN ROW_NUMBER() OVER (
-          -- action_type in the partition, as in
-          -- leaderboard_top20() above: without it an earlier
-          -- scanned/diy_selected row claims rank 1 and the
-          -- first real completion is dropped, under-counting
+          -- user_id + action_type in the partition, as in
+          -- leaderboard_top20() above: without action_type an
+          -- earlier scanned/diy_selected row claims rank 1,
+          -- and without user_id another user's completion of
+          -- the same scan_id claims it — either way the first
+          -- real completion is dropped, under-counting
           -- legitimate period points vs the TS fallback.
-          PARTITION BY a.scan_id, a.action_type
+          PARTITION BY a.user_id, a.scan_id, a.action_type
           ORDER BY a.created_at ASC, a.id ASC
         )
         ELSE 1

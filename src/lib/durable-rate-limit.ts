@@ -115,14 +115,34 @@ function parseRpcResult(data: unknown): { allowed: boolean; retryAfterSeconds: n
   };
 }
 
+// Alert emission is throttled per instance (the alert rule
+// counts 10 in 10 minutes across instances; emitting on every
+// fallback during a DB outage would write an alert_events row
+// per request into the same struggling database).
+let lastFallbackAlertAt = 0;
+const FALLBACK_ALERT_INTERVAL_MS = 60 * 1000;
+function alertRateLimitFallback(scope: string): void {
+  const now = Date.now();
+  if (now - lastFallbackAlertAt < FALLBACK_ALERT_INTERVAL_MS) return;
+  lastFallbackAlertAt = now;
+  void import('./alerts')
+    .then((alerts) => alerts.recordRateLimitFallbackAlert(scope))
+    .catch(() => { /* warning log above still stands */ });
+}
+
 export async function checkDurableRateLimit(
   options: DurableRateLimitOptions,
 ): Promise<DurableRateLimitResult> {
-  const fallback = (): DurableRateLimitResult => ({
-    ...options.fallback(),
-    source: 'memory-fallback',
-    remaining: null,
-  });
+  const fallback = (): DurableRateLimitResult => {
+    // Scope is the key's namespace prefix only (e.g. "barcode");
+    // the rest of the key can carry a client IP and never alerts.
+    alertRateLimitFallback(options.key.split(':')[0] || 'unknown');
+    return {
+      ...options.fallback(),
+      source: 'memory-fallback',
+      remaining: null,
+    };
+  };
   try {
     const client = options.client ?? (await defaultClient());
     if (!client) {

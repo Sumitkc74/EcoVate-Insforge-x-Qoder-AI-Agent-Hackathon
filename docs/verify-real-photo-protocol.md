@@ -112,3 +112,101 @@ thresholds for the model that produced them.
   mostly on `incomplete_project` says little about
   `screen_non_physical`, which is the scenario a points
   farmer would actually use.
+
+## Dataset plan (targets and gates, not data)
+
+No rows exist yet. The numbers below are collection targets
+and reporting gates decided in advance, so the first real
+result cannot quietly redefine what "enough" meant.
+
+### Minimum reporting set
+
+Collect in tranches; do not quote a false-accept or
+false-reject rate until the reporting set reaches:
+
+| Group | Scenarios | Target rows |
+| --- | --- | ---: |
+| Legit | `completed_with_code` | 30 |
+| Legit, hard photo | `completed_uncertain_photo` | 20 |
+| Illegit | `incomplete_project` | 15 |
+| Illegit | `wrong_or_missing_code` | 15 |
+| Illegit | `screen_non_physical` | 15 |
+| Illegit | `ambiguous_illegit` | 10 |
+| Illegit | wrong project, right code | 10 |
+| Duplicate check (reported separately) | exact resubmit + re-encoded/cropped copy | 10 + 10 |
+
+That is 50 legit and 65 illegit verdict rows (plus 20
+duplicate-check attempts). Rationale, stated so it can be
+challenged: with 65 illegit rows, zero false accepts still
+only bounds the false-accept rate below roughly 5.6%
+(Wilson 95% upper bound for 0/65) — the report must say
+that, not "0% false accepts". With 50 legit rows, a
+legit-not-approved rate of 10% (5/50) carries a Wilson 95%
+interval of roughly 4–21%. Smaller sets may be reported as counts
+with intervals and labelled preliminary; they may not be
+used to change `APPROVAL_CONFIDENCE`.
+
+Spread requirements within the targets: at least 5 distinct
+packaging types, at least 3 phones/cameras, at least 3
+participants staging attempts, and no single project idea
+above a quarter of any scenario. If a spread requirement
+cannot be met, report the shortfall beside the rates rather
+than pooling silently.
+
+### Splits: tuning vs reporting
+
+- Rows are assigned to a **tuning** set or a **reporting**
+  set at collection time, by participant + project (the same
+  person staging the same project never straddles both).
+- Threshold exploration (`scripts/verify-threshold-analysis.mjs`
+  sweeps) uses the tuning set only. The reporting set is
+  scored once per shipped threshold decision; if it is ever
+  used to pick a threshold, it stops being a reporting set
+  and a fresh one must be collected before quoting rates.
+- The first tranche above is the reporting set: collect it,
+  score the shipped 0.85 on it, publish counts and intervals.
+  Do not tune on it first "to see".
+
+### Manifest and versioning
+
+Each dataset version gets a committed manifest (no photos,
+no codes, no user ids): version, collection dates,
+participant count, scenario counts, packaging-type and
+phone spread, app commit(s), provider/model per row batch,
+consent basis, exclusion count with reasons (privacy
+rejections, staging mistakes — excluded rows are counted,
+never silently dropped), and whether photos were kept under
+gitignored `eval/data/` for re-scoring. A rate quoted
+without its dataset version and scenario mix is not a
+result.
+
+### Consent and retention
+
+Written consent before staging, covering: use for EcoVate
+evaluation, whether the photo may be kept for re-scoring
+future models, and that points earned in staging are test
+points cleaned up afterwards. Default is private: publish
+aggregate counts/rates and the manifest only, never photos.
+Withdrawal deletes the photo and flags its row excluded
+(counted in the manifest), it does not rewrite past
+aggregate reports — those cite the dataset version they
+used.
+
+### Metrics, defined once
+
+- **False-accept rate** = approved illegit rows / illegit
+  rows with a verdict. Provider-unavailable rows are counted
+  and excluded from the denominator, never scored as rejects.
+- **Legit-not-approved rate** = legit rows not approved
+  (failed + inconclusive, reported split as well as summed)
+  / legit rows with a verdict.
+- **Inconclusive rate** reported per group; an inconclusive
+  illegit row is not a false accept and not a clean reject.
+- **Duplicate-check rate** = duplicate attempts refused with
+  409 before AI spend / duplicate attempts, exact and
+  re-encoded reported separately. This measures
+  `photo-hash`, not the confidence threshold.
+- Every rate ships with its raw count, denominator, Wilson
+  95% interval, provider/model, and dataset version. Gemini
+  and Groq rows are reported side by side, not pooled,
+  unless the pooling is stated in the same sentence.

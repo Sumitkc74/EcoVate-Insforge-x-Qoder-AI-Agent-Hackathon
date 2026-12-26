@@ -26,7 +26,7 @@ import { useState, useRef, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { type DIYIdea } from '@/lib/data/supabase';
-import { downscaleImageFile } from '@/lib/vision/image-resize';
+import { downscaleImageFile, normalizeVerifyPhotoFile } from '@/lib/vision/image-resize';
 import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';
@@ -376,7 +376,9 @@ function VerifyContent() {
   };
 
   const handleCameraCapture = async (file: File) => {
-    const resized = await downscaleImageFile(file);
+    // Points mode: normalize format too (WebP -> JPEG) so the
+    // server can compute its duplicate-photo hash itself.
+    const resized = await normalizeVerifyPhotoFile(file);
     setSelectedFile(resized);
     setPreviewImage(URL.createObjectURL(resized));
     setCaptureMode('points');
@@ -496,14 +498,22 @@ function VerifyContent() {
         throw new Error('Please log in again');
       }
 
+      // Points mode re-normalizes at submit as the last gate:
+      // whatever produced selectedFile, a WebP (or other format
+      // the server cannot decode) is re-encoded to JPEG here,
+      // where the browser can decode it, so the server's own
+      // duplicate-photo hash can run. Feedback mode is unchanged.
+      const submitFile = captureMode === 'points'
+        ? await normalizeVerifyPhotoFile(selectedFile)
+        : selectedFile;
       const formData = new FormData();
-      formData.append('image', selectedFile);
+      formData.append('image', submitFile);
       formData.append('scanId', scanId);
       formData.append('projectTitle', projectTitle);
       formData.append('packagingType', packagingType);
       if (captureMode === 'points' && challenge) {
         formData.append('challengeToken', challenge.token);
-        const photoHash = await computePhotoDhash(selectedFile);
+        const photoHash = await computePhotoDhash(submitFile);
         if (photoHash) formData.append('photoHash', photoHash);
       } else {
         formData.append('feedbackOnly', 'true');

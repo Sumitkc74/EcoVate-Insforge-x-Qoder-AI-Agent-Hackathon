@@ -7,10 +7,18 @@
  * indexes or alters it (0002 once indexed scans.image_hash,
  * which no migration created — fresh installs failed there).
  * Also asserts the tables/columns production code reads/writes
- * are all created somewhere in the sequence.
- * Read-only and offline: it never connects to Supabase.
+ * are all created somewhere in the sequence, that no numeric
+ * prefix or slug is duplicated, that no non-SQL file hides in
+ * the migrations folder, and that every created table gets RLS
+ * enabled at or after its creation (explicit ALTER, or the
+ * 0004 DO-loop array for tables created before 0004 — a table
+ * created after the loop that only the loop names would slip
+ * through unprotected, so order matters here).
+ * Read-only and offline (a dry run): it never connects to
+ * Supabase and never writes. --json prints the inventory
+ * (migrations, tables+columns, RLS coverage, failures).
  *
- *   node scripts/verify-migrations.mjs
+ *   node scripts/verify-migrations.mjs [--json]
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -29,14 +37,48 @@ const ORIGINALS = {
   '0007_analytics.sql': 'docs/analytics.sql',
 };
 
+const args = process.argv.slice(2);
+const json = args.includes('--json');
+const unknown = args.filter((a) => !['--json', '--help', '-h'].includes(a));
+if (args.includes('--help') || args.includes('-h')) {
+  console.log('usage: node scripts/verify-migrations.mjs [--json]  (offline dry run, never connects)');
+  process.exit(0);
+}
+if (unknown.length) {
+  console.error(`Refusing: unknown argument(s) ${unknown.join(', ')}`);
+  process.exit(2);
+}
+
+const failureList = [];
 let failures = 0;
-const fail = (msg) => { failures += 1; console.error(`FAIL ${msg}`); };
+const fail = (msg) => {
+  failures += 1;
+  failureList.push(msg);
+  if (!json) console.error(`FAIL ${msg}`);
+};
 
 if (!existsSync(dir)) {
   fail('supabase/migrations does not exist');
+  if (json) console.log(JSON.stringify({ mode: 'offline-dry-run', failures: failureList }, null, 2));
   process.exit(1);
 }
-const files = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+const entries = readdirSync(dir).sort();
+for (const entry of entries) {
+  if (!entry.endsWith('.sql')) fail(`${entry}: non-SQL file in supabase/migrations`);
+}
+const files = entries.filter((f) => f.endsWith('.sql'));
+{
+  const prefixes = new Map();
+  const slugs = new Map();
+  for (const file of files) {
+    const m = file.match(/^(\d{4})_(.+)\.sql$/);
+    if (!m) { fail(`${file}: name must be NNNN_slug.sql`); continue; }
+    if (prefixes.has(m[1])) fail(`${file}: duplicate numeric prefix ${m[1]} (also ${prefixes.get(m[1])})`);
+    if (slugs.has(m[2])) fail(`${file}: duplicate slug ${m[2]} (also ${slugs.get(m[2])})`);
+    prefixes.set(m[1], file);
+    slugs.set(m[2], file);
+  }
+}
 if (files.length === 0) fail('no migration files found');
 files.forEach((file, i) => {
   const expected = String(i + 1).padStart(4, '0');
@@ -122,8 +164,83 @@ for (const [table, cols] of Object.entries(REQUIRED)) {
   }
 }
 
+// Duplicate-photo guard objects (0012/0013): the exact-SHA
+// unique index and the band-narrowed trigger must stay in the
+// sequence — PostgREST cannot probe indexes/triggers, so this
+// offline check plus the pg_indexes query in 0013 are the guard.
+{
+  const allSql = files.map((f) => readFileSync(path.join(dir, f), 'utf8')).join('\n');
+  for (const needle of [
+    'user_actions_one_award_per_photo_sha256',
+    'CREATE UNIQUE INDEX IF NOT EXISTS user_actions_one_award_per_photo_sha256',
+    'user_actions_reject_duplicate_photo',
+    'pg_advisory_xact_lock',
+    'verify_photo_dhash_band6 = substr(candidate_dhash, 15, 2)',
+  ]) {
+    if (!allSql.includes(needle)) fail(`duplicate-photo guard missing from migrations: ${needle}`);
+  }
+}
+
+// --- RLS coverage, in migration order ---------------------------
+// A table counts as covered only if RLS is enabled in its own
+// migration or a later one: an explicit ALTER, or a DO-loop array
+// naming it in a file at/after its creation (0004's loop skips
+// tables that do not exist yet, so naming a later table there
+// protects nothing).
+const createdIn = new Map(); // table -> file index
+const rlsIn = new Map(); // table -> earliest covering file index
+files.forEach((file, i) => {
+  const sql = readFileSync(path.join(dir, file), 'utf8');
+  for (const m of sql.matchAll(/create table if not exists public\.(\w+)/gi)) {
+    const table = m[1].toLowerCase();
+    if (!createdIn.has(table)) createdIn.set(table, i);
+  }
+  for (const m of sql.matchAll(/alter table public\.(\w+) enable row level security/gi)) {
+    const table = m[1].toLowerCase();
+    if (!rlsIn.has(table)) rlsIn.set(table, i);
+  }
+  // DO-loop form: foreach t in array array['a','b',...] loop ...
+  // execute format('alter table public.%I enable row level security', t)
+  for (const loop of sql.matchAll(/array\s*\[([^\]]+)\][\s\S]{0,600}?enable row level security/gi)) {
+    for (const name of loop[1].matchAll(/'(\w+)'/g)) {
+      const table = name[1].toLowerCase();
+      if (!rlsIn.has(table)) rlsIn.set(table, i);
+    }
+  }
+});
+for (const [table, createdIdx] of createdIn) {
+  const rlsIdx = rlsIn.get(table);
+  if (rlsIdx === undefined) {
+    fail(`table ${table} is created in ${files[createdIdx]} but RLS is never enabled`);
+  } else if (rlsIdx < createdIdx) {
+    fail(`table ${table}: RLS enabled in ${files[rlsIdx]} before creation in ${files[createdIdx]} (loop would skip it)`);
+  }
+}
+
+if (json) {
+  console.log(JSON.stringify({
+    mode: 'offline-dry-run',
+    migrations: files,
+    tables: Object.fromEntries(
+      [...defined.entries()].sort().map(([t, cols]) => [t, [...cols].sort()]),
+    ),
+    rls: Object.fromEntries(
+      [...createdIn.keys()].sort().map((t) => [t, {
+        created_in: files[createdIn.get(t)],
+        rls_enabled_in: rlsIn.has(t) ? files[rlsIn.get(t)] : null,
+      }]),
+    ),
+    failures: failureList,
+    note: 'Offline only: proves the migration sequence is self-consistent, not that production ran it. Live staging probe is scripts/validate-db-config.mjs --live.',
+  }, null, 2));
+}
 if (failures) {
-  console.error(`verify-migrations: ${failures} failure(s)`);
+  if (!json) console.error(`verify-migrations: ${failures} failure(s)`);
   process.exit(1);
 }
-console.log(`verify-migrations: ${files.length} migrations OK, in order, no drift.`);
+if (!json) {
+  console.log(
+    `verify-migrations: ${files.length} migrations OK, in order, no drift, ` +
+    `${createdIn.size} tables all RLS-enabled (offline dry run, nothing connected).`,
+  );
+}

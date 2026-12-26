@@ -255,8 +255,12 @@ console.log(`\n${passed} passed`);
   check('exact-timestamp duplicate: id ASC claims scan',
     allTimePointsByUser(exactTie).get('u1').points === 7);
 
-  // Duplicate under a merged duplicate account row still counts
-  // once for the person (guard is per scan, then rows merge).
+  // Guard key is the user row (SQL PARTITION BY user_id,
+  // scan_id, action_type; unique index likewise): duplicate
+  // account rows for one email that each completed the same
+  // scan_id each count once, then merge-sum. Another user's
+  // first completion of a scan_id is never dropped by someone
+  // else's (see tests/leaderboard-equivalence.test.mjs).
   const mergedPoints = allTimePointsByUser([
     { id: 'c1', user_id: 'old-row', scan_id: 's1', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-01T00:00:00Z' },
     { id: 'c2', user_id: 'new-row', scan_id: 's1', action_type: 'diy_completed', impact_score: 12, created_at: '2026-01-02T00:00:00Z' },
@@ -265,8 +269,8 @@ console.log(`\n${passed} passed`);
     { id: 'old-row', email: 'dup@x.io', name: 'Old', avatar: '', sustainability_score: mergedPoints.get('old-row')?.points || 0, created_at: '2026-01-01T00:00:00Z' },
     { id: 'new-row', email: 'dup@x.io', name: 'New', avatar: '', sustainability_score: mergedPoints.get('new-row')?.points || 0, created_at: '2026-02-01T00:00:00Z' },
   ]);
-  check('merged person: duplicate completion across rows counts once',
-    mergedBoard.length === 1 && mergedBoard[0].sustainability_score === 12);
+  check('merged person: per-row guard, rows merge-sum (12+12=24)',
+    mergedBoard.length === 1 && mergedBoard[0].sustainability_score === 24);
 
   // Negative / null / zero totals stay off the board; a negative
   // row subtracts from a positive total instead of being dropped.
@@ -296,21 +300,23 @@ console.log(`\n${passed} passed`);
     blanks.map((u) => u.id).join(',') === 'blank3,blank2,blank1');
 
   // SQL parity (source-level): docs and 0003 identical, both
-  // functions guard with (scan_id, action_type) partitions, and
-  // 0011 repairs deployed databases with both functions.
+  // functions guard with (user_id, scan_id, action_type)
+  // partitions, 0011 repairs the all-time guard on deployed
+  // databases, and 0014 then makes both guards per user.
   const docsSql = readFileSync(new URL('../docs/leaderboard.sql', import.meta.url), 'utf8');
   const m0003 = readFileSync(new URL('../supabase/migrations/0003_leaderboard_top20.sql', import.meta.url), 'utf8');
   const m0011 = readFileSync(new URL('../supabase/migrations/0011_leaderboard_double_count_guard.sql', import.meta.url), 'utf8');
-  const partitions = (sql) => (sql.match(/PARTITION BY a\.scan_id, a\.action_type/g) || []).length;
+  const partitions = (sql) => (sql.match(/PARTITION BY a\.user_id, a\.scan_id, a\.action_type/g) || []).length;
   const guards = (sql) => (sql.match(/completion_rank > 1/g) || []).length;
   check('leaderboard SQL docs = 0003, both boards guarded',
     docsSql === m0003 && partitions(docsSql) === 2 && guards(docsSql) === 2);
-  check('0011 replaces both leaderboard functions with guard',
-    m0011.includes('CREATE OR REPLACE FUNCTION public.leaderboard_top20()')
-    && m0011.includes('CREATE OR REPLACE FUNCTION public.leaderboard_period_top20(p_since timestamptz)')
-    && partitions(m0011) === 2 && guards(m0011) === 2);
-  check('no scan_id-only partition left in leaderboard SQL',
-    !/PARTITION BY a\.scan_id\s*\n/.test(docsSql) && !/PARTITION BY a\.scan_id\s*\n/.test(m0011));
+  const m0014 = readFileSync(new URL('../supabase/migrations/0014_leaderboard_per_user_dedupe.sql', import.meta.url), 'utf8');
+  check('0014 replaces both leaderboard functions with per-user guard',
+    m0014.includes('CREATE OR REPLACE FUNCTION public.leaderboard_top20()')
+    && m0014.includes('CREATE OR REPLACE FUNCTION public.leaderboard_period_top20(p_since timestamptz)')
+    && partitions(m0014) === 2 && guards(m0014) === 2);
+  check('no scan_id-first partition left in leaderboard SQL',
+    !/PARTITION BY a\.scan_id/.test(docsSql) && !/PARTITION BY a\.scan_id/.test(m0014));
   // Route wiring: fallback uses the guarded sum for all periods.
   const route = readFileSync(new URL('../src/app/api/leaderboard/route.ts', import.meta.url), 'utf8');
   check('leaderboard route fallback uses guarded points (all-time too)',

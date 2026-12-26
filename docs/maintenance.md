@@ -1,0 +1,107 @@
+# Maintenance: retention, orphan images, drift detection
+
+One script, dry-run by default: `scripts/maintenance.mjs`.
+Nothing here runs on a schedule inside the app — EcoVate has
+no always-on server (Vercel + Supabase) — so this is an
+owner-run chore with the in-app sweeps as the daily backstop.
+
+## Cadence
+
+| When | What |
+| --- | --- |
+| Every deploy | `node scripts/maintenance.mjs --check` (offline drift) |
+| Monthly | `--report`, read the counts, then `--apply` if they look sane |
+| After a big delete/restore | `--report` (orphan backlog check) |
+
+In-app, without anyone running anything: guests quiet 7+ days
+are swept on guest creation, orphaned storage is swept in the
+same run (bounded: 100 files, one listing page), `ai_metrics`
+prunes past 90 days and `alert_events` past 30 days
+opportunistically. The script exists for what those bounds
+miss — a backlog, a quiet month, and `rate_limit_buckets`,
+which nothing in the app prunes.
+
+## Commands
+
+```sh
+node scripts/maintenance.mjs           # plan only, no network
+node scripts/maintenance.mjs --check   # offline migration drift
+```
+
+Live modes need the target named explicitly, so a copied
+command cannot silently point at the wrong project. The
+service-role key is read from the environment only and never
+printed; output is counts only (no keys, ids, or file paths).
+
+```sh
+SUPABASE_URL=https://<project>.supabase.co \
+SUPABASE_SERVICE_ROLE_KEY=<service role key> \
+ECOVATE_MAINTENANCE_TARGET=<project>.supabase.co \
+ECOVATE_MAINTENANCE_CONFIRM=report \
+  node scripts/maintenance.mjs --report
+```
+
+Always `--report` first and take a backup before `--apply`
+(weekly age-encrypted backup, `docs/ops-monitoring.md`).
+`--apply` is the same command with `CONFIRM=apply` and
+`--apply`; orphan deletes are capped per run (`--limit=N`,
+default 100, max 1000) so a surprise backlog drains in
+reviewable batches.
+
+## What gets deleted, and why the bound is safe
+
+| Target | Bound | Why safe |
+| --- | --- | --- |
+| `rate_limit_buckets` | idle > 1 day, via `prune_rate_limit_buckets()` (0009) | An expired window resets in place; pruning cannot change a limit decision |
+| `ai_metrics` | > 90 days | Same retention the app already applies |
+| `alert_events` | > 30 days | Same retention the app already applies |
+| `usage_attempts` | > 30 days | Caps read 1 day back; guest-expiry sweep reads 7 days |
+| `diy_idea_cache` | untouched > 180 days | Cache only; a miss regenerates |
+| `provider_circuit` | `open_until` > 7 days past | Breaker long closed |
+| Orphan images | unreferenced + owner row gone + older than 7 days | See below |
+
+User content — `users`, `scans`, `user_actions`, checklists,
+supplies — has **no** age retention here. Deleting it is the
+user's decision (History/account delete) or the guest-expiry
+sweep's, never a maintenance script's.
+
+### Orphan images
+
+A storage file under `scans/`, `verifications/`, or
+`avatars/` is deleted only when **all three** hold: no row
+(`scans.image_url`, `user_actions.image_url`,
+`users.avatar`) references it, its owner folder is not a live
+`users.id`, and it is older than the 7-day grace period.
+Referenced files are kept even under a deleted guest's folder
+(guest migration moves rows, not files); a live owner's
+unreferenced file is kept (in-flight upload); a file with
+unknown age is kept. Any read failure aborts the run before
+deleting. The script paginates storage listings and row reads
+fully, unlike the in-app sweep's single 100-entry page.
+
+## Migration drift detection
+
+Three layers, cheapest first:
+
+1. **Offline, every deploy** — `maintenance.mjs --check` runs
+   `verify-migrations.mjs` (numbering, byte-identical copies,
+   RLS coverage, defined-before-use),
+   `verify-migrations-0008-0014.mjs` (repair migrations still
+   contain their objects; final leaderboard bodies match
+   `docs/leaderboard.sql`), and `validate-db-config.mjs`
+   (tables/RLS/grants across the sequence).
+2. **Live probes, continuous** — owner-only `GET /api/metrics`
+   reports `migrationStatus()` probes (opt-out column, photo
+   hash + bands, ops tables, rate-limit buckets, ai_metrics
+   cache/cost columns, …); a missing object also alerts the
+   owner daily. Function bodies cannot be probed this way.
+3. **Live SQL, after running a migration** — the read-only
+   queries in `docs/migration-verification.md`, including the
+   `prosrc` partition checks for 0008/0014 that no probe can
+   see. A stale leaderboard function does not error, so this
+   is the only proof it landed.
+
+Drift found by layer 1 is fixed in the repo (edit both copies
+or neither). Drift found by layers 2–3 is fixed by running
+the named migration file in the Supabase SQL editor — all of
+0008–0014 are safe to re-run.

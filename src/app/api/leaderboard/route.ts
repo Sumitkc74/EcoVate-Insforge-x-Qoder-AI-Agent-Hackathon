@@ -225,8 +225,8 @@ export async function GET(request: NextRequest) {
       ]);
 
       // Same guarded sum on every board (since=null is
-      // all-time): only the first diy_completed per scan earns
-      // points, matching the SQL RPCs and dashboard analytics.
+      // all-time): only the first diy_completed per user+scan
+      // earns points, matching the SQL RPCs and analytics.
       // The all-time fallback used to sum every row, so a
       // duplicate completion inflated that board alone. Period
       // ties break by latest counted action; all-time ties keep

@@ -1,4 +1,4 @@
-import { recordAiMetric } from '../alerts';
+import { recordAiMetric, recordDeletionFailureAlert } from '../alerts';
 /**
  * Server-side auth for API routes.
  *
@@ -27,6 +27,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage, supabase, normalizeUser } from '../data/supabase';
 import { storageKeyFromUrl } from '../data/storage';
 import { isMissingObjectError, warnMissingMigration } from '../migration-status';
+import { invalidateLeaderboardCache } from '../leaderboard-cache';
 
 // Thrown when the server itself is misconfigured (the service key is
 // missing). Distinct from an auth failure so routes can answer 503.
@@ -920,9 +921,16 @@ export async function deleteGuestAccount(userId: string): Promise<void> {
     const { error } = await deletion;
     if (error && !isMissingObjectError(error)) {
       console.error(`Account delete failed on ${table} (fail-closed):`, error);
+      recordDeletionFailureAlert('account');
       throw error;
     }
   }
+  // The account (and its points) is gone: drop the cached
+  // board here so every caller is covered — account/guest
+  // delete routes and the guest-expiry sweep alike. The
+  // routes also invalidate with their own label; a second
+  // generation bump is harmless.
+  invalidateLeaderboardCache('account deleted (rows removed)');
 }
 
 // Sweep guests inactive for GUEST_EXPIRY_DAYS or more. Last
@@ -988,6 +996,7 @@ export async function sweepExpiredGuests(): Promise<number> {
         deleted++;
       } catch (err) {
         console.error('Guest expiry delete failed:', c.id, err);
+        recordDeletionFailureAlert('guest-expiry');
       }
     }
     return deleted;

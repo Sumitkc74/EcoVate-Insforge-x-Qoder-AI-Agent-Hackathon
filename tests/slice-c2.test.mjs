@@ -186,6 +186,22 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
   check('account + guest deletion invalidate board',
     read('src/app/api/account/route.ts').includes("invalidateLeaderboardCache('account deleted')") &&
     read('src/app/api/guest/route.ts').includes("invalidateLeaderboardCache('guest account deleted')"));
+  // Points changes invalidate too, not just privacy changes:
+  // verify award (only when the row saved), every history
+  // delete branch, guest migration and legacy adoption
+  // (points + name + row delete), and deleteGuestAccount
+  // itself so the guest-expiry sweep is covered.
+  check('points changes invalidate board (verify/history/merge/adopt/sweep)',
+    read('src/app/api/verify/route.ts').includes(
+      "if (saved) invalidateLeaderboardCache('points changed (verify)')") &&
+    (read('src/app/api/history/route.ts')
+      .match(/invalidateLeaderboardCache\('points changed \(history delete\)'\)/g) || []).length === 4 &&
+    read('src/app/api/migrate-guest/route.ts').includes(
+      "invalidateLeaderboardCache('guest migrated (points/name/delete)')") &&
+    read('src/app/api/adopt-legacy-account/route.ts').includes(
+      "invalidateLeaderboardCache('legacy account adopted (points/name/delete)')") &&
+    read('src/lib/auth/server-auth.ts').includes(
+      "invalidateLeaderboardCache('account deleted (rows removed)')"));
   const verify = read('src/app/api/verify/route.ts');
   check('verify: indexed lookup first, full-scan fallback, 409 race',
     verify.includes('duplicateLookupFilter(photoHashes)') &&

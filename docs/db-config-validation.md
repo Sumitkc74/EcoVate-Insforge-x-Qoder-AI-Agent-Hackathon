@@ -8,14 +8,17 @@ Run offline (no writes, no network):
 
 ```bash
 node scripts/validate-db-config.mjs
-node scripts/verify-migrations.mjs
-node scripts/backup-concurrency-sim.mjs   # in-memory model
+node scripts/verify-migrations.mjs        # [--json] inventory
+node scripts/backup-concurrency-sim.mjs   # in-memory model [--json]
+node scripts/load-test.mjs                # public pages, dry-run plan [--json]
 node scripts/concurrency-staging.mjs      # real races, dry-run plan
 node scripts/backup-restore-isolated.mjs  # isolated restore, dry run
 ```
 
 Offline checks parse `supabase/migrations/` and require: every
-created table has RLS enabled (directly or via the 0004 loop),
+created table has RLS enabled at/after its creation (directly
+or via the 0004 loop for tables created before it), no
+duplicate migration prefix/slug or non-SQL file,
 every RPC function (`leaderboard_top20`,
 `leaderboard_period_top20`, `user_analytics`,
 `check_rate_limit`, `prune_rate_limit_buckets`) has EXECUTE

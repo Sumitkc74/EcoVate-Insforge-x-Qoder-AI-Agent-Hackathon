@@ -147,9 +147,21 @@ export async function isProviderCircuitOpen(provider: CircuitProvider): Promise<
 
 export function openCircuit(provider: CircuitProvider, durationMs: number, reason: string): void {
   const now = Date.now();
+  const wasOpen = isOpenAt(localState(provider), now);
   const state: CircuitState = { openUntil: now + durationMs, reason, updatedAt: now };
   memory.set(provider, state);
   void persist(provider, state);
+  // Quota/rate-limit fallback is an owner-visible event, not
+  // just a log line: alert once per provider per hour (the
+  // alert cooldown). Only on the closed->open edge, so repeat
+  // opens while already open do not re-alert. Dynamic import:
+  // alerts pulls in the DB client, and this module is read in
+  // the middle of provider selection.
+  if (!wasOpen) {
+    void import('../alerts')
+      .then((alerts) => alerts.recordProviderCircuitAlert(provider))
+      .catch(() => { /* circuit state above still stands */ });
+  }
 }
 
 export function closeCircuit(provider: CircuitProvider): void {

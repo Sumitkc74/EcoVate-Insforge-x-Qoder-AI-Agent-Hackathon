@@ -19,7 +19,7 @@
  *     legitimately contain these; a real restore must decide
  *     on them, not discover them mid-insert.
  *   - leaderboard recompute from the restored rows with the
- *     per-scan double-count guard, compared with the users
+ *     per-user+scan double-count guard, compared with the users
  *     sustainability_score cache when present (drift is
  *     reported, not hidden — scores are summed from actions)
  *   - photo manifest: rows carrying storage_key, which restore
@@ -98,16 +98,20 @@ export function simulateIsolatedRestore(backup) {
   }
 
   // Leaderboard recompute with the double-count guard: only the
-  // first diy_completed per scan earns points (quarantined rows
-  // never landed, and the guard also covers any that slipped by).
+  // first diy_completed per user+scan earns points (quarantined
+  // rows never landed, and the guard also covers any that
+  // slipped by). Keyed by user too, like the SQL partition and
+  // the TS fallback: another user's completion of the same
+  // scan_id is their own award.
   const seenScans = new Set();
   const scores = {};
   const actions = [...db.user_actions.values()]
     .sort((x, y) => String(x.created_at ?? '').localeCompare(String(y.created_at ?? '')));
   for (const action of actions) {
     if (action.action_type === 'diy_completed' && action.scan_id) {
-      if (seenScans.has(action.scan_id)) continue;
-      seenScans.add(action.scan_id);
+      const key = `${action.user_id}:${action.scan_id}`;
+      if (seenScans.has(key)) continue;
+      seenScans.add(key);
     }
     scores[action.user_id] = (scores[action.user_id] ?? 0) + (Number(action.impact_score) || 0);
   }

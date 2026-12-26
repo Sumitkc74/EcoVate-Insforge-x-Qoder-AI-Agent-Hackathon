@@ -31,6 +31,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { serverDb } from '@/lib/data/supabase';
 import { imageUrlsForDisplay } from '@/lib/data/storage';
 import { fetchAllRows } from '@/lib/pagination';
+import { recordDeletionFailureAlert } from '@/lib/alerts';
+import { invalidateLeaderboardCache } from '@/lib/leaderboard-cache';
 import {
   assertServiceKey,
   requireUser,
@@ -253,6 +255,7 @@ export async function DELETE(request: NextRequest) {
           const { error: scansError } = await serverDb.from('scans').delete().eq('user_id', userId);
           if (scansError) throw scansError;
         }
+        invalidateLeaderboardCache('points changed (history delete)');
         return NextResponse.json({ success: true, deletedCount: scanIds.length, deletedImpact, ...(await remainingTotals(userId)) });
       }
 
@@ -260,6 +263,7 @@ export async function DELETE(request: NextRequest) {
       const deletedImpact = actions.reduce((sum, a) => sum + (a.impact_score || 0), 0);
       const { error: deleteAllError } = await serverDb.from('user_actions').delete().eq('user_id', userId);
       if (deleteAllError) throw deleteAllError;
+      invalidateLeaderboardCache('points changed (history delete)');
       return NextResponse.json({ success: true, deletedCount: actions.length, deletedImpact, ...(await remainingTotals(userId)) });
     }
 
@@ -304,6 +308,7 @@ export async function DELETE(request: NextRequest) {
         .eq('user_id', userId);
       if (deleteError) throw deleteError;
 
+      invalidateLeaderboardCache('points changed (history delete)');
       return NextResponse.json({ success: true, deletedImpact, ...(await remainingTotals(userId)) });
     }
 
@@ -326,8 +331,10 @@ export async function DELETE(request: NextRequest) {
       .eq('user_id', userId);
     if (deleteError) throw deleteError;
 
+    invalidateLeaderboardCache('points changed (history delete)');
     return NextResponse.json({ success: true, deletedImpact, ...(await remainingTotals(userId)) });
   } catch (error) {
+    recordDeletionFailureAlert('history');
     return handleRouteError(error, 'History delete API error:');
   }
 }

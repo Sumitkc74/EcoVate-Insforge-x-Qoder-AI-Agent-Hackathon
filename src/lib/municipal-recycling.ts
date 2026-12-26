@@ -66,7 +66,10 @@ export const PORTLAND_RULES: MunicipalRules = {
 export function municipalRulesForPlace(place?: string): MunicipalRules | null {
   const value = (place || '').trim().toLowerCase();
   if (!value) return null;
-  if (/\bportland\b/.test(value)) return PORTLAND_RULES;
+  // Portland, Oregon only: "Portland, Maine" / "Portland, ME"
+  // must not get Oregon's rules. A bare "Portland" still
+  // matches, and the panel's scope note says whose guide it is.
+  if (/\bportland\b/.test(value) && !/\b(maine|me)\b/.test(value)) return PORTLAND_RULES;
   if (/\bking county\b/.test(value)) return KING_COUNTY_RULES;
   return null;
 }

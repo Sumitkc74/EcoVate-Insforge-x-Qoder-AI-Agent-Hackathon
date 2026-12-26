@@ -1452,7 +1452,7 @@ function ResultsContent() {
                     rel="noopener noreferrer"
                     className="text-sm font-medium text-green-700 underline"
                   >
-                    Find local recycling rules on Earth911
+                    Find local recycling rules on Earth911 (external search)
                   </a>
                   {/* Fallback when Earth911 is down (it timed out on
                       30 Nov 2026): search the user's own city or
@@ -1547,12 +1547,16 @@ function ResultsContent() {
                   </div>
                 )}
                 <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
-                  <h2 className="font-semibold text-gray-900">Contamination and mixed materials</h2>
+                  <h2 className="font-semibold text-gray-900">Contamination and mixed materials (general guidance)</h2>
                   <ul className="list-disc pl-5 space-y-1">
                     {contaminationGuidance(recyclingMaterials.length).map((line) => (
                       <li key={line} className="text-sm text-gray-700">{line}</li>
                     ))}
                   </ul>
+                </div>
+                <div>
+                  <h2 className="font-semibold text-gray-900">General guidance</h2>
+                  <p className="text-sm text-gray-600">This is general guidance for the material. It is not checked against your city&apos;s rules, so your local program&apos;s list wins.</p>
                 </div>
                 {recyclingEntries.length === 0 ? (
                   <p className="text-sm text-gray-600">No specific guidance. Check local rules.</p>

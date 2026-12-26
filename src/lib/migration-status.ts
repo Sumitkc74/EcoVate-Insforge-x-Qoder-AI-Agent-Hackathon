@@ -97,9 +97,15 @@ const PROBES: Probe[] = [
     run: async (serverDb) => serverDb.from('rate_limit_buckets').select('bucket_key').limit(1),
   },
   {
+    id: 'ai_metrics.cache_cost_columns',
+    sql: 'supabase/migrations/0010_ai_metrics_cache_cost.sql',
+    run: async (serverDb) =>
+      serverDb.from('ai_metrics').select('cache_hit, cost_usd, input_tokens, output_tokens, cost_status').limit(1),
+  },
+  {
     id: 'user_actions.verify_photo_hash_bands',
     sql: 'supabase/migrations/0012_duplicate_photo_bands.sql',
-    run: async (serverDb) => serverDb.from('user_actions').select('verify_photo_dhash_band1').limit(1),
+    run: async (serverDb) => serverDb.from('user_actions').select('verify_photo_dhash, verify_photo_sha256, verify_photo_dhash_band1, verify_photo_dhash_band2, verify_photo_dhash_band3, verify_photo_dhash_band4, verify_photo_dhash_band5, verify_photo_dhash_band6').limit(1),
   },
   {
     id: 'alert_events',

@@ -66,10 +66,26 @@ instances through `alert_events`.
 | Latency (per route) | 5 calls ≥ 20s | `ALERT_LATENCY_COUNT`, `ALERT_LATENCY_MS` |
 | Estimated cost | hourly sum ≥ budget | `ALERT_COST_USD_PER_HOUR` (unset = off) |
 | Missing optional migration | first warning per object | — (daily cooldown) |
+| Provider circuit open (quota/rate-limit fallback) | first open per provider | — (hourly cooldown) |
+| Durable rate-limit fallback | 10 fallbacks | `ALERT_RATE_LIMIT_FALLBACKS` |
+| DB failure (request failed closed) | 5 failures | `ALERT_DB_FAILURES` |
+| Deletion failure (account/history/guest-expiry) | 3 failures | `ALERT_DELETION_FAILURES` |
 
-Honest limits: provider alerts only fire where the caller
-knows the provider (benchmark today; scan/DIY/verify
-failures still alert by route). Cost sums costed
+Provider-circuit alerts fire from `openCircuit`
+(`src/lib/vision/provider-circuit.ts`) on the closed→open
+edge — the moment calls start falling back to the other
+provider. Rate-limit-fallback alerts fire from
+`checkDurableRateLimit` when the DB limiter cannot decide
+(emission throttled to once a minute per instance; scope is
+the key namespace only, never a client IP). DB-failure
+alerts currently cover the verify duplicate-photo check
+failing closed; deletion alerts cover account, history, and
+guest-expiry deletion errors.
+
+Honest limits: repeated provider-failure alerts only fire
+where the caller knows the provider (benchmark today;
+scan/DIY/verify failures still alert by route, and a quota
+outage alerts via the circuit signal above). Cost sums costed
 `ai_metrics` rows only — uncosted rows are excluded, never
 treated as free, so the sum is a floor; until token counts
 reach callers, provider rows are uncosted and cost alerting
@@ -156,3 +172,35 @@ target was a local build, not the deployed site.
   credentials in this environment); it is read-only and refused
   for any host but the staging project
   `ppdtwqmpnrvstnksmdkb.supabase.co`.
+
+## Duplicate awarded photos: audit and resolution
+
+Migration `0012` added indexed dHash-band lookup plus the
+concurrent-submission trigger; `0013` adds the exact-SHA
+unique index (0006's whole-string index misses the same
+bytes stored with a different dHash) and narrows the trigger
+to band-sharing candidates. If historical duplicates block
+0013's index, it is skipped with a NOTICE — audit a decrypted
+backup export offline (dry run, no network):
+
+```sh
+node scripts/duplicate-photo-audit.mjs backup.json
+node scripts/duplicate-photo-audit.mjs backup.json --out plan.json --emit-sql
+```
+
+The plan keeps the earliest awarded row per duplicate
+cluster and lists later rows with their points; `--emit-sql`
+only prints a review-first transaction. After resolving,
+re-run 0013. PostgREST cannot see indexes/triggers, so
+`/api/metrics` proves the 0012 columns exist but not the
+0013 index/trigger — use the `pg_indexes`/`pg_trigger`
+queries at the end of 0013 to verify those.
+
+WebP points verification: there is still no server-side WebP
+decoder (no declared pure-JS decoder; lossy VP8 is a full
+video codec). Points-mode photos are normalized to JPEG in
+the browser before upload (`normalizeVerifyPhotoFile`), so
+in-app WebP photos earn points and the server hashes the
+JPEG bytes it received. A raw WebP sent straight to the API
+still fails closed with a plain JPEG/PNG request; the server
+parses only the WebP container header for refusal logs.

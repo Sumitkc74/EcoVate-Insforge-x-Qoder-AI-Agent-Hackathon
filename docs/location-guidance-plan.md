@@ -39,6 +39,34 @@ Matching rules, deliberately conservative:
 Each panel shows its publisher, source link and checked
 date, and tells the user their hauler's current list wins.
 
+## Labelling audit (checked in code/UI 2026-12-25)
+
+Every guidance surface on the Recycle tab, and how it is
+labelled. "Verified" here means curated from the named
+official source on the checked date — not that the rule is
+still current today.
+
+| Surface | Source shown | Date shown | Labelled general/unverified for the user's city? |
+| --- | --- | --- | --- |
+| Seattle panel | Yes — Seattle Public Utilities, linked | Yes — 2026-12-23 | n/a (city-specific; scope note says Seattle only) |
+| King County panel | Yes — King County Solid Waste Division, linked | Yes — 2026-12-24 | n/a (scope note: haulers elsewhere in the county can differ) |
+| Portland panel | Yes — City of Portland, linked | Yes — 2026-12-24 | n/a (scope note: residential guide only) |
+| Per-material guidance (`src/lib/recycling-guidance.ts`) | No — static general table, no publisher | No | Yes — "General guidance" heading plus "not checked against your city's rules" note (added 2026-12-25; before that only the top local-rules note covered it) |
+| Contamination / mixed-material lists | No — general wording | No | Yes — heading marked "(general guidance)" (2026-12-25) |
+| Earth911 link | External search, labelled as such (2026-12-25) | No | Yes — it is a search link, not stated rules; EcoVate does not verify Earth911 results |
+| City-search fallback | Google search for the typed place + "recycling guide" | No | Yes — a search, not stated rules |
+| Recyclability score | No (heuristic ratings, `docs/environmental-methodology.md`) | No | Yes — explanation text says guide only, local program decides |
+
+Gaps this audit found and fixed in the same slice:
+"Portland, Maine" / "Portland, ME" previously matched the
+Portland, Oregon panel by name; matching now excludes
+Maine/ME (tests in `tests/slice-c.test.mjs`). Remaining
+known limits: a bare "Portland" still matches Oregon (the
+scope note is the mitigation), Seattle name-matching cannot
+distinguish a user merely typing the word, and no panel
+re-checks its source automatically — freshness is the
+checked date plus the re-check rule in the protocol below.
+
 ## Expansion protocol (per new city)
 
 1. **Official source only.** The city's or county's own

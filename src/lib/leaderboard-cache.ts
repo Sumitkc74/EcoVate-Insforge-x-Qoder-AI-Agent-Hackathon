@@ -7,7 +7,13 @@
  * account deletion — must not keep serving the old board from
  * cache until the TTL runs out. Those routes call
  * invalidateLeaderboardCache() after the change is stored, and
- * the next board read on this instance recomputes.
+ * the next board read on this instance recomputes. Points
+ * changes invalidate the same way (verify award, history
+ * delete, guest migration, legacy adoption, guest-expiry
+ * sweep via deleteGuestAccount), so a score change is not
+ * TTL-stale on the instance that stored it. Zero-point rows
+ * (scan/selected/guess) do not invalidate: they can only move
+ * a period tie-break date, which stays TTL-fresh.
  *
  * Honest bounds: this cache is per server instance, and in
  * production each route is its own function, so the profile
@@ -16,8 +22,9 @@
  * hit against the users table (opt-out, deletion, name,
  * avatar of board members) before serving it — the guarantee
  * does not depend on shared memory. Invalidation here is the
- * fast path when the isolate is shared; the TTL bounds only
- * score/new-member freshness. Nothing here can purge a CDN
+ * fast path when the isolate is shared; across instances the
+ * TTL still bounds score/new-member freshness (privacy does
+ * not wait for it, thanks to the revalidation). Nothing here can purge a CDN
  * copy either, which is why GET /api/leaderboard no longer
  * sends s-maxage (a shared cache the app cannot invalidate).
  *

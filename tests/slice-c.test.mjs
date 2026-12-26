@@ -17,6 +17,10 @@ assert.deepEqual(gentle, [DIY_GENERAL_SAFETY]);
 
 // Municipal: name match only, never ZIP guessing.
 assert.equal(municipalRulesForPlace('Portland')?.id, 'portland');
+assert.equal(municipalRulesForPlace('Portland, Oregon')?.id, 'portland');
+// Same-name city guard: Portland, Maine must not get Oregon rules.
+assert.equal(municipalRulesForPlace('Portland, Maine'), null);
+assert.equal(municipalRulesForPlace('Portland, ME'), null);
 assert.equal(municipalRulesForPlace('King County')?.id, 'king-county');
 assert.equal(municipalRulesForPlace('97201'), null);
 assert.equal(municipalRulesForPlace('Seattle'), null); // Seattle module owns it

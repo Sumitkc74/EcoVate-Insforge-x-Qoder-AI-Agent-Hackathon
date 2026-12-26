@@ -1,4 +1,4 @@
-import { recordAiMetric } from '@/lib/alerts';
+import { recordAiMetric, recordDbFailureAlert } from '@/lib/alerts';
 /**
  * POST /api/verify
  *
@@ -58,6 +58,7 @@ import { diyPointsForScan } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { createHash } from 'node:crypto';
 import { isMissingObjectError, warnMissingMigration } from '@/lib/migration-status';
+import { invalidateLeaderboardCache } from '@/lib/leaderboard-cache';
 
 type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
@@ -431,8 +432,8 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // logged (not silent); until verify_photo_hash itself
     // exists that fallback also errors and the check is
     // skipped, again warned. Concurrent submissions are
-    // backstopped in the DB: the exact-hash unique index
-    // (docs/security-privacy.sql) plus 0012's trigger, which
+    // backstopped in the DB: the exact-hash unique indexes
+    // (0006 whole-string, 0013 exact-SHA) plus the trigger, which
     // serializes awarded inserts per user and raises 23505 on
     // a near-duplicate — answered 409 at insert below. Any
     // OTHER error fails closed (503
@@ -452,6 +453,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       console.warn('Verify refused: near-duplicate check unavailable', {
         imageType: serverHash.imageType,
         reason: serverHash.unavailableReason,
+        webp: serverHash.webp,
         clientDhashIgnored: resolvedHashes.clientDhashIgnored,
       });
       return NextResponse.json(
@@ -487,6 +489,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
             break;
           }
           console.error('Duplicate-photo check failed (fail-closed):', candidateError);
+          recordDbFailureAlert('verify-duplicate-check');
           return NextResponse.json(
             { error: 'We could not check this photo right now. Please try again in a minute.' },
             { status: 503 },
@@ -513,6 +516,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       if (awardedError || !Array.isArray(awardedRows)) {
         if (awardedError && !isMissingObjectError(awardedError)) {
           console.error('Duplicate-photo check failed (fail-closed):', awardedError);
+          recordDbFailureAlert('verify-duplicate-check');
           return NextResponse.json(
             { error: 'We could not check this photo right now. Please try again in a minute.' },
             { status: 503 },
@@ -835,6 +839,12 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // action just saved, so the points appear on every display as
     // soon as the row exists. The old code also wrote
     // users.sustainability_score, a column nothing reads anymore.
+    // The cached board is dropped so a points change is not
+    // TTL-stale on this instance (other instances still bound
+    // points freshness by the 60s TTL — see leaderboard-cache).
+    // Only on a saved row: a failed insert changed no points,
+    // and the duplicate-race 409 above already returned.
+    if (saved) invalidateLeaderboardCache('points changed (verify)');
 
     return NextResponse.json({
       success: true,

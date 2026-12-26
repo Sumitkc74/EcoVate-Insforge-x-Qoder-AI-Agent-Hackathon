@@ -23,15 +23,21 @@
  *   predictor transforms, plus extended/animated containers —
  *   a partial VP8L-only decoder would still refuse most
  *   genuine WebP photos while adding a large attack surface.
- *   So points-mode verification fails closed for WebP (and
- *   for JPEG/PNG the server cannot decode): refused before
- *   cap/AI spend, plain message asking for JPEG/PNG. The
- *   in-app flow downscales large photos to JPEG already;
- *   only a small (<=1024px) WebP passes through unchanged, so
- *   the refusal mainly meets direct API clients. Feedback-only
- *   mode (no points, no duplicate guard) still accepts WebP.
- *   Closing this properly needs a dependency decision
- *   (declared sharp, or a WASM WebP decoder).
+ *   So a raw WebP reaching the server fails closed in points
+ *   mode (and so does JPEG/PNG the server cannot decode):
+ *   refused before cap/AI spend, plain message asking for
+ *   JPEG/PNG. The in-app flow now normalizes points-mode
+ *   photos to JPEG in the browser before upload
+ *   (normalizeVerifyPhotoFile in lib/vision/image-resize.ts),
+ *   where WebP decoding is built in — genuine in-app WebP
+ *   photos earn points through that path, and the server
+ *   hashes the JPEG bytes it actually received. The refusal
+ *   therefore mainly meets direct API clients sending raw
+ *   WebP. Feedback-only mode (no points, no duplicate guard)
+ *   still accepts WebP. Server-side raw-WebP points would
+ *   still need a dependency decision (declared sharp, or a
+ *   WASM WebP decoder); webpHeaderInfo below only parses the
+ *   container header for diagnostics, never for awarding.
  * - Corrupt/truncated images, and images over the pixel cap
  *   below, return null rather than throwing into the verify
  *   flow; the upload/storage validation rejects truly broken
@@ -176,16 +182,19 @@ export interface ServerPhotoHashAssessment {
   nearDuplicateCheck: 'available' | 'unavailable';
   /** Why the check is unavailable, for logs/messages; null when available. */
   unavailableReason: 'webp_no_server_decoder' | 'undecodable' | 'unknown_type' | null;
+  /** WebP container facts when the upload was WebP (diagnostics only). */
+  webp: WebpHeaderInfo | null;
 }
 
 /** serverDhash plus the reason it is null, so callers can fail closed clearly. */
 export function assessServerPhotoHash(bytes: Uint8Array): ServerPhotoHashAssessment {
   const imageType = bytes && bytes.length > 0 ? detectImageType(bytes) : null;
   const dhash = serverDhash(bytes);
-  if (dhash) return { dhash, imageType, nearDuplicateCheck: 'available', unavailableReason: null };
+  if (dhash) return { dhash, imageType, nearDuplicateCheck: 'available', unavailableReason: null, webp: null };
   return {
     dhash: null,
     imageType,
+    webp: imageType === 'image/webp' ? webpHeaderInfo(bytes) : null,
     nearDuplicateCheck: 'unavailable',
     unavailableReason:
       imageType === 'image/webp'
@@ -194,4 +203,67 @@ export function assessServerPhotoHash(bytes: Uint8Array): ServerPhotoHashAssessm
           ? 'unknown_type'
           : 'undecodable',
   };
+}
+
+export interface WebpHeaderInfo {
+  /** 'VP8' lossy, 'VP8L' lossless, 'VP8X' extended container. */
+  format: 'VP8' | 'VP8L' | 'VP8X';
+  width: number | null;
+  height: number | null;
+  animated: boolean;
+  hasAlpha: boolean;
+}
+
+/**
+ * Parse a WebP container header (pure, no pixel decode):
+ * format, canvas dimensions, animation/alpha flags. Used for
+ * refusal diagnostics/logging only — a header proves nothing
+ * about the pixels, so this never makes a WebP points-eligible.
+ * Returns null for non-WebP or truncated headers.
+ */
+export function webpHeaderInfo(bytes: Uint8Array): WebpHeaderInfo | null {
+  if (!bytes || bytes.length < 21 || detectImageType(bytes) !== 'image/webp') return null;
+  const fourcc = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+  const u24le = (at: number) => bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
+  if (fourcc === 'VP8X') {
+    // Flags byte at 20: animation 0x02, alpha 0x10; canvas
+    // size-1 as 24-bit LE at 24 (width) and 27 (height).
+    if (bytes.length < 30) return null;
+    return {
+      format: 'VP8X',
+      width: u24le(24) + 1,
+      height: u24le(27) + 1,
+      animated: (bytes[20] & 0x02) !== 0,
+      hasAlpha: (bytes[20] & 0x10) !== 0,
+    };
+  }
+  if (fourcc === 'VP8L') {
+    // 0x2f signature at 20, then 14-bit width-1 / height-1,
+    // alpha flag, 3-bit version packed LSB-first from byte 21.
+    if (bytes.length < 25 || bytes[20] !== 0x2f) return null;
+    const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+    return {
+      format: 'VP8L',
+      width: (bits & 0x3fff) + 1,
+      height: ((bits >> 14) & 0x3fff) + 1,
+      animated: false,
+      hasAlpha: ((bits >> 28) & 1) !== 0,
+    };
+  }
+  if (fourcc === 'VP8 ') {
+    // Lossy keyframe: 3-byte frame tag at 20, start code
+    // 9d 01 2a at 23, 14-bit dimensions (scale bits masked)
+    // at 26/28. Non-keyframes carry no dimensions here.
+    if (bytes.length < 30) return null;
+    const keyframe = (bytes[20] & 1) === 0
+      && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a;
+    return {
+      format: 'VP8',
+      width: keyframe ? (bytes[26] | (bytes[27] << 8)) & 0x3fff : null,
+      height: keyframe ? (bytes[28] | (bytes[29] << 8)) & 0x3fff : null,
+      animated: false,
+      hasAlpha: false,
+    };
+  }
+  return null;
 }

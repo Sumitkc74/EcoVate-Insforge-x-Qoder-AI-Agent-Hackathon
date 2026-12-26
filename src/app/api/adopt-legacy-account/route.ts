@@ -23,6 +23,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { storageKeyFromUrl } from '@/lib/data/storage';
+import { invalidateLeaderboardCache } from '@/lib/leaderboard-cache';
 import {
   assertServiceKey,
   requireUser,
@@ -134,6 +135,9 @@ export async function POST(request: NextRequest) {
       .delete()
       .eq('id', legacyId);
     if (deleteError) throw deleteError;
+    // Points and name moved to the Google row and the legacy
+    // row is gone: drop the cached board.
+    invalidateLeaderboardCache('legacy account adopted (points/name/delete)');
 
     return NextResponse.json({
       success: true,

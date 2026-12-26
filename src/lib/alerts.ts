@@ -23,7 +23,11 @@ import { aiMetricRow, recordAiMetricRow } from './ai-metrics';
 import {
   alertSignalsForMetric,
   alertThresholdsFromEnv,
+  dbFailureAlertSignal,
+  deletionFailureAlertSignal,
   migrationAlertSignal,
+  providerCircuitAlertSignal,
+  rateLimitFallbackAlertSignal,
   type AlertSignal,
 } from './alert-rules';
 
@@ -263,4 +267,34 @@ export function recordAiMetric(
       await recordCost(costUsd, budget, thresholds.cooldownMs);
     }
   }, route);
+}
+
+/**
+ * Operational signals that are not AI metrics: provider circuit
+ * opens (quota/rate-limit fallback), durable-rate-limit
+ * fallback, DB failures that fail a request closed, and
+ * deletion failures. Same counting/cooldown/delivery as every
+ * other signal; labels only, never user data. Callers in
+ * modules that must stay importable without Supabase env
+ * (durable-rate-limit, provider-circuit) reach these through a
+ * dynamic import, like warnMissingMigration does.
+ */
+function recordOperational(signal: AlertSignal): void {
+  schedule(() => recordSignal(signal), signal.key);
+}
+
+export function recordProviderCircuitAlert(provider: string): void {
+  recordOperational(providerCircuitAlertSignal(provider, alertThresholdsFromEnv()));
+}
+
+export function recordRateLimitFallbackAlert(scope: string): void {
+  recordOperational(rateLimitFallbackAlertSignal(scope, alertThresholdsFromEnv()));
+}
+
+export function recordDbFailureAlert(where: string): void {
+  recordOperational(dbFailureAlertSignal(where, alertThresholdsFromEnv()));
+}
+
+export function recordDeletionFailureAlert(where: string): void {
+  recordOperational(deletionFailureAlertSignal(where, alertThresholdsFromEnv()));
 }

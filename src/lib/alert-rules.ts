@@ -28,6 +28,20 @@
  *   (warnMissingMigration) alerts once per object per day.
  *   The warning is already throttled hourly per instance;
  *   the alert makes it reach the owner instead of only logs.
+ * - provider circuit opens: a quota/rate-limit circuit opening
+ *   (provider-circuit.ts) alerts once per provider per hour —
+ *   that is the rate-limit-fallback moment (the other provider
+ *   starts answering), and it happens once per outage, so the
+ *   repeated-failure threshold above would never see it.
+ * - rate-limit fallback: the durable DB limiter falling back to
+ *   the per-instance memory limiter (durable-rate-limit.ts).
+ *   10 fallbacks in 10 minutes: one is a blip, a run means the
+ *   shared limit is not actually shared.
+ * - DB failures: a database error that fails a request closed
+ *   (e.g. the duplicate-photo check answering 503). 5 in 10 min.
+ * - deletion failures: account/history deletion errors. 3 in
+ *   10 minutes — deletion is a privacy promise, so this is
+ *   deliberately more sensitive than a generic route failure.
  *
  * Every threshold is owner-tunable by env; invalid values
  * fall back to the defaults rather than disabling alerts.
@@ -44,6 +58,9 @@ export interface AlertThresholds {
   /** Null = cost alerting disabled (owner has set no budget). */
   costUsdPerHour: number | null;
   migrationCooldownMs: number;
+  rateLimitFallbacks: number;
+  dbFailures: number;
+  deletionFailures: number;
 }
 
 export const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = {
@@ -56,6 +73,9 @@ export const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = {
   latencyCount: 5,
   costUsdPerHour: null,
   migrationCooldownMs: 24 * 60 * 60 * 1000,
+  rateLimitFallbacks: 10,
+  dbFailures: 5,
+  deletionFailures: 3,
 };
 
 function positiveInt(value: string | undefined, fallback: number): number {
@@ -82,10 +102,15 @@ export function alertThresholdsFromEnv(
     latencyCount: positiveInt(env.ALERT_LATENCY_COUNT, d.latencyCount),
     costUsdPerHour: positiveNumber(env.ALERT_COST_USD_PER_HOUR),
     migrationCooldownMs: d.migrationCooldownMs,
+    rateLimitFallbacks: positiveInt(env.ALERT_RATE_LIMIT_FALLBACKS, d.rateLimitFallbacks),
+    dbFailures: positiveInt(env.ALERT_DB_FAILURES, d.dbFailures),
+    deletionFailures: positiveInt(env.ALERT_DELETION_FAILURES, d.deletionFailures),
   };
 }
 
-export type AlertSignalKind = 'route_failure' | 'provider_failure' | 'latency' | 'migration';
+export type AlertSignalKind =
+  | 'route_failure' | 'provider_failure' | 'latency' | 'migration'
+  | 'provider_circuit' | 'rate_limit_fallback' | 'db_failure' | 'deletion_failure';
 
 export interface AlertSignal {
   kind: AlertSignalKind;
@@ -201,5 +226,87 @@ export function migrationAlertSignal(
     cooldownMs: thresholds.migrationCooldownMs,
     describe: () =>
       `EcoVate alert: optional migration missing (${id}); a fallback is active. See GET /api/metrics for the SQL file to run.`,
+  };
+}
+
+/** Safe label for an operational key: lowercase slug, bounded. */
+function safeLabel(raw: string): string {
+  const label = raw.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  return label || 'unknown';
+}
+
+/**
+ * A provider quota/rate-limit circuit just opened: calls now
+ * fall back to the other provider (or fail). Threshold 1 — the
+ * circuit itself is the throttle (it stays open for its
+ * duration), so waiting for repeats would miss the event.
+ */
+export function providerCircuitAlertSignal(
+  provider: string,
+  thresholds: AlertThresholds = DEFAULT_ALERT_THRESHOLDS,
+): AlertSignal {
+  const name = safeLabel(provider);
+  return {
+    kind: 'provider_circuit',
+    key: `provider_circuit:${name}`,
+    threshold: 1,
+    windowMs: thresholds.windowMs,
+    cooldownMs: thresholds.cooldownMs,
+    describe: () =>
+      `EcoVate alert: provider ${name} hit its quota/rate limit; its circuit is open and calls are falling back.`,
+  };
+}
+
+/** Durable rate limiter fell back to the per-instance limiter. */
+export function rateLimitFallbackAlertSignal(
+  scope: string,
+  thresholds: AlertThresholds = DEFAULT_ALERT_THRESHOLDS,
+): AlertSignal {
+  const name = safeLabel(scope);
+  const windowMinutes = Math.round(thresholds.windowMs / 60_000);
+  return {
+    kind: 'rate_limit_fallback',
+    key: `rate_limit_fallback:${name}`,
+    threshold: thresholds.rateLimitFallbacks,
+    windowMs: thresholds.windowMs,
+    cooldownMs: thresholds.cooldownMs,
+    describe: (count) =>
+      `EcoVate alert: durable rate limiting fell back to the per-instance limiter ${count} times in ${windowMinutes} minutes (${name}); the shared limit is not being enforced.`,
+  };
+}
+
+/** A database error failed a request closed (label = where). */
+export function dbFailureAlertSignal(
+  where: string,
+  thresholds: AlertThresholds = DEFAULT_ALERT_THRESHOLDS,
+): AlertSignal {
+  const name = safeLabel(where);
+  const windowMinutes = Math.round(thresholds.windowMs / 60_000);
+  return {
+    kind: 'db_failure',
+    key: `db_failure:${name}`,
+    threshold: thresholds.dbFailures,
+    windowMs: thresholds.windowMs,
+    cooldownMs: thresholds.cooldownMs,
+    describe: (count) =>
+      `EcoVate alert: ${count} database failures in ${windowMinutes} minutes (${name}); affected requests are failing closed.`,
+  };
+}
+
+/** An account/history deletion failed (label = which deletion). */
+export function deletionFailureAlertSignal(
+  where: string,
+  thresholds: AlertThresholds = DEFAULT_ALERT_THRESHOLDS,
+): AlertSignal {
+  const name = safeLabel(where);
+  const windowMinutes = Math.round(thresholds.windowMs / 60_000);
+  return {
+    kind: 'deletion_failure',
+    key: `deletion_failure:${name}`,
+    threshold: thresholds.deletionFailures,
+    windowMs: thresholds.windowMs,
+    cooldownMs: thresholds.cooldownMs,
+    describe: (count) =>
+      `EcoVate alert: ${count} deletion failures in ${windowMinutes} minutes (${name}); data a user asked to delete may still exist.`,
   };
 }

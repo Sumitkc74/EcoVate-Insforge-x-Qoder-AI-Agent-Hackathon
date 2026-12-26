@@ -20,14 +20,20 @@ re-running is not needed).
 | 0010 | `migrations/0010_ai_metrics_cache_cost.sql` | ai_metrics cache/cost/token columns | — |
 | 0011 | `migrations/0011_leaderboard_double_count_guard.sql` | Corrected `leaderboard_top20()` / `leaderboard_period_top20()` completion guard (repairs a DB that ran the old 0003; fresh installs already get the fix from 0003) | — |
 | 0012 | `migrations/0012_duplicate_photo_bands.sql` | Generated dHash-band + SHA-256 columns and indexes for the duplicate-photo lookup, plus a trigger backstop against concurrent near-duplicate awards | — |
+| 0013 | `migrations/0013_duplicate_photo_exact_sha.sql` | Exact-bytes unique index for awarded photos + band-narrowed duplicate trigger | — |
+| 0014 | `migrations/0014_leaderboard_per_user_dedupe.sql` | Leaderboard double-count guard partitioned by (user_id, scan_id, action_type) on both boards (repairs a DB that ran 0003/0011; fresh installs already get the fix from 0003) | — |
 
 The migration files are byte-identical copies of the originals
 above. The originals stay where existing docs link to them;
 `node scripts/verify-migrations.mjs` fails if a copy and its
-original ever drift apart, so edit both or neither. New SQL
+original ever drift apart, so edit both or neither.
+`node scripts/verify-migrations-0008-0014.mjs` checks the
+repair migrations still contain their objects and that the
+final leaderboard bodies match `docs/leaderboard.sql`;
+verifying a live database is `docs/migration-verification.md`. New SQL
 goes in as the next numbered migration first, then wherever
 else it needs to be referenced.
 
-The app tolerates 0002–0012 not having run yet (fallbacks are
+The app tolerates 0002–0014 not having run yet (fallbacks are
 noted in each file), so code can deploy before the SQL. 0001 is
 required for a new project.

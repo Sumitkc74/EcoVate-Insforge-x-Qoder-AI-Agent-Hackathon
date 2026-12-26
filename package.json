@@ -7,10 +7,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx tests/regression.test.mjs && tsx tests/slice-a.test.mjs && tsx tests/slice-b2.test.mjs && node tests/slice-b-ops.test.mjs && tsx tests/slice-c2.test.mjs && node tests/db-integration.mjs",
+    "test": "tsx tests/regression.test.mjs && tsx tests/slice-a.test.mjs && tsx tests/slice-b2.test.mjs && node tests/slice-b-ops.test.mjs && tsx tests/slice-c2.test.mjs && tsx tests/leaderboard-equivalence.test.mjs && node tests/maintenance.test.mjs && node tests/db-integration.mjs && tsx tests/items-6-7-11.test.mjs",
     "test:db": "node tests/db-integration.mjs",
     "test:staging": "node tests/staging-regression.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "verify:migrations": "node scripts/verify-migrations.mjs",
+    "maintenance": "node scripts/maintenance.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

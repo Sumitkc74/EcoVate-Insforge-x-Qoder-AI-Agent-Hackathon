@@ -7,11 +7,13 @@
  * falls back to paging through all rows and merging here — same
  * output either way, so deploying before running the SQL is safe.
  *
- * Every board (all-time, week, month) uses the same per-scan
+ * Every board (all-time, week, month) uses the same per-user+scan
  * double-count guard as dashboard analytics: only the first
- * diy_completed row for a scan earns its points, so a duplicate
- * completion (retry, double submit, re-verify) never inflates a
- * score. Legitimate first completions count exactly as before.
+ * diy_completed row per (user_id, scan_id) earns its points, so a
+ * duplicate completion (retry, double submit, re-verify) never
+ * inflates a score, while another user's first completion of the
+ * same scan_id still counts (the award and its unique index are
+ * per user+scan). Legitimate first completions count as before.
  */
 
 export interface LeaderboardUser {
@@ -213,9 +215,9 @@ export function leaderboardRpcFallbackReason(
 // --- All-time / weekly / monthly boards ---------------------------
 // Boards sum impact_score from user_actions rows (period boards:
 // only rows whose created_at falls in the rolling 7 / 30-day
-// window), with the same per-scan double-count guard as
-// analytics on EVERY board: a second diy_completed for one scan
-// never adds points twice. The all-time board used to sum every
+// window), with the same per-user+scan double-count guard as
+// analytics on EVERY board: a second diy_completed by the same
+// user for one scan never adds points twice. The all-time board used to sum every
 // row, so a duplicate completion inflated it while the period
 // boards and the dashboard stayed correct.
 // Identity merging / unnamed-guest / tie rules are unchanged
@@ -258,12 +260,16 @@ export interface PeriodAction {
  * therefore pass completions from before the window too (the
  * route fetches every action row on the fallback path).
  *
- * Guard rules, identical to the SQL ranked CTEs and to
- * countVerifiedImpactOnce (analytics) for a single user:
- * completions rank by created_at (microsecond precision),
- * then id ASC, and only the first diy_completed per scan_id
- * counts — even when that first row scores 0 / null / negative
- * (it still claims the scan). Completions with no scan_id each
+ * Guard rules, identical to the SQL ranked CTEs (PARTITION BY
+ * user_id, scan_id, action_type) and to countVerifiedImpactOnce
+ * (analytics) for a single user: completions rank by created_at
+ * (microsecond precision), then id ASC, and only the first
+ * diy_completed per (user_id, scan_id) counts — even when that
+ * first row scores 0 / null / negative (it still claims the scan
+ * for that user; another user's first completion of the same
+ * scan_id is a different partition and counts). The key is the
+ * user row, like the SQL and the unique index, not the merged
+ * email. Completions with no scan_id each
  * count (they cannot be matched to an item), non-completion
  * rows always count, null/non-finite impact_score is 0, and
  * negative scores subtract. A duplicate completion also does
@@ -273,6 +279,9 @@ export function leaderboardPointsByUser(
   actions: readonly PeriodAction[],
   sinceIso: string | null,
 ): Map<string, { points: number; latestAt: string }> {
+  // Keyed by user + scan, matching the SQL partition
+  // (user_id, scan_id, action_type): only diy_completed rows
+  // enter the set, so action_type is implicit here.
   const countedScans = new Set<string>();
   const byUser = new Map<string, { points: number; latestAt: string }>();
   const sorted = [...actions].sort(
@@ -283,8 +292,9 @@ export function leaderboardPointsByUser(
   for (const action of sorted) {
     const isCompletion = action.action_type === 'diy_completed';
     if (isCompletion && action.scan_id) {
-      if (countedScans.has(action.scan_id)) continue;
-      countedScans.add(action.scan_id);
+      const key = `${action.user_id}\u0000${action.scan_id}`;
+      if (countedScans.has(key)) continue;
+      countedScans.add(key);
     }
     if (sinceIso && compareCreatedAt(action.created_at, sinceIso) < 0) continue;
     const entry = byUser.get(action.user_id) ?? { points: 0, latestAt: action.created_at };

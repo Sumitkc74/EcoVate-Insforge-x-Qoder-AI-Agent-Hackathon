@@ -100,3 +100,49 @@ dates, scale, n per type, licence/consent note) and a
 summary table in this document once real numbers exist.
 Until then, EcoVate must keep describing weights as assumed,
 exactly as the methodology doc does today.
+
+## Size bands and reporting template
+
+Nominal size is recorded per item (step 3 above) because a
+single default per packaging type is the assumption under
+test. Report per type overall **and** per size band where
+n ≥ 10 in the band (suggested bands: drinks bottles/cans
+≤350 ml, 351–1000 ml, >1000 ml; boxes/containers by labelled
+contents weight ≤250 g, 251–1000 g, >1000 g; other types
+unbanded until data shows a size effect). If band medians
+differ by more than 30% within a type, the honest fix is a
+size-aware default or a narrower claim, not a pooled median
+that is wrong for every band.
+
+Results, when real measurements exist, go in this table —
+one row per type (and band), never a bare replacement value:
+
+| Packaging type | Band | n | Median (g) | IQR (g) | Min–max (g) | Assumed (g) | Assumed vs median | Decision |
+| --- | --- | ---: | ---: | --- | --- | ---: | --- | --- |
+| _(no measured rows yet)_ | | | | | | | | |
+
+Decision follows the pre-committed rule above (assumed
+outside the IQR, or >30% from the median → propose the
+rounded median). "No change" is also a decision and is
+recorded with its n, so a later reader can tell "checked,
+held up" from "never checked".
+
+## Acceptance and revalidation
+
+- A packaging type's assumed weight may be described as
+  "validated" only with n ≥ 30 measured items for that type,
+  the table row above filled, and the manifest committed.
+  Below that it stays "assumed" in every doc and UI string,
+  however plausible the number looks.
+- Component weights: report the dominant-material share
+  (median) per type from the same collection. The
+  equal-weight split may be described as checked only where
+  that median share is within 40–60% for two-material items;
+  otherwise the split is a known bias to state, and changing
+  it needs its own decision (see above).
+- Revalidate when packaging norms shift (e.g. lightweighting)
+  or every two years, whichever comes first: a fresh tranche
+  of at least 15 items per type, compared against the same
+  decision rule. Stale validation with an honest date beats
+  silently stale validation — same rule as the recycling
+  panels (`docs/location-guidance-plan.md`).

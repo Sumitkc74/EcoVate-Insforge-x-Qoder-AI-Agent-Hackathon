@@ -65,7 +65,10 @@ guess from the UI.
 
 - Accuracy numbers come from the evaluation scaffold in
   `eval/` (results in `eval/RESULTS.md`, coarse material
-  only). Assumed packaging weights are unvalidated
+  only): Gemini held-out TrashNet exact 0.913 (274/300,
+  2026-12-25); Groq has no completed 300 run (57/300
+  attempted, stopped on quota), so no provider comparison
+  is quoted. Assumed packaging weights are unvalidated
   (`docs/weights-validation.md`), verification
   false-accept/reject rates are unknown
   (`docs/verify-real-photo-protocol.md`), and no household

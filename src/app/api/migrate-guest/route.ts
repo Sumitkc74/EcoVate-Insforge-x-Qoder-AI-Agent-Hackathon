@@ -34,6 +34,7 @@ import {
   handleRouteError,
 } from '@/lib/auth/server-auth';
 import { acquireLock } from '@/lib/inflight-lock';
+import { invalidateLeaderboardCache } from '@/lib/leaderboard-cache';
 
 export async function POST(request: NextRequest) {
   try {
@@ -203,6 +204,9 @@ async function handleMigrate(guestId: string, googleId: string, guest: { id: str
       .delete()
       .eq('id', guestId);
     if (deleteError) throw deleteError;
+    // Points, name and the guest row itself all moved: the
+    // cached board must not keep showing the guest entry.
+    invalidateLeaderboardCache('guest migrated (points/name/delete)');
 
     // The guest account is gone, so its photo cookie goes too —
     // the rows now belong to the Google account, whose photos are
