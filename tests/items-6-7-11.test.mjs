@@ -154,4 +154,17 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
     && assessed.webp?.animated === true);
 }
 
+{
+  const { assessDisposal } = await import('../src/lib/disposal.ts');
+  const soaked = assessDisposal('cardboard', 'contaminated');
+  check('contaminated cardboard: physical cardboard, disposal trash',
+    soaked.physical_material === 'cardboard' && soaked.recyclable === false
+    && soaked.disposal_recommendation === 'trash');
+  check('clean glass recycles, unknown stays unknown',
+    assessDisposal('glass','clean').disposal_recommendation === 'recycle'
+    && assessDisposal(null,null).recyclable === null);
+  const mig = read('supabase/migrations/0015_duplicate_trigger_fail_closed.sql');
+  check('0015 trigger fails closed, no warning-skip',
+    mig.includes('serialization_failure') && !mig.includes('check skipped'));
+}
 console.log(`\nitems-6-7-11 tests: ${passed} passed`);

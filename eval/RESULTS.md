@@ -53,11 +53,16 @@ answers were rewritten to "trash", handing the model 6 trash
 true-positives for abstaining. Quote only the corrected
 numbers below, never 0.797/0.767.
 
-**Cap restore pending:** `BENCHMARK_DAILY_CAP=1000` was still
-set in Vercel Production after the 2026-12-25 runs; delete it
-and redeploy to restore the default 40/day. (The earlier 340
-cap for the Gemini 300 was restored to 40, then raised again
-for the Groq/held-out attempts.)
+**Prompt note 2026-12-25 (post-review, unmeasured):**
+contaminated paper/cardboard now keeps its physical material
+with recyclable=false instead of "trash" (material vs disposal
+separation, `src/lib/disposal.ts`). Held-out numbers below
+were measured before this change; re-run before quoting them
+for the current prompt.
+
+**Cap restored 2026-12-25:** `BENCHMARK_DAILY_CAP` deleted
+from Vercel Production and redeployed (Ready/Production);
+default 40/day applies again.
 
 ## Gemini held-out 300 — 2026-12-25 (current prompt)
 

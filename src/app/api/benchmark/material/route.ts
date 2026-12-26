@@ -34,6 +34,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { ownerTokenMatches } from '@/lib/backup/backup-auth';
+import { assessDisposal } from '@/lib/disposal';
 import { serverDb } from '@/lib/data/supabase';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
@@ -264,6 +265,7 @@ export async function POST(request: NextRequest) {
       materials: guess.material ? [guess.material] : [],
       packaging_type: guess.packaging,
       condition: guess.condition,
+      ...assessDisposal(guess.material, guess.condition),
       uncertain: guess.uncertain,
       latency_ms: latencyMs,
       daily_cap: { limit: BENCHMARK_DAILY_CAP, used: used > 0 ? used : null },

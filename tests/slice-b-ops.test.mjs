@@ -170,16 +170,21 @@ const check = (name, cond) => { assert(cond, name); passed += 1; console.log(`ok
 
   const tmp = mkdtempSync(path.join(tmpdir(), 'ecovate-groq300-'));
   const out = path.join(tmp, 'predictions-groq-300.jsonl');
-  const groq = run('run-groq-300.mjs', ['--out', out]);
+  // Deterministic fixtures generated here: the real TrashNet
+  // fixture file is gitignored, so CI must not depend on it.
+  const fixtures = path.join(tmp, 'fixtures.jsonl');
+  const classes = ['glass','paper','cardboard','plastic','metal','trash'];
+  writeFileSync(fixtures, classes.flatMap((c)=>Array.from({length:50},(_,i)=>JSON.stringify({id:`trashnet-${c}-${c}${i}`,image:`data/${c}/${c}${i}.jpg`,label:{materials:[c]},coarse_class:c}))).join('\n')+'\n');
+  const groq = run('run-groq-300.mjs', ['--out', out, '--fixtures', fixtures]);
   const plan = JSON.parse(groq.stdout);
   check('groq dry-run plans 300 remaining, cap note present',
     groq.status === 0 && plan.remaining === 300 && plan.labelled === 300
     && plan.cap_note.includes('BENCHMARK_DAILY_CAP'));
   check('groq dry-run creates no predictions file', !existsSync(out));
-  writeFileSync(out, `${JSON.stringify({ id: 'trashnet-glass-glass457', materials: ['glass'], provider: 'groq' })}\n`);
-  const resumed = JSON.parse(run('run-groq-300.mjs', ['--out', out]).stdout);
+  writeFileSync(out, `${JSON.stringify({ id: 'trashnet-glass-glass0', materials: ['glass'], provider: 'groq' })}\n`);
+  const resumed = JSON.parse(run('run-groq-300.mjs', ['--out', out, '--fixtures', fixtures]).stdout);
   check('groq resume counts recorded rows', resumed.already_recorded === 1 && resumed.remaining === 299);
-  const groqLiveNoConfirm = run('run-groq-300.mjs', ['--live', '--out', out], {
+  const groqLiveNoConfirm = run('run-groq-300.mjs', ['--live', '--out', out, '--fixtures', fixtures], {
     ECOVATE_BENCHMARK_CONFIRM: '',
   });
   check('groq --live without spend confirm fails closed', groqLiveNoConfirm.status === 2);

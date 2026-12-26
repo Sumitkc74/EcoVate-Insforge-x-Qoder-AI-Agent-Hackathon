@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/vision/groq-vision';
+import { assessDisposal } from '@/lib/disposal';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { buildMaterialGuessPrompt, parseMaterialCondition } from '@/lib/vision/material-prompt';
@@ -124,6 +125,7 @@ function groqGuessResponse(
     material: guess.material,
     packaging: guess.packaging,
     condition: guess.condition,
+    ...assessDisposal(guess.material, guess.condition),
     uncertain: guess.uncertain,
     raw: guess.material ?? 'unknown',
     source: 'groq',

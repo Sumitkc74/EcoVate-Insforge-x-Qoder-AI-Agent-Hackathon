@@ -85,9 +85,11 @@ async function cachedBoardStillCurrent(cached: CachedBoard): Promise<boolean> {
     serverDb.from('users')
       .select('id, name, avatar, leaderboard_opt_out')
       .in('id', ids),
-    serverDb.from('users')
-      .select('id, email')
-      .eq('leaderboard_opt_out', true),
+    fetchAllRows<{ id: string; email: string | null }>((from, to) =>
+      serverDb.from('users').select('id, email')
+        .eq('leaderboard_opt_out', true).order('id').range(from, to))
+      .then((data) => ({ data, error: null }))
+      .catch((error) => ({ data: null, error })),
   ]);
   let identityRows = identity.data as
     { id: string; name: string | null; avatar: string | null; leaderboard_opt_out?: boolean }[] | null;
@@ -254,10 +256,14 @@ export async function GET(request: NextRequest) {
     // because serving it unverified could publish someone who
     // opted out.
     if (rankedUsers.length > 0) {
-      const { data: optedOut, error: optOutError } = await serverDb
-        .from('users')
-        .select('id, email')
-        .eq('leaderboard_opt_out', true);
+      // Paginated: an unbounded select is row-capped by
+      // PostgREST, which could silently drop opted-out users.
+      const optedOutResult = await fetchAllRows<{ id: string; email: string | null }>(
+        (from, to) => serverDb.from('users').select('id, email')
+          .eq('leaderboard_opt_out', true).order('id').range(from, to),
+      ).then((data) => ({ data, error: null as { message: string } | null }))
+        .catch((error) => ({ data: null, error }));
+      const { data: optedOut, error: optOutError } = optedOutResult;
       if (optOutError) {
         if (!isMissingObjectError(optOutError)) throw optOutError;
         warnMissingMigration(

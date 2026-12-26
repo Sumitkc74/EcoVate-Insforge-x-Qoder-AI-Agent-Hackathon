@@ -145,7 +145,13 @@ real quota and caps.
 ## Recorded runs — 2026-12-24
 
 Honest scope: these were local dry/local runs, not production
-proof. No real backup file was available locally, and the load
+proof. Update 2026-12-25: age key rotated (24 Dec private
+key lost); fresh backup encrypted to the new public key was
+decrypt-tested by the owner on Windows (`age -d` succeeded),
+and restore logic ran on a fresh real export (users 4, scans
+13, actions 22; leaderboard recomputed 64/35/35). A true
+restore into an isolated Supabase project is still pending.
+No real backup file was available locally, and the load
 target was a local build, not the deployed site.
 
 - **Backup-restore dry run:** `node scripts/backup-restore-test.mjs`
