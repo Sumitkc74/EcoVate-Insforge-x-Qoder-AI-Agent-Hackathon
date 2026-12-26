@@ -72,6 +72,24 @@ a held-out test: measure the new prompt on disjoint TrashNet
 images (exclude these fixture ids) before quoting any
 improvement. See the held-out note in `eval/README.md`.
 
+## Groq 300 attempt — 2026-12-25 (stopped, quota)
+
+Attempted against the deployment with cap temporarily 340
+(301/340 already claimed by the Gemini run's rolling 24h
+window, so only ~39 claims were available). 10 calls made:
+**4 valid answers, all correct** (glass, paper, cardboard,
+plastic; `qwen/qwen3.8-27b`, latency avg 942 ms), **6 provider
+failures** (HTTP 503), each still claiming cap (310/340 after).
+Pattern: one success, then consecutive 503s even at 20s pacing;
+a 2-minute wait allowed one more success. Stopped on quota
+rather than burning cap claims. Resumable partial file
+`eval/predictions-groq-300.jsonl` (4 valid + 3 error rows,
+errors retried on resume). This is a reliability result, not
+accuracy — 4/4 valid is far too small to quote. Completing
+300 needs a day with Groq quota clear plus cap headroom
+(raise above the rolling-window claims or wait for expiry),
+then restore cap to 40.
+
 ## Earlier smoke run — 2026-12-24, n=20/provider (corrected)
 
 Run against the deployment (`POST /api/benchmark/material`,
@@ -137,3 +155,65 @@ n=300) because the run-time prompt offered no trash option;
 the fixed prompt is measured on held-out images. Groq needs a
 re-run on a day its quota/backoff is clear before any
 provider comparison is quoted.
+
+## Groq partial 300 attempt — 2026-12-25
+
+Resumable slow-paced (25s) run via `~/workspace/run-groq100.py`:
+30/30 calls answered HTTP 200 (no 503 this run; quota/backoff
+cleared), then HTTP 429 — benchmark cap exhausted at 340/340
+(rolling 24h claims from the Gemini 300 run + earlier Groq
+attempt), so 100 requests today was not reachable without
+raising `BENCHMARK_DAILY_CAP` further (to ~410) or waiting
+for claims to expire. Cumulative recorded: 34/300 valid rows
+in `eval/predictions-groq-300.jsonl` (gitignored).
+
+Partial score (n=34, do not quote as final accuracy):
+exact 0.912 (31/34, Wilson 95% CI 0.770–0.970), valid-only
+0.969 (31/32), macro F1 0.930, trash F1 0.750 (3/5 recall —
+trash now predicted under the fixed prompt), latency avg
+744 ms / p50 713 / p95 1025. Resume same runner after cap
+headroom returns; cap must be restored to 40 after.
+
+## Gemini held-out 300 — 2026-12-25
+
+New TrashNet images not in the first 300: 50/class,
+`eval/fixtures-trashnet-heldout.jsonl` (seed 20261225,
+zero id/image overlap verified), predictions
+`eval/predictions-gemini-heldout.jsonl` (gitignored).
+Model `gemini-3.5-flash-lite`, paced 6.5s, cap temporarily
+1000 (shared with Groq attempt; final usage 681/1000).
+This run used the fixed Dec 25 prompt (trash/unknown
+options), unlike the first 300, so the improvement is
+confounded by the prompt fix — not a pure generalization
+estimate.
+
+- Attempted 300/300: 291 valid (274 correct, 17 incorrect),
+  9 missing-material, 0 uncertain, 0 provider failures
+  in final file (5 HTTP 503s retried successfully).
+- Exact **0.913** (274/300; Wilson 95% CI 0.876–0.940);
+  valid-only **0.942** (274/291; CI 0.908–0.963).
+  Macro F1 **0.928**; micro P/R/F1 0.942/0.913/0.927.
+- Per class F1: cardboard 0.938, glass 0.970, metal 0.947,
+  paper 0.939, plastic 0.898, trash 0.876 (P 0.836, R 0.920;
+  trash now predicted, slightly over-predicted: 55 vs 50).
+- Latency avg 1977 ms, p50 1410, p95 4467.
+
+## Groq 300 resume — 2026-12-25 (still partial)
+
+Cap raised to 1000, but Groq quota/backoff returned:
+41 calls, 18 new valid, 23 HTTP 503s despite pacing
+7s→30s and backoffs; final rate ~1 valid/10 min, stopped.
+Cumulative **52/300** non-error rows in
+`eval/predictions-groq-300.jsonl` (resumable; runner drops
+error rows). Model `qwen/qwen3.8-27b`.
+
+Partial score (attempted n=57 incl. 5 provider failures,
+do not quote as final accuracy): exact 0.825
+(Wilson 95% CI 0.706–0.902), valid-only 0.959 (47/49;
+CI 0.863–0.989), macro F1 0.883, latency avg 781 ms /
+p50 766 / p95 1051 (valid rows). Finish on a quota-clear
+day by resuming `~/workspace/run-groq100.py`.
+
+**Cap restore pending:** `BENCHMARK_DAILY_CAP=1000` is
+still set in Vercel Production; delete it and redeploy
+to restore the default 40/day.

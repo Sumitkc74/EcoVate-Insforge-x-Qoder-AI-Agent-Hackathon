@@ -47,4 +47,5 @@ next-env.d.ts
 # eval datasets/predictions — downloaded images never committed
 /eval/data/
 /eval/fixtures-trashnet.jsonl
+/eval/fixtures-trashnet-heldout.jsonl
 /eval/predictions*.jsonl
