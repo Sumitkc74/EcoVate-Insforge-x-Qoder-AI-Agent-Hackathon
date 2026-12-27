@@ -9,9 +9,10 @@ never straight into production.
 Honest status: the validation scripts below run offline and
 have been exercised on samples and a real export; the staging
 database restore was completed by the owner on 2026-12-26
-(counts not recorded, signed-in isolation against the restored
-data not yet verified) and the photos backup decrypt was
-verified. A full scratch-project restore with photos opened
+(counts checked, leaderboard 64/35/35; anonymous RLS 2/2 and
+guest A/B isolation passed against the restored data;
+saved-scan live check still pending) and a fresh photos
+backup from 2026-12-26 was decrypt-verified by the owner. A full scratch-project restore with photos opened
 through the app, and any auth-identity relink, are still
 unproven — see `docs/disaster-recovery.md` for the recorded
 state, the identity strategy, and the scratch rehearsal plan.

@@ -1,0 +1,35 @@
+{
+  "schema": "ecovate-eval-run-record/v1",
+  "run_date": "2026-12-25",
+  "record_generated_at": "2026-12-27T08:55:11.434Z",
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "deployed_commit": null,
+  "cap": {
+    "limit": null,
+    "used": null
+  },
+  "fixtures": {
+    "path": "eval/fixtures-trashnet-heldout.jsonl",
+    "sha256": "065eff4f05e4ea560648ba114a0bf5d8bb647db3ce63f9d909c9cab90336901d",
+    "bytes": 159098,
+    "rows": 300,
+    "unparseable_rows": 0,
+    "unique_ids": 300,
+    "error_rows": 0
+  },
+  "predictions": {
+    "path": "eval/predictions-gemini-heldout.jsonl",
+    "sha256": "78d97827e5dbb242cb360e8e96693251c66d0beee03ef221703236540f11da42",
+    "bytes": 49147,
+    "rows": 300,
+    "unparseable_rows": 0,
+    "unique_ids": 300,
+    "error_rows": 0,
+    "provider_model_counts": {
+      "gemini/gemini-3.5-flash-lite": 300
+    }
+  },
+  "deployed_commit_note": "Not recorded at run time; null by design — do not backfill by inference (docs/benchmark-reproducibility.md).",
+  "note": "Retroactive sidecar generated 2026-12-27 for the completed held-out 300 run (exact 0.913, eval/RESULTS.md). Deployed commit and cap were not recorded at run time; both null, not backfilled."
+}

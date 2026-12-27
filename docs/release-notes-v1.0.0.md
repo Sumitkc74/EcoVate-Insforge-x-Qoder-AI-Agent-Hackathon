@@ -5,8 +5,9 @@
 > a 1.0.0 announcement until every gate below is met and the
 > owner explicitly approves the bump, tag, and push.
 > Prepared 2026-12-24 as readiness prep; gates updated
-> 2026-12-25 after the Gemini held-out 300 and the partial
-> Groq attempt.
+> 2026-12-27 (migrations through 0017 in production,
+> staging restore done 2026-12-26, Garbage v2 indoor run,
+> Groq resumed and still in progress, cap still 1000).
 
 ## Measurable release gates
 
@@ -17,26 +18,29 @@ Where a numeric pass mark would be a judgement call, the
 gate is *measured and reported* and the pass mark is flagged
 as an owner decision — this document does not invent one.
 
-| # | Gate | Measurable criterion | Evidence | Status 2026-12-25 |
+| # | Gate | Measurable criterion | Evidence | Status 2026-12-27 |
 | --- | --- | --- | --- | --- |
-| 1 | Material accuracy measured on held-out images | 300/300 attempted on fixtures disjoint from any tuning set; exact + Wilson 95% CI, per-class P/R/F1, confusion, availability and latency reported separately in `eval/RESULTS.md` | Held-out run 2026-12-25: exact 0.913 (274/300, CI 0.876–0.940), macro F1 0.928, trash P/R/F1 0.836/0.920/0.876, `gemini-3.5-flash-lite` | **Met** (measurement gate; no accuracy pass mark has been set — owner decision if one is wanted) |
-| 2 | Fallback provider measured | Groq completes 300/300 attempted rows on the same fixtures; provider failures counted separately from accuracy; no provider comparison quoted before then | 57/300 attempted (52 non-error), stopped on quota 2026-12-25 (`eval/RESULTS.md`) | **Not met** — resume on a quota-clear day |
-| 3 | Benchmark cap restored | `BENCHMARK_DAILY_CAP` removed from Vercel Production (default 40/day) and redeployed after any benchmark run | Raised to 1000 again 2026-12-26 for Groq/Gemini evals; restore pending | **Not met** |
+| 1 | Material accuracy measured on held-out images | 300/300 attempted on fixtures disjoint from any tuning set; exact + Wilson 95% CI, per-class P/R/F1, confusion, availability and latency reported separately in `eval/RESULTS.md` | Held-out run 2026-12-25: exact 0.913 (274/300, CI 0.876–0.940), macro F1 0.928, trash P/R/F1 0.836/0.920/0.876, `gemini-3.5-flash-lite`; second dataset 2026-12-26: Garbage Dataset v2 indoor-filtered exact 0.767 (184/240) | **Met** (measurement gate; no accuracy pass mark has been set — owner decision if one is wanted) |
+| 2 | Fallback provider measured | Groq completes 300/300 attempted rows on the same fixtures; provider failures counted separately from accuracy; no provider comparison quoted before then | Stopped on quota 2026-12-25 at 57/300 attempted (52 non-error); resumed, ~106 valid rows and still in progress 2026-12-27 — no completed run, nothing quotable yet | **Not met** — finish the 300, then score |
+| 3 | Benchmark cap restored | `BENCHMARK_DAILY_CAP` removed from Vercel Production (default 40/day) and redeployed after any benchmark run | Still raised to 1000 on 2026-12-27 while the Groq and Gemini disposal runs finish; restore to 40 only after completion | **Not met** |
 | 4 | Verification error rates measured on real photos | Reporting set collected per `docs/verify-real-photo-protocol.md` (≥50 legit, ≥65 illegit verdict rows across the named scenarios, plus duplicate-check attempts); FAR / legit-not-approved / inconclusive reported with counts, Wilson CIs, scenario mix, provider/model, dataset version; `APPROVAL_CONFIDENCE` confirmed or changed with that evidence recorded | 0 real labelled rows; `eval/verify/` is a 600-case synthetic scaffold that must not be used to pick or justify the threshold | **Not met** — needs staged real attempts with consenting participants |
-| 5 | Environmental claims match evidence | Either assumed weights validated (n ≥ 30 measured items per packaging type, `docs/weights-validation.md`) or every doc/UI surface keeps calling weights assumed and figures estimates with ranges (`docs/environmental-methodology.md` uncertainty budget) | Weights unvalidated (0 measured); methodology, limitations and UI labelling state assumed/estimated | **Met via the labelling route** — re-check at release; do not upgrade wording without the data |
+| 5 | Environmental claims match evidence | Either assumed weights validated (n ≥ 30 measured items per packaging type, `docs/weights-validation.md`) or every doc/UI surface keeps calling weights assumed and figures estimates with ranges (`docs/environmental-methodology.md` uncertainty budget) | Weights still unvalidated (0 physical weighings — blocked); online-sourced weights check (`docs/weights-online-sourced-check.md`, not measured data) and material-aware weights shipped in `469485d`; methodology, limitations and UI labelling state assumed/estimated | **Met via the labelling route** — re-check at release; do not upgrade wording without the data |
 | 6 | Regional guidance sourced and dated | Every city panel shows publisher, source link and checked date; general guidance labelled not-checked-for-your-city; sources re-checked within 90 days before release (or on guide-edition change) and dates updated | Seattle 2026-12-23, King County + Portland 2026-12-24; labelling audit in `docs/location-guidance-plan.md` (2026-12-25, incl. Portland-Maine matching fix) | **Met now**; the 90-day re-check is due again if release slips past 2027-03-24 |
-| 7 | Staging isolation proven live | Green live staging-isolation run (`tests/cross-account-isolation.mjs` against the staging Supabase project `ppdtwqmpnrvstnksmdkb`) on the release commit, result and date recorded | Guard code and staging project exist; no green live run on a release commit is recorded in `docs/staging-isolation.md` | **Not met** (not evidenced) |
-| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Dry-run and isolated-simulation scripts exist; `docs/ops-monitoring.md` states a real restore is still needed | **Not met** |
+| 7 | Staging isolation proven live | Green live staging-isolation run (`tests/cross-account-isolation.mjs` against the staging Supabase project `ppdtwqmpnrvstnksmdkb`) on the release commit, result and date recorded | Staging restore completed 2026-12-26 (counts checked, leaderboard 64/35/35), anonymous RLS 2/2 and guest A/B isolation passed against restored staging data; saved-scan live check still pending and no green run on a release commit | **Not met** (partial evidence; pending items named) |
+| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Staging database restore done 2026-12-26 with counts/leaderboard 64/35/35 checked; fresh photos backup 2026-12-26 decrypt-verified by the owner; saved-scan live check and scratch-project auth relink still pending (`docs/ops-monitoring.md`, `docs/disaster-recovery.md`) | **Not met** (partial evidence; pending items named) |
 | 9 | CI green on the release commit | Typecheck, tests, build, e2e, lint and CodeQL all green on the exact commit to be tagged; commit hash recorded here | No release commit exists yet | **Not met** (by construction until release) |
-| 10 | Limitations honest at release | `docs/limitations.md` quotes no number beyond gates 1–6 evidence; README/CHANGELOG numbers match `eval/RESULTS.md` corrected figures | Limitations updated with held-out/partial status 2026-12-25 | **Met now**; re-check on the release commit |
+| 10 | Limitations honest at release | `docs/limitations.md` quotes no number beyond gates 1–6 evidence; README/CHANGELOG numbers match `eval/RESULTS.md` corrected figures | Limitations updated through 2026-12-27 (held-out 0.913, Garbage v2 indoor 0.767, Groq in progress) | **Met now**; re-check on the release commit |
 | 11 | Owner approval | Owner explicitly approves: bump `package.json` to `1.0.0`, date the CHANGELOG section, tag `v1.0.0`, push (see `docs/release-tagging.md`) | Not requested yet | **Not met** |
 
 Summary: gates 1, 5, 6, 10 met (6 and 10 need a re-check at
-release time); gates 2, 4, 7, 8, 9, 11 not met. The
-blocking work is Groq completion (quota),
-real verify photos (participants), and the live
-staging/restore drills — none of which can be closed by
-documentation.
+release time); gates 2, 3, 4, 7, 8, 9, 11 not met. The
+blocking work is Groq completion (in progress, ~106 valid
+rows), restoring the benchmark cap from 1000 to 40 after
+the Groq/Gemini runs finish, real verify photos and
+physical weighings (both blocked on real-world collection),
+and the remaining live checks (saved-scan on staging,
+scratch-project auth relink) — none of which can be closed
+by documentation.
 
 ## What changed since the first draft (2026-12-24)
 
@@ -47,12 +51,43 @@ documentation.
   option). The two numbers are not a clean before/after
   (prompt and image set both changed); see `eval/RESULTS.md`.
 - Groq moved from 3/20 answered (smoke) to a partial 57/300
-  attempted, stopped on quota. Still no completed run and no
-  quotable provider comparison. Since Groq is the fallback
-  when Gemini quota is out, 1.0.0 should not ship while the
-  fallback is unmeasured.
+  attempted, stopped on quota 2026-12-25; resumed since and
+  at ~106 valid rows, still in progress 2026-12-27. Still no
+  completed run and no quotable provider comparison. Since
+  Groq is the fallback when Gemini quota is out, 1.0.0
+  should not ship while the fallback is unmeasured.
 - The benchmark cap was restored to the default 40/day on
-  2026-12-25 (env var deleted, redeployed).
+  2026-12-25 (env var deleted, redeployed), then raised to
+  1000 again for the 2026-12-26/27 Groq/Gemini runs; it is
+  still 1000 and must be restored to 40 after they finish.
+
+## What changed 2026-12-26/27
+
+- Migrations through `0017` are run in production (owner ran
+  SQL 9); see `docs/migration-verification.md`.
+- Staging restore completed 2026-12-26: counts checked,
+  leaderboard 64/35/35, anonymous RLS 2/2, guest A/B
+  isolation passed; saved-scan live check still pending.
+  Fresh photos backup 2026-12-26 decrypt-verified by the
+  owner.
+- Maintenance workflow uploaded (`f0521e5`) with 5 GitHub
+  secrets added by the owner; alert delivery re-proven
+  2026-12-27 after the Resend key rotation (one token-gated
+  test POST: HTTP 200, `sent:true`, email configured, no
+  webhook configured).
+- Second benchmark dataset: Garbage Dataset v2
+  indoor-filtered 240, Gemini exact 0.767 (184/240) —
+  weaker than TrashNet held-out, as expected on different
+  images/labels (`eval/RESULTS.md`).
+- Weights: online-sourced check recorded (not measured
+  data) and material-aware weights shipped in `469485d`;
+  physical weighings still blocked, weights remain assumed.
+- Sidecar run records: `scripts/eval-run-record.mjs` now
+  writes `<predictions>.run.json` (deployed commit 40-hex
+  or explicit null, fixtures/predictions SHA-256, cap,
+  date); retroactive null-commit sidecars exist for the
+  three completed Gemini runs
+  (`docs/benchmark-reproducibility.md`).
 
 ## Draft release notes (fill in bracketed numbers at release)
 

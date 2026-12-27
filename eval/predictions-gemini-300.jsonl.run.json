@@ -1,0 +1,36 @@
+{
+  "schema": "ecovate-eval-run-record/v1",
+  "run_date": "2026-12-24/25",
+  "record_generated_at": "2026-12-27T08:55:11.740Z",
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "deployed_commit": null,
+  "cap": {
+    "limit": null,
+    "used": null
+  },
+  "fixtures": {
+    "path": "eval/fixtures-trashnet.jsonl",
+    "sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
+    "bytes": 156998,
+    "rows": 300,
+    "unparseable_rows": 0,
+    "unique_ids": 300,
+    "error_rows": 0
+  },
+  "predictions": {
+    "path": "eval/predictions-gemini-300.jsonl",
+    "sha256": "35ea8e29ca6496d3d7c75af55caa019a1a7149b00ae3dd1db3f03536c8856238",
+    "bytes": 49382,
+    "rows": 300,
+    "unparseable_rows": 0,
+    "unique_ids": 300,
+    "error_rows": 4,
+    "provider_model_counts": {
+      "gemini/(none)": 4,
+      "gemini/gemini-3.5-flash-lite": 296
+    }
+  },
+  "deployed_commit_note": "Not recorded at run time; null by design — do not backfill by inference (docs/benchmark-reproducibility.md).",
+  "note": "Retroactive sidecar generated 2026-12-27 for the completed development-sample 300 run, old prompt (exact 0.777 corrected, eval/RESULTS.md). Deployed commit and cap were not recorded at run time; both null, not backfilled."
+}

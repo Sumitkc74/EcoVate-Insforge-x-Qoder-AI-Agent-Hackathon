@@ -5,6 +5,21 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-26/27: migrations through 0017 run in production;
+  staging restore completed (counts/leaderboard 64/35/35,
+  anonymous RLS 2/2, guest A/B isolation passed, saved-scan
+  live check pending) and a fresh photos backup
+  decrypt-verified; maintenance workflow uploaded
+  (`f0521e5`, 5 GitHub secrets added by the owner) and alert
+  delivery re-proven after the Resend key rotation;
+  Garbage Dataset v2 indoor-filtered Gemini benchmark exact
+  0.767 (184/240); online-sourced weights check plus
+  material-aware weights (`469485d`, still assumed, not
+  measured); benchmark sidecar run records
+  (`scripts/eval-run-record.mjs`). Groq 300 still in
+  progress (~106 valid rows) and the benchmark cap is still
+  1000 pending its completion, then restore to 40/day.
+
 - Leaderboard privacy: opt-out, rename, avatar change, and
   account deletion now invalidate the cached board and every
   cache hit is revalidated against the users table, so a
@@ -43,10 +58,10 @@ Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 `v1.0.0` tag exists until the blockers in
 `docs/release-notes-v1.0.0.md` are cleared: the 300-fixture
 TrashNet Gemini run is done and corrected (exact 0.777, macro
-F1 0.737, trash recall 0.00; the fixed trash/unknown prompt
-still needs a held-out run), Groq answered only 3/20 calls in
-the smoke run (17 HTTP 503, no valid accuracy), and
-verification thresholds are still
+F1 0.737, trash recall 0.00), the fixed prompt measured
+held-out at exact 0.913 and Garbage v2 indoor at 0.767, Groq
+300 is still in progress (~106 valid rows, no completed run
+or quotable comparison), and verification thresholds are still
 calibrated on synthetic cases only, with no real labelled
 completed-project photos. Draft notes and the full blockers
 checklist: `docs/release-notes-v1.0.0.md`. When released, this

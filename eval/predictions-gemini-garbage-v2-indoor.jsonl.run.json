@@ -1,0 +1,35 @@
+{
+  "schema": "ecovate-eval-run-record/v1",
+  "run_date": "2026-12-26",
+  "record_generated_at": "2026-12-27T08:55:11.570Z",
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "deployed_commit": null,
+  "cap": {
+    "limit": null,
+    "used": null
+  },
+  "fixtures": {
+    "path": "eval/fixtures-garbage-v2-indoor.jsonl",
+    "sha256": "0e1049cd4b9938852534a57f15309e86a73832b842436875439f0fac20572913",
+    "bytes": 238816,
+    "rows": 240,
+    "unparseable_rows": 0,
+    "unique_ids": 240,
+    "error_rows": 0
+  },
+  "predictions": {
+    "path": "eval/predictions-gemini-garbage-v2-indoor.jsonl",
+    "sha256": "e61e7db25b3553ba11f069ec357f2b0a3e4c976c2e7b0b124062e8ce208d48c8",
+    "bytes": 40502,
+    "rows": 240,
+    "unparseable_rows": 0,
+    "unique_ids": 240,
+    "error_rows": 0,
+    "provider_model_counts": {
+      "gemini/gemini-3.5-flash-lite": 240
+    }
+  },
+  "deployed_commit_note": "Not recorded at run time; null by design — do not backfill by inference (docs/benchmark-reproducibility.md).",
+  "note": "Retroactive sidecar generated 2026-12-27 for the completed Garbage Dataset v2 indoor-filtered 240 run (exact 0.767, eval/RESULTS.md). Deployed commit and cap were not recorded at run time; both null, not backfilled."
+}

@@ -169,11 +169,18 @@ and restore logic ran on a fresh real export (users 4, scans
 13, actions 22; leaderboard recomputed 64/35/35). A true
 restore into an isolated Supabase project was still pending
 at that point. Update 2026-12-26: staging database restore
-completed by the owner (counts not recorded, signed-in
-isolation against restored staging data not yet verified);
-photos backup decrypt verified. Scratch-project restore +
-auth relink remain unproven — see
-`docs/disaster-recovery.md`. No real backup file was
+completed by the owner with counts checked (leaderboard
+recomputed 64/35/35), anonymous RLS checks 2/2 and guest
+A/B isolation passed against the restored staging data; a
+saved-scan live check is still pending. A fresh photos
+backup from 2026-12-26 was decrypt-verified by the owner.
+Scratch-project restore + auth relink remain unproven —
+see `docs/disaster-recovery.md`. Update 2026-12-27: alert
+delivery re-proven after the owner's 2026-12-26 Resend key
+rotation — one token-gated `POST /api/alerts/test` returned
+HTTP 200 with `sent:true`, `emailConfigured:true`,
+`webhookConfigured:false` (email channel only; no webhook
+is configured). No real backup file was
 available locally, and the load target was a local build, not
 the deployed site.
 

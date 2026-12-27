@@ -116,5 +116,41 @@ and record it — do not hand-merge partial prediction files
 without recording that that is what happened.
 
 
-## Deployed commit (2026-12-27)
-Future runs must record deployed commit (40-hex, operator-supplied, never guessed), fixtures SHA-256, provider/model, cap limit/used and date in a sidecar run-record JSON beside predictions. Past runs: not recorded (null), do not backfill by inference. Groq/Gemini disposal runs in progress 2026-12-27; quota cap currently 1000, restore to 40 after completion.
+## Deployed commit and sidecar run records (2026-12-27)
+
+Implemented: `scripts/eval-run-record.mjs` writes a sidecar
+`<predictions>.run.json` beside the predictions file (e.g.
+`eval/predictions-gemini-heldout.jsonl.run.json`) with the
+deployed commit (40-hex, operator-supplied, never guessed —
+or the explicit word `null`), fixtures and predictions
+SHA-256/byte size/row counts, provider/model, cap
+limit/used (null when not supplied), and run date. It
+refuses to overwrite an existing record without `--force`,
+and the record contains no prediction/fixture rows, so it
+is safe to commit while the `.jsonl` files stay gitignored.
+Tests: `tests/eval-run-record.test.mjs` (in `npm test`).
+
+```sh
+node scripts/eval-run-record.mjs \
+  --predictions eval/predictions-<run>.jsonl \
+  --fixtures eval/fixtures-<set>.jsonl \
+  --provider <provider> --model <model> \
+  --deployed-commit <40-hex | null> \
+  --date YYYY-MM-DD --cap-limit <n> --cap-used <n>
+```
+
+Retroactive sidecars were generated 2026-12-27 for the
+three completed Gemini runs whose fixtures pairing is
+unambiguous in `eval/RESULTS.md`: held-out 300 (exact
+0.913), Garbage Dataset v2 indoor-filtered 240 (exact
+0.767), and the development-sample 300 (exact 0.777,
+corrected). Their deployed commit and cap were not
+recorded at run time and are `null` in the sidecars — not
+backfilled by inference. No sidecar yet for the Groq 300
+or Gemini disposal runs: both were still in progress on
+2026-12-27 (Groq ~106 valid rows so far), and their
+sidecars are written when they finish, with the deployed
+commit recorded then. Benchmark cap is still raised to
+1000/day for those runs; restore the default 40/day only
+after they complete (release gate 3,
+`docs/release-notes-v1.0.0.md`).

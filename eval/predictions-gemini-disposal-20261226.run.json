@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-26/27",
+  "completed_at": "2026-12-27T01:32-08:00",
+  "timezone": "America/Los_Angeles",
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "endpoint": "POST https://ecovate.sumitkc74.com.np/api/benchmark/material",
+  "fixtures": {
+    "path": "eval/fixtures-trashnet-heldout.jsonl",
+    "sha256": "065eff4f05e4ea560648ba114a0bf5d8bb647db3ce63f9d909c9cab90336901d",
+    "rows": 300
+  },
+  "predictions": {
+    "path": "eval/predictions-gemini-disposal-20261226.jsonl",
+    "sha256": "ed512616de669438a3fc201e19b4d8b8d521ce1f1eac0a0e48ac4398c7c842aa",
+    "rows": 300
+  },
+  "deployed_commit": null,
+  "deployed_commit_note": "Live deploy could not be verified against a commit: no version/commit endpoint or response header on the deployed site (home 200 / leaderboard availability is not proof of commit).",
+  "local_head": "469485d90c1cb18cb58529c7d0fe82c6f8198f33",
+  "benchmark_daily_cap_limit": 1000,
+  "benchmark_cap_used_at_last_call": 641,
+  "attempted": 300,
+  "first_attempt_provider_failures": 2,
+  "final_provider_failures": 0,
+  "notes": "First 96 rows run 2026-12-26 (sample), remaining 204 run 2026-12-27 paced 7.5s; 2 HTTP 503 first attempts in the completion were retried successfully. Held-out fixtures reused for this second full measurement."
+}
