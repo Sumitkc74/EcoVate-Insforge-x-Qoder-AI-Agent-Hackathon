@@ -49,3 +49,4 @@ next-env.d.ts
 /eval/fixtures-trashnet.jsonl
 /eval/fixtures-trashnet-heldout.jsonl
 /eval/predictions*.jsonl
+/eval/fixtures-garbage-v2-indoor.jsonl

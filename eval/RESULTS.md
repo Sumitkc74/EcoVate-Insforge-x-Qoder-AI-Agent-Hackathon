@@ -445,3 +445,56 @@ top of this file).
   unless stated; first-attempt provider failure counts are
   noted where they differ (held-out Gemini: 5; Groq partial:
   quota stopped the run).
+
+## Gemini Garbage Dataset v2 indoor-filtered 240 — 2026-12-26
+
+External-dataset result, **not** true household-user performance
+and not comparable head-to-head with TrashNet numbers above:
+different images, different label definitions. Garbage
+Classification v2 (DWaste) obtained via the
+`TrashBusters/combined` Hugging Face mirror (Kaggle direct
+download unavailable); only `source_dataset='garbage_dataset'`
+rows used, `original_label` as ground truth. The harmonizer
+maps GD `biological` (food/organic) into `trash` — biological
+rows were excluded, only true `trash` counts. Exact SHA-256
+overlap with local TrashNet was found in an initial selection
+(97/240) and excluded; final 240 have zero exact TrashNet
+hash overlap. Seed 20261226, 40/class, white-border <0.5 and
+green <0.25 pre-filter plus manual contact-sheet review
+excluding outdoor litter, piles, and studio renders. Trash
+indoor images were scarce: 27/40 indoor, 13/40 plain-background
+(masks/toothbrushes/diapers). Cardboard is carton-heavy
+(Tetra Pak-style milk/juice cartons labelled cardboard by GD;
+EcoVate's prompt treats aseptic cartons as trash/non-recyclable,
+which drives most cardboard misses). Licence: MIT per Kaggle
+listing, but GD images were partly web-sourced so coverage of
+every original photo is uncertain — images and fixtures kept
+local/gitignored, only metrics and hashes recorded.
+Fixtures `eval/fixtures-garbage-v2-indoor.jsonl`, predictions
+`eval/predictions-gemini-garbage-v2-indoor.jsonl` (both
+gitignored), model `gemini-3.5-flash-lite`, current
+disposal prompt, benchmark cap 407/1000 at end of run.
+
+- Exact (attempted): **0.767 (184/240)**, Wilson 95% CI
+  0.709–0.816.
+- Exact (valid only): **0.786 (184/234)**, Wilson 95% CI
+  0.729–0.834.
+- Macro F1: **0.777** (6 classes). Micro F1 0.776.
+- Availability: valid 234/240 (0.975), missing-material 6,
+  provider failures 0.
+- Latency: avg 1862 ms, p50 1485, p95 3914 (all rows);
+  valid-only avg 1847, p50 1440, p95 3929.
+- Per-class F1: glass 0.961, plastic 0.878, metal 0.857,
+  paper 0.849, trash 0.632, cardboard 0.483.
+- Main confusion: cardboard → trash 24/40 (cartons, see
+  above); trash predicted 74 times (precision 0.486, recall
+  0.900); metal → trash 6, missing-material 4; paper → trash
+  5, → cardboard 4; glass → plastic 3; trash → plastic 3.
+
+Reading: on realistic-normal external images the model is
+materially weaker than on TrashNet held-out (0.767 vs 0.913
+exact), mostly from the carton/cardboard label definition
+mismatch and over-predicting trash. Excluding cardboard,
+exact on the other 200 is 170/200 = 0.850. This set does not
+replace Sumit's own household smartphone photos for a
+household-performance claim.
