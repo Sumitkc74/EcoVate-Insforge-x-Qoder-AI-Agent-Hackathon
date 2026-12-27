@@ -23,6 +23,7 @@ import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/loc
 import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
 import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
+import { disposalLabel, recyclingPotentialEligible } from '@/lib/disposal';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
 
@@ -263,7 +264,7 @@ function ResultsContent() {
   // lib/emission-factors.ts) and the scan's estimated weight
   // and material split. Null when no material has a factor —
   // the Impact tab then shows no figure instead of inventing one.
-  const recyclingPotential = scanData
+  const recyclingPotential = scanData && recyclingPotentialEligible(scanData.disposal)
     ? estimateRecyclingCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
     : null;
   // Upcycle route, separate from recycling: landfill diversion
@@ -1491,6 +1492,13 @@ function ResultsContent() {
                     </div>
                   </form>
                 </div>
+                {scanData.disposal && (
+                  <div className="bg-white border border-gray-200 rounded-xl p-4">
+                    <h2 className="font-semibold text-gray-900">Disposal: {disposalLabel(scanData.disposal.disposal_recommendation)}</h2>
+                    <p className="text-sm text-gray-600">{scanData.disposal.disposal_note}</p>
+                    {scanData.material_condition && <p className="text-sm text-gray-600">Condition seen: {scanData.material_condition.replace('_',' ')}.</p>}
+                  </div>
+                )}
                 {scanData.recyclability_score != null ? (
                   <p className="text-sm text-gray-600">
                     Estimated recyclability: {scanData.recyclability_score}%. {recyclabilityExplanation(scanData.packaging_type)}

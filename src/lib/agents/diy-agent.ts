@@ -28,14 +28,16 @@ import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from '../vision/retry-policy';
 import type { DIYIdea } from '../data/supabase';
 import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../prompt-guard';
+import { diyConditionNote } from '../disposal';
+import type { MaterialCondition } from '../vision/material-prompt';
 
 
-function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS, avoidTitles: readonly string[] = []): string {
+function buildPrompt(packagingType: string, detectedMaterials: string[], constraints: DiyFilters = NO_FILTERS, avoidTitles: readonly string[] = [], condition: MaterialCondition | null = null): string {
   return `
 You are a creative DIY upcycling expert. Given the following packaging information:
 
 Packaging Type: ${quoteUntrusted(packagingType)}
-Materials: ${quoteUntrustedList(detectedMaterials)}
+Materials: ${quoteUntrustedList(detectedMaterials)}${diyConditionNote(condition)}
 
 ${UNTRUSTED_TEXT_RULE}
 
@@ -88,6 +90,7 @@ async function generateIdeasWithGemini(
   deadlineMs?: number,
   constraints: DiyFilters = NO_FILTERS,
   avoidTitles: readonly string[] = [],
+  condition: MaterialCondition | null = null,
 ): Promise<unknown[] | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
@@ -117,7 +120,7 @@ async function generateIdeasWithGemini(
             Math.min(25000, Math.max(5000, remainingMs() - 5000)),
           ),
           body: JSON.stringify({
-            contents: [{ parts: [{ text: buildPrompt(packagingType, detectedMaterials, constraints, avoidTitles) }] }],
+            contents: [{ parts: [{ text: buildPrompt(packagingType, detectedMaterials, constraints, avoidTitles, condition) }] }],
             generationConfig: {
               temperature: 0.7,
               maxOutputTokens: 2048,
@@ -278,12 +281,13 @@ export async function runDIYAgent(
   deadlineMs?: number,
   constraints: DiyFilters = NO_FILTERS,
   avoidTitles: readonly string[] = [],
+  condition: MaterialCondition | null = null,
 ): Promise<{ ideas: DIYIdea[]; error: Error | null }> {
   try {
     const remainingMs = () =>
       deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
     const geminiIdeas = validateIdeas(
-      await generateIdeasWithGemini(packagingType, detectedMaterials, deadlineMs, constraints, avoidTitles),
+      await generateIdeasWithGemini(packagingType, detectedMaterials, deadlineMs, constraints, avoidTitles, condition),
       packagingType,
       detectedMaterials,
     );
@@ -312,6 +316,7 @@ export async function runDIYAgent(
           Math.min(25000, Math.max(5000, remainingMs() - 5000)),
           constraints,
           avoidTitles,
+          condition,
         ),
         packagingType,
         detectedMaterials,

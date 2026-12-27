@@ -149,3 +149,15 @@ partial file or the 20-row smoke file as a completed Groq 300
 result, and do not quote a provider comparison until the run
 completes. The held-out Gemini 300 (disjoint fixtures, fixed
 prompt) is also recorded in `eval/RESULTS.md`.
+
+## Artifacts manifest, thresholds, protocols
+
+`docs/eval/` holds the measurable layer around these runs:
+`artifacts-manifest.md` (hashes/counts identifying the gitignored
+fixtures/predictions without committing them — run
+`node scripts/eval-manifest.mjs --check` before quoting a number;
+note the Groq partial file has grown past its published 57 rows),
+`acceptance-thresholds.md` (shipped lib constants mirrored in
+`eval/thresholds.mjs`, plus proposed — not owner-approved —
+pass/fail gates), and the household smartphone-photo and weights
+validation protocols (both protocol-only; no such data exists yet).

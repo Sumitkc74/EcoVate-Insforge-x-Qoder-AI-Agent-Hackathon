@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/vision/groq-vision';
-import { assessDisposal } from '@/lib/disposal';
+import { materialGuessResponse } from '@/lib/material-guess-response';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { buildMaterialGuessPrompt, parseMaterialCondition } from '@/lib/vision/material-prompt';
@@ -121,18 +121,11 @@ function groqGuessResponse(
   guess: NonNullable<Awaited<ReturnType<typeof guessMaterialAndPackagingWithGroq>>>,
   note: string,
 ) {
-  return NextResponse.json({
-    material: guess.material,
-    packaging: guess.packaging,
-    condition: guess.condition,
-    ...assessDisposal(guess.material, guess.condition),
-    uncertain: guess.uncertain,
-    raw: guess.material ?? 'unknown',
-    source: 'groq',
-    note: guess.uncertain
-      ? 'The material could not be identified from this photo. Enter it yourself, or retake the photo closer.'
-      : note,
-  });
+  return NextResponse.json(materialGuessResponse({
+    material: guess.material, packaging: guess.packaging,
+    condition: guess.condition, uncertain: guess.uncertain,
+    raw: guess.material ?? 'unknown', source: 'groq', note,
+  }));
 }
 
 async function handleGuess(
@@ -393,17 +386,10 @@ async function handleGuess(
         return groqGuessResponse(guess, 'Groq guess — confirm before Analyze.');
       }
     }
-    return NextResponse.json({
-      material,
-      packaging,
-      condition,
-      uncertain,
-      raw,
-      source: 'gemini',
-      note: uncertain
-        ? 'The material could not be identified from this photo. Enter it yourself, or retake the photo closer.'
-        : 'This is a model guess from appearance only — please confirm it before Analyze.',
-    });
+    return NextResponse.json(materialGuessResponse({
+      material, packaging, condition, uncertain, raw, source: 'gemini',
+      note: 'This is a model guess from appearance only — please confirm it before Analyze.',
+    }));
   } catch (err) {
     console.error('Material guess error:', err);
     const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);

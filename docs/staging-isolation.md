@@ -83,10 +83,16 @@ before a request is made.
 
 ## Dry-run vs live
 
-Dry-run is the default. It prints the plan and which env vars
-are present/missing (never their values), makes no network
-calls, and exits 0 — safe anywhere, including with no fixtures
-set at all:
+Dry-run is the default. It prints the plan, which env vars
+are present/missing (never their values), and offline
+configuration warnings, makes no network calls, and exits 0 —
+safe anywhere, including with no fixtures set at all. Fix
+every warning before a live run: live mode refuses on any of
+them before the first request. Warnings cover a production
+app/Supabase host (refused even if allowlisted), a non-https
+target (localhost excepted), a host missing from the
+allowlist, a Supabase URL that is not origin-only, identical
+A/B tokens, and half-configured RLS variables:
 
 ```bash
 node tests/cross-account-isolation.mjs
@@ -135,15 +141,51 @@ node tests/cross-account-isolation.mjs --live
      returns at most B's own row — no other users' emails.
    - As B: `GET /rest/v1/scans?select=id,user_id` does not
      contain A's scan id (and every row belongs to B).
+   - As B, targeted lookups `users?id=eq.<A>` and
+     `scans?id=eq.<scan>` return empty — the list queries are
+     subject to PostgREST row limits, so A's exact rows are
+     asked for by id as well.
    - Anon (anon key only, no user token): both queries return
      an empty list or 401.
    The Supabase host must be in `ECOVATE_STAGING_HOSTS`, same as
    the app host. Row contents and emails are never printed.
 4. **Photo** — A's signed photo URL returns 404 for B and for
    an anonymous request (and 200 for A when
-   `ECOVATE_COOKIE_A` is set).
+   `ECOVATE_COOKIE_A` is set). Without the cookie, a blocked
+   404 could also be an expired signature; the run says so.
 5. **Write isolation** — B deleting A's scan is refused (404)
-   and A's scan survives.
+   and A's scan survives. The attempt only runs once A is
+   confirmed to own the scan and B is confirmed not to; with
+   mixed-up fixtures the script fails instead of deleting
+   what might be B's own scan.
+
+All live requests time out after 30s and never follow
+redirects, so credentials only ever go to the allowlisted
+host itself.
+
+## Concurrency races on staging
+
+`scripts/concurrency-staging.mjs` is the companion live check:
+genuinely parallel scan-dedupe, DIY-refresh, and (opt-in
+`--verify`) verify-award races against the same staging
+deployment. Same rules: dry-run by default (plan plus offline
+fixture warnings, nothing sent, fixture values never printed),
+`--live` refuses on any warning, production host, non-https or
+non-allowlisted target before the first request, and
+`--parallel` must be an integer 2–50 (no silent fallback).
+Before mutating anything, live mode proves guest usage — and,
+when configured, the AI stub counter and dashboard score —
+are readable, so a race verdict is never silently unproven;
+every racer must return the expected status (a lone 200 among
+429s is not a dedupe proof), and the disposable scan is
+deleted afterwards even when a race fails partway. Token A
+must be a staging guest with scan quota headroom. Full
+fixture list is in the script header.
+
+```bash
+node scripts/concurrency-staging.mjs            # dry-run plan
+node scripts/concurrency-staging.mjs --live --parallel 10
+```
 
 ## CI (manual workflow)
 
@@ -187,6 +229,14 @@ UI. The script and this doc push normally.
   host is not in `ECOVATE_STAGING_HOSTS`, or
   `ECOVATE_STAGING_CONFIRM` is not `staging`. Fix the allowlist;
   never add a production host to make it pass.
+- **Dry-run warnings** — each one is a live-mode refusal
+  (production host, non-https, host not allowlisted, identical
+  A/B tokens, half-set RLS variables). Fix the configuration;
+  do not work around the check.
+- **Delete attempt skipped** — A ownership of the seeded scan
+  was not established (scan missing from A's history, present
+  in B's, or same profile). The fixtures are mixed up; re-seed
+  and re-check ids before re-running.
 - **A history loads but seeded scan missing** — the scan fell
   out of A's first 50 History rows, or `ECOVATE_SCAN_ID` is
   stale. Seed a fresh scan as A and update the id.

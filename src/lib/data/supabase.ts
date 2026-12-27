@@ -266,6 +266,8 @@ export interface ScanResult {
   // the fallback as a confident reading. Scan-time only — it is not
   // stored on the scan row.
   material_unknown?: boolean;
+  material_condition?: 'clean'|'contaminated'|'mixed_materials'|'unknown'|null;
+  disposal?: import('../disposal').DisposalAssessment;
   // How the details were obtained: manual entry, AI vision, or
   // the on-device reading when vision failed. Shown as a tag.
   scan_source?: 'manual' | 'ai_vision' | 'on_device';

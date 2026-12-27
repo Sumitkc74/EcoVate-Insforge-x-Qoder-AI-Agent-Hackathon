@@ -207,6 +207,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         ? body.materials.split(',').map((m: string) => m.trim()).filter(Boolean)
         : [];
     const submittedProduct = typeof body.product_name === 'string' ? body.product_name.trim() : '';
+    const submittedCondition = (['clean','contaminated','mixed_materials','unknown'].includes(body.material_condition as string) ? body.material_condition : null) as 'clean'|'contaminated'|'mixed_materials'|'unknown'|null;
     const submittedPackaging = typeof body.packaging_type === 'string' ? body.packaging_type.trim() : '';
 
     // Same-photo dedupe: re-scanning the identical photo returns
@@ -322,6 +323,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       packaging_type: typeof body.packaging_type === 'string' ? body.packaging_type : undefined,
       detected_materials: manualMaterials,
       label_text: typeof body.label_text === 'string' ? body.label_text : undefined,
+      material_condition: submittedCondition,
       hints: {
         product_name:
           typeof rawHints.product_name === 'string'
@@ -554,6 +556,8 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       recyclability_score: researchValue(coordinatorResult.data!.recyclability_score),
       image_url: imageUrl,
       diy_ideas: coordinatorResult.data!.diy_ideas || [],
+      material_condition: coordinatorResult.data!.material_condition ?? null,
+      disposal_recommendation: coordinatorResult.data!.disposal?.disposal_recommendation ?? null,
       image_hash: imageHash,
       ...(coordinatorResult.data!.scan_source
         ? { scan_source: coordinatorResult.data!.scan_source }
@@ -572,7 +576,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       if (dbError && /diy_ideas|scan_source|image_hash|42703/.test(
         `${(dbError as { code?: string }).code || ''} ${(dbError as { message?: string }).message || ''}`,
       )) {
-        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, ...fallbackData } = scanData;
+        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, material_condition: _dc, disposal_recommendation: _dd, ...fallbackData } = scanData;
         ({ data: scanRecord, error: dbError } = await serverDb
           .from('scans')
           .insert([fallbackData])

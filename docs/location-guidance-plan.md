@@ -67,6 +67,44 @@ distinguish a user merely typing the word, and no panel
 re-checks its source automatically — freshness is the
 checked date plus the re-check rule in the protocol below.
 
+## Registry framework (machine-checked, existing panels only)
+
+No new city is added by this framework. It formalises what
+every panel must carry so `tests/review17-ops.test.mjs` can
+fail a panel that drifts from the official-source rule —
+the test imports the real modules and asserts, for exactly
+the three existing panels (Seattle, King County, Portland)
+and no others:
+
+| Field | Requirement |
+| --- | --- |
+| `publisher` | The municipality/county itself, named |
+| `title` | The official guide's title (module field for King County/Portland; Seattle's is shown in the UI and coverage table above) |
+| `source_url` | `https://` on the official domain (`seattle.gov`, `kingcounty.gov`, `portland.gov`) |
+| `checked_date` | ISO date the source was fetched/read; parseable, not in the future |
+| `scopeNote` / scope labelling | Whose collection, and that the hauler's current list wins |
+| rules | Non-empty; every rule traceable to the source (human curation, protocol below) |
+| matching | Conservative: name-only (King County/Portland), explicit ZIP set (Seattle); same-name-city and nearby-ZIP guards tested |
+
+A future panel joins the registry only by (1) completing
+the expansion protocol below from its official guide,
+(2) adding its official domain to the test's allowlist in
+the same change, and (3) adding its matching-guard tests.
+Until then the test asserts the panel set is exactly the
+three above, so a city cannot appear by accident or from
+memory. The test cannot verify a rule's wording against
+the live guide — that stays human curation against the
+fetched source, with `checked_date` as the honesty marker.
+
+Freshness: re-check each source at least every 180 days
+and whenever its guide edition changes, whichever is
+sooner; update `checked_date` only after actually
+re-reading the source. Current re-check due dates
+(checked + 180 days): Seattle 2027-06-21, King County and
+Portland 2027-06-22 (Portland's annual guide may supersede
+sooner). Past-due means re-check or retire the panel — not
+silently keep stating it.
+
 ## Expansion protocol (per new city)
 
 1. **Official source only.** The city's or county's own

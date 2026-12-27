@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * Verify migrations 0008-0014 still contain the objects they
+ * Verify migrations 0008-0015 still contain the objects they
+ * (filename kept at 0008-0014: maintenance.mjs and tests
+ * reference it; coverage now includes 0015)
  * exist to create, and that the final leaderboard functions
  * match docs/leaderboard.sql (migration drift).
  *
@@ -72,6 +74,15 @@ const EXPECTED = {
     /CREATE OR REPLACE FUNCTION public\.reject_duplicate_awarded_photo\(\)/i,
     /CREATE TRIGGER user_actions_reject_duplicate_photo/i,
   ],
+  '0015_duplicate_trigger_fail_closed.sql': [
+    /CREATE OR REPLACE FUNCTION public\.reject_duplicate_awarded_photo\(\)/i,
+    /CREATE TRIGGER user_actions_reject_duplicate_photo/i,
+    /pg_advisory_xact_lock/,
+    /verify_photo_dhash_band6 = substr\(candidate_dhash, 15, 2\)/,
+    /duplicate-photo check unavailable, retry/,
+    /ERRCODE = 'serialization_failure'/,
+    /ERRCODE = 'unique_violation'/,
+  ],
   '0014_leaderboard_per_user_dedupe.sql': [
     /CREATE OR REPLACE FUNCTION public\.leaderboard_top20\(\)/i,
     /CREATE OR REPLACE FUNCTION public\.leaderboard_period_top20\(p_since timestamptz\)/i,
@@ -92,6 +103,14 @@ for (const [file, patterns] of Object.entries(EXPECTED)) {
   // The per-user partition must appear in BOTH leaderboard
   // functions, not just one board, and the old scan-first
   // partition must be gone.
+  // 0015 exists to remove the warn-and-allow path: a
+  // RAISE WARNING anywhere in it re-opens unchecked awards.
+  // (Comments stripped first: 0015's header names the old
+  // RAISE WARNING behaviour it removes.)
+  if (file.startsWith('0015_') &&
+      /RAISE\s+WARNING/i.test(sql.replace(/--[^\n]*/g, ''))) {
+    fail(`${file}: RAISE WARNING present — 0015 must fail closed, not warn and allow`);
+  }
   if (file.startsWith('0014_')) {
     const n = (sql.match(/PARTITION BY a\.user_id, a\.scan_id, a\.action_type/g) || []).length;
     if (n !== 2) fail(`${file}: per-user partition in ${n} function(s), expected 2`);
@@ -122,4 +141,4 @@ if (failures) {
   console.error(`verify-migrations-0008-0014: ${failures} failure(s)`);
   process.exit(1);
 }
-console.log('verify-migrations-0008-0014: 7 migrations OK, objects present, leaderboard bodies match docs.');
+console.log('verify-migrations-0008-0014: 8 migrations (0008-0015) OK, objects present, 0015 fails closed, leaderboard bodies match docs.');

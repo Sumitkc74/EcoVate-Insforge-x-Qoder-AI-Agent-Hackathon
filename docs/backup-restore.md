@@ -1,0 +1,189 @@
+# Backup restore and age-key recovery
+
+Owner-run procedure for restoring an EcoVate weekly backup and
+for recovering when the age key is lost. Nothing here is
+automated: there is deliberately no `--apply` anywhere, and a
+real restore always lands in a scratch Supabase project first,
+never straight into production.
+
+Honest status: the validation scripts below run offline and
+have been exercised on samples and a real export, but a true
+restore into an isolated Supabase project is still pending
+(see `docs/ops-monitoring.md`). This document is the procedure
+for that restore, not proof it has happened.
+
+## What a backup is — and is not
+
+A weekly backup is a pair of files from the same date:
+
+- `ecovate-backup-<date>.json` (age-encrypted at rest) — every
+  row of `users`, `scans`, `user_actions`, `usage_attempts`
+  from `GET /api/backup`, each photo row carrying its
+  `storage_key` (avatars: `avatar_storage_key`).
+- `ecovate-photos-<date>.zip` (age-encrypted at rest) — every
+  file in the private `user-uploads` bucket from
+  `GET /api/backup/photos`. The first entry is `manifest.json`
+  (`exported_at`, `bucket`, `count`, `files`); every other
+  entry's name is the exact storage key. The ZIP walks the
+  bucket, so it can contain orphan files no row references —
+  extra keys are expected, missing keys are not.
+
+Not in the backup, so a restore does not bring them back:
+Supabase Auth identities (Google sign-in accounts), and the
+newer tables (`project_checklists`, `user_supplies`,
+`diy_idea_cache`, `alert_events`, `ai_metrics`,
+`rate_limit_buckets`). Restored `public.users` rows keep their
+original ids; relinking them to sign-in identities after a
+real production loss is a manual step this procedure does not
+solve. That is another reason the first restore is always
+into a scratch project: to see exactly what comes back before
+deciding anything about production.
+
+## The three secrets, kept apart
+
+| Secret | What it does | Where it lives |
+| --- | --- | --- |
+| age private key (`AGE-SECRET-KEY-1…`) | Decrypts backup files | Owner only: password manager + one offline copy. Never in hosting env, git, chat, or email |
+| age public recipient (`age1…`) | Encrypts new backups | Wherever the weekly job encrypts; safe to store with the job |
+| `BACKUP_TOKEN` | Authorises the download endpoints (`X-Backup-Token`) | Hosting env only; rotatable there without touching backups |
+
+Losing `BACKUP_TOKEN` is an inconvenience (set a new one in
+the hosting env). Losing the age private key is final: every
+backup encrypted to its public recipient is unrecoverable —
+there is no reset, and no one can re-derive it. Backups taken
+after a rotation to a new key are fine; older ones stay lost.
+(This already happened once: the 24 Dec 2026 key was lost, a
+new pair was generated, and a fresh backup was decrypt-tested
+— see `docs/ops-monitoring.md`.)
+
+### If the private key is lost (rotation)
+
+1. On your own machine, generate a new pair and name the file
+   for this project so it is recognisable later, e.g.
+   `ecovate-age-key.txt`. On Windows:
+
+   ```powershell
+   winget install FiloSottile.age
+   age-keygen -o C:\Users\Acer\ecovate-age-key.txt
+   ```
+
+   The file contains the private key (`AGE-SECRET-KEY-1…`) and
+   a comment line with the public recipient (`age1…`).
+2. Save the private key in your password manager **and** one
+   offline copy before going further. Confirm you can read it
+   back from the password manager — a key you cannot retrieve
+   is the same as a lost key.
+3. Put only the public recipient (`age1…`) where the weekly
+   backup job encrypts. The private key never goes there.
+4. Take a fresh backup pair (JSON + photos ZIP) immediately;
+   do not wait for the weekly run.
+5. Decrypt-test the fresh pair with the new private key
+   (below) and run the validators. Only a backup you have
+   decrypted yourself counts as a backup.
+6. Record the rotation date in `docs/ops-monitoring.md`
+   (date only, never key material). Old backups encrypted to
+   the lost key can be deleted — they will never open.
+
+## Decrypt and validate (offline, safe anywhere)
+
+Work on copies, in a folder that is not committed anywhere.
+Decrypted files contain user emails and photos: keep them
+local, and delete the decrypted copies when done.
+
+```powershell
+Test-Path C:\Users\Acer\ecovate-age-key.txt
+age -d -i C:\Users\Acer\ecovate-age-key.txt -o ecovate-backup.json ecovate-backup-<date>.json.age
+age -d -i C:\Users\Acer\ecovate-age-key.txt -o ecovate-photos.zip ecovate-photos-<date>.zip.age
+```
+
+Then validate the JSON. Both scripts are dry-run only — no
+network, no writes except the optional plan file:
+
+```sh
+node scripts/backup-restore-test.mjs ecovate-backup.json
+node scripts/backup-restore-isolated.mjs ecovate-backup.json --out restore-plan.json
+```
+
+Check the plan before trusting it:
+
+- `source` is your file (not `built-in sample`) and `sha256`
+  is a hash, not `null` — that is how you know the file you
+  meant was the file that was read.
+- `would_insert` counts match the backup's declared counts.
+- `quarantined` rows are ones a current unique index would
+  reject (duplicate completion, reused awarded photo hash).
+  They are not failures, but a real restore must decide on
+  each one first — never discover them mid-insert.
+- `score_cache_drift` lists users whose cached
+  `sustainability_score` disagrees with the recomputed
+  leaderboard. The recomputed value is the one to trust.
+- `photo_storage_keys` is every key the rows need back
+  (scan/action `storage_key` plus avatar keys).
+
+Cross-check the photos ZIP against that list:
+
+```powershell
+Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
+```
+
+- `ecovate-photos\manifest.json` — its `count` must equal the
+  number of files in the folder minus `manifest.json` itself.
+  A mismatch means a truncated ZIP: do not restore from it.
+- Every entry in the plan's `photo_storage_keys` must appear
+  in the manifest's `files`. A missing key means that photo
+  is gone; stop and try the next backup date. Extra manifest
+  files (orphans) are fine.
+- The JSON and ZIP `exported_at` values should be from the
+  same backup run. A mismatched pair can still restore, but
+  expect missing/extra photos at the seam.
+
+## Restore into a scratch project
+
+1. Create a new, empty Supabase project (scratch only — not
+   production, not staging). Note its ref and confirm it is
+   neither of those before running anything.
+2. Run `supabase/migrations/` there in order (see
+   `supabase/README.md`).
+3. Create the private storage bucket `user-uploads` if the
+   migrations did not.
+4. Insert rows in the plan's `restore_order`:
+   `users → scans → user_actions → usage_attempts`, skipping
+   (or explicitly resolving) the quarantined rows. Keep the
+   original ids — photo keys and cross-references depend on
+   them.
+5. Upload the photos: every ZIP entry except `manifest.json`
+   goes into `user-uploads` under its exact entry name (that
+   name is the storage key the rows point at), with the
+   content type matching its extension.
+6. Point a local build at the scratch project and verify:
+   row counts equal `would_insert`, the leaderboard matches
+   `leaderboard_recomputed`, one scan photo, one verification
+   photo, and one avatar each open through the app, and
+   `tests/cross-account-isolation.mjs` passes against it
+   (see `docs/staging-isolation.md`).
+7. Only after all of that, decide — manually, as a separate
+   decision — whether and how production is rebuilt from the
+   scratch project. There is no script for that step on
+   purpose.
+
+## When something fails
+
+| Symptom | Meaning | Do |
+| --- | --- | --- |
+| `age -d` fails | Wrong key for this file, or a corrupt/truncated download | Try the other key copy / another backup date. Never overwrite the only `.age` copy while experimenting |
+| Validator says counts mismatch / duplicate ids / orphan references | The JSON is damaged or was edited | Do not restore from it; use another date |
+| Quarantined rows listed | Old data the current unique indexes reject | Decide per row (usually: keep the earliest) before inserting |
+| Photo key missing from ZIP manifest | That photo was not in the bucket at backup time, or the pair is mismatched | Try the matching date's ZIP; if still missing, that photo is lost — record which rows are affected |
+| Manifest count ≠ files in ZIP | Truncated photos download | Re-download or use another date; never restore a partial ZIP silently |
+| Score drift listed | Cached scores disagreed with actions | Trust the recomputed leaderboard; note the drift, do not hand-edit rows to match the cache |
+
+## Drill cadence
+
+- Every key rotation: fresh backup + decrypt-test, same day.
+- Quarterly: decrypt the latest pair, run both validators and
+  the ZIP cross-check, record the date and result in
+  `docs/ops-monitoring.md`. No key material, no user data in
+  the record.
+- The open proof is still one full scratch-project restore
+  (above). Until it is done and recorded, describe backups as
+  "decrypt-tested and validated", not "restore-proven".

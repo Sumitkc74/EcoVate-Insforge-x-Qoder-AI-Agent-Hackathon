@@ -138,6 +138,7 @@ export default function ScanPage() {
   // for the user to confirm and is never applied on its own,
   // because appearance alone cannot prove a material.
   const [materialGuess, setMaterialGuess] = useState('');
+  const [materialCondition, setMaterialCondition] = useState<string | null>(null);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -551,7 +552,7 @@ export default function ScanPage() {
     // instead of the shape label being trusted on its own. On
     // failure the label/shape results above are the fallback, so
     // the user is not left with nothing.
-    const guessMaterial = async (shapeGuess: { label: string; confidence: number } | null = null): Promise<{ material: string; packaging: string } | null> => {
+    const guessMaterial = async (shapeGuess: { label: string; confidence: number } | null = null): Promise<{ material: string; packaging: string; condition: string | null } | null> => {
       try {
         const base64Image = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -579,8 +580,9 @@ export default function ScanPage() {
           }
           throw new Error(result.error || 'The AI could not guess the material.');
         }
+        if (result.condition) setMaterialCondition(result.condition);
         if (!result.material && !result.packaging) return null;
-        return { material: result.material || '', packaging: result.packaging || '' };
+        return { material: result.material || '', packaging: result.packaging || '', condition: result.condition || null };
       } catch (err) {
         console.error('Gemini guess error:', err);
         guessFailed = true;
@@ -783,6 +785,7 @@ export default function ScanPage() {
             ? { packaging_type: details.manual.packaging_type }
             : {}),
           hints: details.hints,
+          ...(materialCondition ? { material_condition: materialCondition } : {}),
         }),
       });
 
@@ -886,7 +889,7 @@ export default function ScanPage() {
     } finally {
       clearTimeout(timeoutId);
     }
-  }, [selectedFile, router, productName, packagingType, materialsText, ocrText]);
+  }, [selectedFile, router, productName, packagingType, materialsText, ocrText, materialCondition]);
 
   // One-tap manual recovery: confirm the details already on the
   // form and re-run without vision. The user can still edit the

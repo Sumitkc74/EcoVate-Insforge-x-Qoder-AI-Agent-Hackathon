@@ -52,7 +52,8 @@ import { acquireLock } from '@/lib/inflight-lock';
 import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
 import { withVerifyOutcome } from '@/lib/verify/outcome-store';
 import { duplicateLookupFilter, formatPhotoHashes, isDuplicatePhoto, parsePhotoHashes, resolvePhotoHashes } from '@/lib/verify/photo-hash';
-import { assessServerPhotoHash } from '@/lib/verify/server-photo-hash';
+import { assessServerPhotoHashAsync } from '@/lib/verify/server-photo-hash';
+import { verifyAwardFields, verifySaveError } from '@/lib/verify/verify-response';
 import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { diyPointsForScan } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
@@ -440,7 +441,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // before any attempt is claimed or AI runs): treating a DB
     // hiccup as "not a duplicate" would let the same photo earn
     // points again.
-    const serverHash = assessServerPhotoHash(new Uint8Array(bytes));
+    const serverHash = await assessServerPhotoHashAsync(new Uint8Array(bytes));
     const resolvedHashes = resolvePhotoHashes({
       serverDhash: serverHash.dhash,
       clientDhash: formData.get('photoHash'),
@@ -816,7 +817,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       }
       if (insertError) {
         saved = false;
-        saveError = 'Your project could not be saved to History. Please try again.';
+        saveError = verifySaveError(insertError);
         console.error('Failed to save action:', insertError);
       }
     } catch (dbErr) {
@@ -847,15 +848,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     if (saved) invalidateLeaderboardCache('points changed (verify)');
 
     return NextResponse.json({
-      success: true,
-      saved,
+      ...verifyAwardFields({ aiApproved: isApproved, saved, impactScore }),
       saveError,
       // `verified` is the project-match verdict (drives the
       // Pending/Not-verified wording); `approved` is the award
       // (match + code) and is what earns points.
       verified: verdict.projectMatch,
       confidence: verdict.projectMatchConfidence,
-      approved: isApproved,
       outcome: classification.outcome,
       inconclusive: classification.outcome === 'inconclusive',
       failureReason: classification.failureReason,
@@ -864,7 +863,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       codeSeen: verdict.codeSeen,
       feedback,
       verificationUnavailable,
-      impactScore,
+      impactScore: saved && isApproved ? impactScore : 0,
       // The points basis, so the result page shows the
       // factor-derived saving (range) instead of the AI idea's
       // estimate. Null range = no published factor covered the

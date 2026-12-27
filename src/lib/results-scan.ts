@@ -12,6 +12,7 @@
  * copy, and it contains nothing the holder does not already have.
  */
 import type { DIYIdea, ScanResult } from '@/lib/data/supabase';
+import { assessDisposal, parseMaterialConditionValue } from './disposal';
 
 export function isSavedScanId(scanId: string | null | undefined): boolean {
   return !!scanId && !scanId.startsWith('temp_');
@@ -28,6 +29,8 @@ interface StoredScanRow {
   carbon_footprint?: number | string | null;
   recyclability_score?: number | null;
   scan_source?: string | null;
+  material_condition?: string | null;
+  disposal_recommendation?: string | null;
 }
 
 interface StoredResearch {
@@ -70,6 +73,8 @@ export function scanResultFromStored(result: {
       percentage: m.percentage,
       carbon_intensity: m.carbon_intensity,
     })),
+    material_condition: parseMaterialConditionValue(scan.material_condition),
+    disposal: assessDisposal(Array.isArray(scan.materials) ? scan.materials[0] ?? null : null, parseMaterialConditionValue(scan.material_condition)),
     diy_ideas: Array.isArray(result.diyIdeas) ? result.diyIdeas : [],
   };
 }

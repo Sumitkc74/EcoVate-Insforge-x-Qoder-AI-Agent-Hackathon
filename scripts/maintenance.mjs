@@ -5,6 +5,7 @@
  *
  *   node scripts/maintenance.mjs            # plan only, no network
  *   node scripts/maintenance.mjs --check    # offline drift checks
+ *   node scripts/maintenance.mjs --alert-check # offline alert config (booleans only)
  *   node scripts/maintenance.mjs --report   # live counts, read-only
  *   node scripts/maintenance.mjs --apply    # live deletes (bounded)
  *
@@ -117,17 +118,65 @@ export function storageKeyFromUrl(url) {
   return null;
 }
 
+export const DRIFT_CHECKS = [
+  'scripts/verify-migrations.mjs',
+  'scripts/verify-migrations-0008-0014.mjs', // covers 0008-0015; filename predates 0015
+  'scripts/validate-db-config.mjs',
+];
+
+/** Threshold env names read by src/lib/alert-rules.ts. */
+export const ALERT_THRESHOLD_ENV = [
+  'ALERT_ROUTE_FAILURES', 'ALERT_GUEST_LIMIT_HITS',
+  'ALERT_PROVIDER_FAILURES', 'ALERT_LATENCY_MS',
+  'ALERT_LATENCY_COUNT', 'ALERT_RATE_LIMIT_FALLBACKS',
+  'ALERT_DB_FAILURES', 'ALERT_DELETION_FAILURES',
+];
+
+/**
+ * Offline alert-delivery config check: booleans and env NAMES
+ * only, never values (no email, key, or webhook URL is
+ * returned or printed). Mirrors deliver() in src/lib/alerts.ts:
+ * email needs BOTH ALERT_EMAIL and RESEND_API_KEY and takes
+ * precedence over the webhook; a half-set email pair silently
+ * falls through to the webhook (or nowhere) — exactly the
+ * misconfiguration this surfaces. Invalid thresholds are named
+ * because alert-rules.ts silently substitutes defaults for
+ * them, and a non-positive cost budget silently disables cost
+ * alerting instead of erroring.
+ */
+export function alertConfigStatus(env = process.env) {
+  const emailConfigured = Boolean(env.ALERT_EMAIL && env.RESEND_API_KEY);
+  const webhookConfigured = Boolean(env.ALERT_WEBHOOK_URL);
+  const invalidThresholds = ALERT_THRESHOLD_ENV.filter((name) => {
+    const v = env[name];
+    return v !== undefined && v !== '' &&
+      !(Number.isInteger(Number(v)) && Number(v) > 0);
+  });
+  const costRaw = env.ALERT_COST_USD_PER_HOUR;
+  const costAlerting = costRaw === undefined || costRaw === '' ? 'off'
+    : Number.isFinite(Number(costRaw)) && Number(costRaw) > 0 ? 'on' : 'invalid';
+  return {
+    emailConfigured,
+    webhookConfigured,
+    partialEmailConfig: Boolean(env.ALERT_EMAIL) !== Boolean(env.RESEND_API_KEY),
+    channel: emailConfigured ? 'email' : webhookConfigured ? 'webhook' : 'none',
+    invalidThresholds,
+    costAlerting,
+  };
+}
+
 export function parseArgs(argv) {
-  const modes = argv.filter((a) => ['--check', '--report', '--apply'].includes(a));
+  const modes = argv.filter((a) =>
+    ['--check', '--alert-check', '--report', '--apply'].includes(a));
   const unknown = argv.filter((a) =>
-    !['--check', '--report', '--apply', '--help', '-h'].includes(a) &&
+    !['--check', '--alert-check', '--report', '--apply', '--help', '-h'].includes(a) &&
     !a.startsWith('--limit='));
   let limit = 100;
   for (const a of argv) {
     if (a.startsWith('--limit=')) limit = Number(a.slice('--limit='.length));
   }
   if (unknown.length) return { error: `unknown argument(s): ${unknown.join(', ')}` };
-  if (modes.length > 1) return { error: 'pick one of --check, --report, --apply' };
+  if (modes.length > 1) return { error: 'pick one of --check, --alert-check, --report, --apply' };
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
     return { error: '--limit must be an integer 1-1000 (orphan deletes per run)' };
   }
@@ -142,18 +191,35 @@ function printPlan(limit) {
   }
   console.log(`- orphan images: unreferenced + owner gone + older than ${ORPHAN_GRACE_DAYS} days, max ${limit}/run`);
   console.log('- migration drift: node scripts/maintenance.mjs --check');
+  console.log('- alert config: node scripts/maintenance.mjs --alert-check (offline, booleans only)');
   console.log('Live counts: --report. Deletes: --apply. Both need the');
   console.log('explicit target env in this file\'s header; backup first.');
 }
 
+function runAlertCheck() {
+  const s = alertConfigStatus();
+  console.log('alert config check (offline: nothing sent, values never printed)');
+  console.log(`- email channel (ALERT_EMAIL + RESEND_API_KEY): ${s.emailConfigured ? 'configured' : 'not configured'}`);
+  console.log(`- webhook channel (ALERT_WEBHOOK_URL): ${s.webhookConfigured ? 'configured' : 'not configured'}`);
+  console.log(`- delivery channel used: ${s.channel}${s.channel === 'email' && s.webhookConfigured ? ' (email takes precedence; webhook is not also sent)' : ''}`);
+  if (s.partialEmailConfig) {
+    console.log('- WARNING: only one of ALERT_EMAIL / RESEND_API_KEY is set — email delivery is off until both are set');
+  }
+  console.log(`- cost alerting (ALERT_COST_USD_PER_HOUR): ${s.costAlerting}`);
+  if (s.invalidThresholds.length) {
+    console.log(`- WARNING: invalid threshold value(s), defaults silently used: ${s.invalidThresholds.join(', ')}`);
+  }
+  const ok = s.channel !== 'none' && !s.partialEmailConfig &&
+    s.invalidThresholds.length === 0 && s.costAlerting !== 'invalid';
+  console.log(ok
+    ? 'alert-check: a delivery channel is configured. This proves config shape only — send POST /api/alerts/test to prove delivery.'
+    : 'alert-check: FAILED — alerts would not deliver as configured (see above).');
+  return ok ? 0 : 1;
+}
+
 function runCheck(root) {
-  const checks = [
-    'scripts/verify-migrations.mjs',
-    'scripts/verify-migrations-0008-0014.mjs',
-    'scripts/validate-db-config.mjs',
-  ];
   let failed = 0;
-  for (const script of checks) {
+  for (const script of DRIFT_CHECKS) {
     const res = spawnSync(process.execPath, [path.join(root, script)], { stdio: 'inherit' });
     if (res.status !== 0) failed += 1;
   }
@@ -350,7 +416,7 @@ async function runLive(mode, limit) {
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
-    console.log('usage: node scripts/maintenance.mjs [--check | --report | --apply] [--limit=N]');
+    console.log('usage: node scripts/maintenance.mjs [--check | --alert-check | --report | --apply] [--limit=N]');
     return 0;
   }
   if (parsed.error) {
@@ -360,6 +426,7 @@ async function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   if (parsed.mode === 'plan') { printPlan(parsed.limit); return 0; }
   if (parsed.mode === 'check') return runCheck(root);
+  if (parsed.mode === 'alert-check') return runAlertCheck();
   return runLive(parsed.mode, parsed.limit);
 }
 

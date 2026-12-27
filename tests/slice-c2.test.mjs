@@ -144,13 +144,12 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
     alertThresholdsFromEnv({ ALERT_COST_USD_PER_HOUR: '0' }).costUsdPerHour === null);
 }
 
-// --- WebP verify: no declared decoder, fail-closed stands
+// --- WebP verify: sharp declared; corrupt WebP still fails closed
 {
   const pkg = JSON.parse(read('package.json'));
   const declared = { ...pkg.dependencies, ...pkg.devDependencies };
-  check('declared image decoders are jpeg-js + pngjs only',
-    Boolean(declared['jpeg-js']) && Boolean(declared.pngjs) &&
-    !Object.keys(declared).some((name) => /webp|sharp/.test(name)));
+  check('declared image decoders include sharp for server WebP',
+    Boolean(declared['jpeg-js']) && Boolean(declared.pngjs) && Boolean(declared.sharp));
   const { assessServerPhotoHash } = await import('../src/lib/verify/server-photo-hash.ts');
   // Minimal RIFF/WEBP header: enough for type detection.
   const webp = Buffer.concat([

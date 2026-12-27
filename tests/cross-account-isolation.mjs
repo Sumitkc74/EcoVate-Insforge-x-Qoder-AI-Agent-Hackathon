@@ -48,6 +48,19 @@
 // Tokens are only ever sent to allowlisted hosts, and token/key
 // values (and any emails returned) are never printed.
 //
+// Extra safety, all checked before any request: the production
+// app host and production Supabase host are refused even if
+// allowlisted, targets must be https (localhost excepted, so
+// tokens never cross the network in clear text), A and B tokens
+// must differ, requests time out after 30s and never follow
+// redirects (a redirect could carry credentials to a host that
+// was never allowlisted), and the B-deletes-A-scan attempt only
+// runs once A is confirmed to own the scan and B is confirmed
+// not to — if the fixtures point at B's own scan, the script
+// fails instead of deleting it. Dry-run prints these as
+// warnings (no network, still exits 0) so a misconfiguration is
+// visible before a live run.
+//
 // Setup: docs/staging-isolation.md.
 import { assertStagingTarget } from './staging-guard.mjs';
 
@@ -86,6 +99,61 @@ const missing = REQUIRED_ENV.filter((name) => !present(name));
 const rlsConfigured = present('ECOVATE_STAGING_SUPABASE_URL') && present('ECOVATE_STAGING_SUPABASE_ANON_KEY');
 const rlsPartial = present('ECOVATE_STAGING_SUPABASE_URL') !== present('ECOVATE_STAGING_SUPABASE_ANON_KEY');
 
+// Production is refused outright, allowlist or not (same rule as
+// scripts/concurrency-staging.mjs / validate-db-config.mjs).
+const PROD_HOSTS = new Set([
+  'ecovate.sumitkc74.com.np',
+  'bbjyzqowxnanwpplxogl.supabase.co', // production Supabase project
+]);
+const allowlist = (process.env.ECOVATE_STAGING_HOSTS || '')
+  .split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+
+/**
+ * Offline configuration checks (no network, no values printed —
+ * hostnames only, never a full URL: the photo URL carries a
+ * signature). Returns warning strings; in live mode any warning
+ * aborts before the first request.
+ */
+function preflightWarnings() {
+  const warnings = [];
+  const checkUrl = (name, { originOnly = false } = {}) => {
+    const value = process.env[name];
+    if (!value) return;
+    let url;
+    try { url = new URL(value); } catch {
+      warnings.push(`${name} is not a valid URL`);
+      return;
+    }
+    const host = url.hostname.toLowerCase();
+    if (PROD_HOSTS.has(host)) {
+      warnings.push(`${name} points at production host ${host} - refused even if allowlisted`);
+    }
+    const local = host === 'localhost' || host === '127.0.0.1';
+    if (url.protocol !== 'https:' && !local) {
+      warnings.push(`${name} is not https - tokens would cross the network in clear text`);
+    }
+    if (originOnly && (url.pathname !== '/' || url.search)) {
+      warnings.push(`${name} must be an origin only (https://<ref>.supabase.co, no path/query)`);
+    }
+    if (allowlist.length > 0 && !allowlist.includes(host)) {
+      warnings.push(`${name} host ${host} is not in ECOVATE_STAGING_HOSTS`);
+    }
+  };
+  checkUrl('ECOVATE_STAGING_URL');
+  checkUrl('ECOVATE_STAGING_SUPABASE_URL', { originOnly: true });
+  if (present('ECOVATE_PHOTO_URL') && !process.env.ECOVATE_PHOTO_URL.startsWith('/')) {
+    checkUrl('ECOVATE_PHOTO_URL');
+  }
+  if (present('ECOVATE_TOKEN_A') && process.env.ECOVATE_TOKEN_A === process.env.ECOVATE_TOKEN_B) {
+    warnings.push('ECOVATE_TOKEN_A and ECOVATE_TOKEN_B are identical - two different accounts are required');
+  }
+  if (rlsPartial) {
+    warnings.push('set both ECOVATE_STAGING_SUPABASE_URL and ECOVATE_STAGING_SUPABASE_ANON_KEY, or neither');
+  }
+  return warnings;
+}
+const warnings = preflightWarnings();
+
 function printPlan() {
   console.log('cross-account isolation plan (staging only, never production):');
   console.log('  1. History: A sees the seeded scan; B history/actions exclude it');
@@ -116,6 +184,9 @@ function printPlan() {
   for (const name of OPTIONAL_ENV) {
     console.log(`  ${present(name) ? 'present' : 'missing'}  ${name} (optional)`);
   }
+  for (const warning of warnings) {
+    console.log(`  warning - ${warning} (live mode would refuse before any request)`);
+  }
 }
 
 if (!live) {
@@ -131,6 +202,12 @@ if (missing.length > 0) {
   console.error(required
     ? 'ECOVATE_STAGING_REQUIRED=1 requires all fixtures; see docs/staging-isolation.md'
     : '--live requires all fixtures; see docs/staging-isolation.md');
+  process.exit(1);
+}
+
+if (warnings.length > 0) {
+  for (const warning of warnings) console.error(`FAIL - ${warning}`);
+  console.error('refusing to run live with this configuration; no requests were made');
   process.exit(1);
 }
 
@@ -156,8 +233,21 @@ function expect(name, cond) {
     console.log(`ok - ${name}`);
   }
 }
+// Every request: 30s timeout, redirects never followed (the
+// expected status must come from the allowlisted host itself,
+// and credentials must not be forwarded elsewhere). A network
+// error becomes status 0 so it is reported as a failed
+// assertion with a summary, not an unhandled stack trace.
+async function safeFetch(url, options = {}) {
+  try {
+    return await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30000), ...options });
+  } catch {
+    return null;
+  }
+}
 async function getJson(path, hdrs) {
-  const res = await fetch(`${base}${path}`, { headers: hdrs });
+  const res = await safeFetch(`${base}${path}`, { headers: hdrs });
+  if (!res) return { status: 0, body: {} };
   const body = await res.json().catch(() => ({}));
   return { status: res.status, body };
 }
@@ -216,7 +306,8 @@ if (rlsPartial) {
   // Anon means the anon key only: no user token anywhere.
   const restAsAnon = { apikey: anonKey, Authorization: `Bearer ${anonKey}` };
   async function restGet(path, hdrs) {
-    const res = await fetch(`${supabaseBase}/rest/v1${path}`, { headers: hdrs });
+    const res = await safeFetch(`${supabaseBase}/rest/v1${path}`, { headers: hdrs });
+    if (!res) return { status: 0, body: null };
     const body = await res.json().catch(() => null);
     return { status: res.status, body };
   }
@@ -244,6 +335,22 @@ if (rlsPartial) {
       && (!profileBId || scanRowsB.every((r) => r?.user_id === profileBId)),
   );
 
+  // Targeted lookups too: the list queries above are subject to
+  // PostgREST row limits, so ask for A's exact rows as B — RLS
+  // must hide those specific rows, not just keep them off page 1.
+  if (profileAId) {
+    const userAAsB = await restGet(`/users?select=id&id=eq.${encodeURIComponent(profileAId)}`, restAsB);
+    expect(
+      'RLS: B cannot fetch A users row by id',
+      userAAsB.status === 200 && Array.isArray(userAAsB.body) && userAAsB.body.length === 0,
+    );
+  }
+  const scanAsB = await restGet(`/scans?select=id&id=eq.${encodeURIComponent(scanId)}`, restAsB);
+  expect(
+    'RLS: B cannot fetch A scan by id',
+    scanAsB.status === 200 && Array.isArray(scanAsB.body) && scanAsB.body.length === 0,
+  );
+
   const emptyOr401 = ({ status, body }) =>
     status === 401 || (status === 200 && Array.isArray(body) && body.length === 0);
   const usersAnon = await restGet('/users?select=id,email', restAsAnon);
@@ -262,29 +369,43 @@ if (!photoUrl) {
 } else {
   assertStagingTarget(photoUrl, 'photo URL');
   if (process.env.ECOVATE_COOKIE_A) {
-    const owner = await fetch(photoUrl, { headers: headersA });
-    expect('photo opens for owner session', owner.status === 200);
+    const owner = await safeFetch(photoUrl, { headers: headersA });
+    expect('photo opens for owner session', owner?.status === 200);
   } else {
-    console.log('skip - photo opens for owner (set ECOVATE_COOKIE_A; image proxy is cookie-session based)');
+    // Without the owner check, a 404 below could also mean the
+    // signed URL simply expired — say so instead of implying
+    // the blocked result alone proves isolation.
+    console.log('skip - photo opens for owner (set ECOVATE_COOKIE_A; without it, a blocked 404 could also be an expired signature)');
   }
-  const other = await fetch(photoUrl, { headers: headersB });
-  expect('photo blocked for second account (404)', other.status === 404);
-  const anon = await fetch(photoUrl);
-  expect('photo blocked without a session (404)', anon.status === 404);
+  const other = await safeFetch(photoUrl, { headers: headersB });
+  expect('photo blocked for second account (404)', other?.status === 404);
+  const anon = await safeFetch(photoUrl);
+  expect('photo blocked without a session (404)', anon?.status === 404);
 }
 
 // --- Write isolation: B cannot delete A's scan, and it survives.
-const del = await fetch(`${base}/api/history`, {
-  method: 'DELETE',
-  headers: headersB,
-  body: JSON.stringify({ type: 'scan', id: scanId }),
-});
-expect('B deleting A scan is refused (404)', del.status === 404);
-const historyAfter = await getJson('/api/history?limit=50', headersA);
-expect(
-  'A scan survives B delete attempt',
-  idsOf(historyAfter.body.scans).includes(scanId),
-);
+// Only attempt the delete once ownership is established: if the
+// fixtures were mixed up and the scan is actually B's, an
+// unguarded attempt would really delete it.
+const ownershipEstablished = Boolean(scanA)
+  && !idsOf(historyB.body.scans).includes(scanId)
+  && Boolean(dashA.body.profile?.id)
+  && dashA.body.profile.id !== dashB.body.profile?.id;
+if (!ownershipEstablished) {
+  expect('delete attempt skipped: A ownership of seeded scan not established (fix fixtures first)', false);
+} else {
+  const del = await safeFetch(`${base}/api/history`, {
+    method: 'DELETE',
+    headers: headersB,
+    body: JSON.stringify({ type: 'scan', id: scanId }),
+  });
+  expect('B deleting A scan is refused (404)', del?.status === 404);
+  const historyAfter = await getJson('/api/history?limit=50', headersA);
+  expect(
+    'A scan survives B delete attempt',
+    idsOf(historyAfter.body.scans).includes(scanId),
+  );
+}
 
 console.log(`cross-account isolation done: ${ran} assertions, ${failures} failures`);
 if (failures > 0) process.exitCode = 1;

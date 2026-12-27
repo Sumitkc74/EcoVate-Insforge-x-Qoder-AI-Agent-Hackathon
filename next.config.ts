@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Output as standalone for server deployment
   output: 'standalone',
+  serverExternalPackages: ['sharp'],
 
   // Security headers. The CSP is a pragmatic baseline, not a strict
   // lockdown: Next.js needs 'unsafe-inline' for its scripts and the

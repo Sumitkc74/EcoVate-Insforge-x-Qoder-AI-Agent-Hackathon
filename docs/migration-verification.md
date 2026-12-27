@@ -1,4 +1,4 @@
-# Migration verification: 0008–0014
+# Migration verification: 0008–0015
 
 How to prove each repair/extension migration is actually in
 effect — offline (the files still contain what they must) and
@@ -11,7 +11,7 @@ with one protection quietly off.
 
 ```sh
 node scripts/verify-migrations.mjs            # numbering, copies, RLS, defined-before-use
-node scripts/verify-migrations-0008-0014.mjs  # per-migration objects + leaderboard drift
+node scripts/verify-migrations-0008-0014.mjs  # per-migration objects 0008-0015 + leaderboard drift (filename predates 0015)
 node scripts/validate-db-config.mjs           # tables/RLS/function grants across the sequence
 npx tsx tests/leaderboard-equivalence.test.mjs # TS fallback = SQL guard semantics
 ```
@@ -135,16 +135,56 @@ Expected: one row. Zero rows is a known state, not a mystery:
 0013 skips the index with a NOTICE when historical
 exact-duplicate awarded photos exist. Resolve them (see the
 0013 header), re-run 0013, and re-check; the app check and the
-0012/0013 trigger keep guarding meanwhile.
+trigger (0015 final form) keep guarding meanwhile.
+
+### 0015 — duplicate-photo trigger fails closed
+
+0012/0013 caught unexpected trigger errors, raised a
+warning, and let the point-awarding insert proceed
+unchecked. 0015 replaces the function so an unexpected
+error rejects the transaction as `serialization_failure`
+(retryable); a real duplicate still raises
+`unique_violation`. Detection itself is unchanged.
+
+```sql
+select p.proname,
+       p.prosrc like '%duplicate-photo check unavailable, retry%' as fail_closed_msg,
+       p.prosrc like '%serialization_failure%' as retryable_errcode,
+       p.prosrc ilike '%raise warning%' as warn_and_allow
+from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+  and p.proname = 'reject_duplicate_awarded_photo';
+
+select t.tgname, p.proname as trigger_function
+from pg_trigger t
+join pg_proc p on p.oid = t.tgfoid
+where t.tgname = 'user_actions_reject_duplicate_photo'
+  and not t.tgisinternal;
+```
+
+Expected: one function row with `fail_closed_msg = true`,
+`retryable_errcode = true`, `warn_and_allow = false`; one
+trigger row pointing at `reject_duplicate_awarded_photo`.
+There is no app-side probe for this (PostgREST cannot read
+function bodies, and the stale warn-and-allow form does not
+error on the happy path), so this query is the only proof
+0015 landed. Until it passes, an unexpected trigger error
+can still award points unchecked — the app-side duplicate
+check and 0013's exact-SHA index still guard, but the
+database backstop is the weaker 0013 form. Re-running 0015
+is safe (`CREATE OR REPLACE` + drop/recreate trigger) and
+does not touch existing rows.
 
 ## Order and replay
 
 - Fresh project: run `supabase/migrations/` in numeric order,
-  0001 → 0014, then the live queries above.
+  0001 → 0015, then the live queries above.
 - Existing project: run only the files not yet run, in order.
   0014 must come after 0011 (it replaces the same functions);
-  0013 after 0012.
-- Re-running any of 0008–0014 is safe by design
+  0013 after 0012; 0015 after 0013 (it replaces the same
+  trigger function — running 0013 after 0015 would restore
+  the warn-and-allow form).
+- Re-running any of 0008–0015 is safe by design
   (`CREATE OR REPLACE` / `IF NOT EXISTS` throughout).
 - After any edit to `docs/leaderboard.sql`, the same bodies
   must land in 0003 and a new repair migration;
@@ -157,6 +197,12 @@ exact-duplicate awarded photos exist. Resolve them (see the
   prove the partition key, not full semantic equivalence. The
   semantics are pinned offline by
   `tests/leaderboard-equivalence.test.mjs`.
+- The 0015 check is likewise substring-level: it proves the
+  fail-closed message/errcode are present and no
+  `RAISE WARNING` remains, not that every error path raises.
+  Behaviour is pinned offline by the 0015 assertions in
+  `tests/items-6-7-11.test.mjs` and
+  `tests/review17-ops.test.mjs`.
 - Grants are checked for `anon` vs `service_role`; the
   `authenticated` role is revoked in the same statements and
   covered offline by `validate-db-config.mjs`.

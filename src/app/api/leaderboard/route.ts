@@ -77,6 +77,27 @@ interface BoardMember { id: string; name: string; avatar: string | null }
  * recorded until it exists); any other error throws, so the
  * board fails closed instead of serving unverified.
  */
+
+/** Targeted opt-out lookup: only rows matching board ids/emails. */
+async function targetedOptedOut(ids: string[], emails: string[]) {
+  const cleanEmails=[...new Set(emails.map(e=>e.trim().toLowerCase()).filter(Boolean))];
+  const queries: PromiseLike<{data:unknown;error:{message:string}|null}>[]=[];
+  if(ids.length) queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true).in('id',ids) as never);
+  if(cleanEmails.length && cleanEmails.every(e=>!/[,()"%_\\]/.test(e))) {
+    queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true)
+      .or(cleanEmails.map(e=>`email.ilike.${e}`).join(',')) as never);
+  } else if(cleanEmails.length) {
+    // Unsafe characters for PostgREST or-filter: exact match fallback.
+    queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true).in('email',cleanEmails) as never);
+  }
+  const results=await Promise.all(queries);
+  const err=results.find(r=>r.error)?.error;
+  if(err) return {data:null,error:err};
+  const rows=new Map<string,{id:string;email:string|null}>();
+  for(const r of results) for(const row of (r.data as {id:string;email:string|null}[]|null)??[]) rows.set(row.id,row);
+  return {data:[...rows.values()],error:null};
+}
+
 async function cachedBoardStillCurrent(cached: CachedBoard): Promise<boolean> {
   const members = cached.body.leaderboard as BoardMember[];
   if (members.length === 0) return true;
@@ -85,11 +106,7 @@ async function cachedBoardStillCurrent(cached: CachedBoard): Promise<boolean> {
     serverDb.from('users')
       .select('id, name, avatar, leaderboard_opt_out')
       .in('id', ids),
-    fetchAllRows<{ id: string; email: string | null }>((from, to) =>
-      serverDb.from('users').select('id, email')
-        .eq('leaderboard_opt_out', true).order('id').range(from, to))
-      .then((data) => ({ data, error: null }))
-      .catch((error) => ({ data: null, error })),
+    targetedOptedOut(ids, cached.memberEmails),
   ]);
   let identityRows = identity.data as
     { id: string; name: string | null; avatar: string | null; leaderboard_opt_out?: boolean }[] | null;
@@ -258,11 +275,10 @@ export async function GET(request: NextRequest) {
     if (rankedUsers.length > 0) {
       // Paginated: an unbounded select is row-capped by
       // PostgREST, which could silently drop opted-out users.
-      const optedOutResult = await fetchAllRows<{ id: string; email: string | null }>(
-        (from, to) => serverDb.from('users').select('id, email')
-          .eq('leaderboard_opt_out', true).order('id').range(from, to),
-      ).then((data) => ({ data, error: null as { message: string } | null }))
-        .catch((error) => ({ data: null, error }));
+      const optedOutResult = await targetedOptedOut(
+        rankedUsers.map(u=>u.id),
+        rankedUsers.map(u=>u.email||''),
+      );
       const { data: optedOut, error: optOutError } = optedOutResult;
       if (optOutError) {
         if (!isMissingObjectError(optOutError)) throw optOutError;

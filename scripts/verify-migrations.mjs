@@ -164,7 +164,7 @@ for (const [table, cols] of Object.entries(REQUIRED)) {
   }
 }
 
-// Duplicate-photo guard objects (0012/0013): the exact-SHA
+// Duplicate-photo guard objects (0012/0013/0015): the exact-SHA
 // unique index and the band-narrowed trigger must stay in the
 // sequence — PostgREST cannot probe indexes/triggers, so this
 // offline check plus the pg_indexes query in 0013 are the guard.
@@ -176,6 +176,10 @@ for (const [table, cols] of Object.entries(REQUIRED)) {
     'user_actions_reject_duplicate_photo',
     'pg_advisory_xact_lock',
     'verify_photo_dhash_band6 = substr(candidate_dhash, 15, 2)',
+    // 0015 fail-closed: unexpected trigger errors reject the
+    // award (retryable) instead of warning and allowing it.
+    'duplicate-photo check unavailable, retry',
+    "ERRCODE = 'serialization_failure'",
   ]) {
     if (!allSql.includes(needle)) fail(`duplicate-photo guard missing from migrations: ${needle}`);
   }

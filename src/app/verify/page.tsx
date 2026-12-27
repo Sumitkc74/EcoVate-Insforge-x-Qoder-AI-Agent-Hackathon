@@ -146,6 +146,9 @@ function VerifyContent() {
     feedback: string;
     impactScore: number;
     approved?: boolean;
+    aiApproved?: boolean;
+    pointsAwarded?: number;
+    awardStatus?: string;
     codeOk?: boolean;
     codeSeen?: string | null;
     feedbackOnly?: boolean;
@@ -712,9 +715,9 @@ function VerifyContent() {
             </>
           )}
 
-          {result.saved === false && result.approved && (
+          {result.saved === false && result.aiApproved && (
             <p className="text-sm text-red-600 mb-6">
-              Your project was verified but was not saved to History{result.saveError ? `: ${result.saveError}` : '.'} The database needs a one-time fix before verified projects can save, so please submit again after that fix.
+              Your photo was approved but no points were awarded because it was not saved to History{result.saveError ? `: ${result.saveError}` : '.'} The database needs a one-time fix before verified projects can save, so please submit again after that fix.
             </p>
           )}
 

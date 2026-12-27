@@ -9,7 +9,8 @@ owner-run chore with the in-app sweeps as the daily backstop.
 
 | When | What |
 | --- | --- |
-| Every deploy | `node scripts/maintenance.mjs --check` (offline drift) |
+| Every deploy | `node scripts/maintenance.mjs --check` (offline drift) and `--alert-check` (offline alert config) |
+| After changing any `ALERT_*` / `RESEND_API_KEY` env | `--alert-check`, then `POST /api/alerts/test` to prove delivery |
 | Monthly | `--report`, read the counts, then `--apply` if they look sane |
 | After a big delete/restore | `--report` (orphan backlog check) |
 
@@ -26,7 +27,21 @@ which nothing in the app prunes.
 ```sh
 node scripts/maintenance.mjs           # plan only, no network
 node scripts/maintenance.mjs --check   # offline migration drift
+node scripts/maintenance.mjs --alert-check # offline alert config, booleans only
 ```
+
+`--alert-check` sends nothing and never prints a value (no
+email, key, or webhook URL): it reports whether the email
+pair (`ALERT_EMAIL` + `RESEND_API_KEY`) and/or
+`ALERT_WEBHOOK_URL` are set, which channel delivery would
+actually use (email takes precedence — the webhook is not
+also sent), a half-set email pair (which silently disables
+email), threshold env vars whose invalid values would
+silently fall back to defaults, and whether cost alerting
+is on/off/invalid. It exits non-zero when alerts would not
+deliver as configured. It proves config shape only, in the
+environment it runs in — run it where the env is set, and
+use `POST /api/alerts/test` to prove end-to-end delivery.
 
 Live modes need the target named explicitly, so a copied
 command cannot silently point at the wrong project. The
@@ -86,8 +101,10 @@ Three layers, cheapest first:
 1. **Offline, every deploy** — `maintenance.mjs --check` runs
    `verify-migrations.mjs` (numbering, byte-identical copies,
    RLS coverage, defined-before-use),
-   `verify-migrations-0008-0014.mjs` (repair migrations still
-   contain their objects; final leaderboard bodies match
+   `verify-migrations-0008-0014.mjs` (repair migrations
+   0008–0015 still contain their objects, incl. 0015's
+   fail-closed trigger with no `RAISE WARNING`; filename
+   predates 0015; final leaderboard bodies match
    `docs/leaderboard.sql`), and `validate-db-config.mjs`
    (tables/RLS/grants across the sequence).
 2. **Live probes, continuous** — owner-only `GET /api/metrics`
@@ -97,11 +114,14 @@ Three layers, cheapest first:
    owner daily. Function bodies cannot be probed this way.
 3. **Live SQL, after running a migration** — the read-only
    queries in `docs/migration-verification.md`, including the
-   `prosrc` partition checks for 0008/0014 that no probe can
-   see. A stale leaderboard function does not error, so this
-   is the only proof it landed.
+   `prosrc` checks for 0008/0014 (partition keys) and 0015
+   (fail-closed, no warn-and-allow) that no probe can see.
+   A stale leaderboard function does not error, and neither
+   does the pre-0015 trigger on the happy path, so this is
+   the only proof either landed.
 
 Drift found by layer 1 is fixed in the repo (edit both copies
 or neither). Drift found by layers 2–3 is fixed by running
 the named migration file in the Supabase SQL editor — all of
-0008–0014 are safe to re-run.
+0008–0015 are safe to re-run (0015 after 0013; re-running
+0013 afterwards would restore the warn-and-allow trigger).

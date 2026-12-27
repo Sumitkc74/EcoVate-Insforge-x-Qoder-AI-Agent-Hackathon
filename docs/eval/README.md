@@ -1,0 +1,38 @@
+# Evaluation docs
+
+How EcoVate's AI claims are measured, gated and reproduced.
+Status words matter here: **measured** (a run exists, in
+`eval/RESULTS.md`), **proposed** (written down, not owner-approved,
+not enforced), **protocol only** (no data collected yet). Nothing
+in this folder turns a protocol into a result.
+
+| Doc | Covers | Status |
+| --- | --- | --- |
+| [artifacts-manifest.md](artifacts-manifest.md) | Hashes/counts identifying fixtures + predictions without committing them | Tooling live: `scripts/eval-manifest.mjs`, `eval/artifacts-manifest.json` |
+| [acceptance-thresholds.md](acceptance-thresholds.md) | Shipped lib constants (mirror) + proposed pass/fail gates | Constants measured from `src/lib` 2026-12-26; gates **proposed, not owner-approved** |
+| [household-smartphone-protocol.md](household-smartphone-protocol.md) | Real phone-photo dataset: quotas, labelling, splits, gates | **Protocol only — dataset does not exist** |
+| [weights-validation-protocol.md](weights-validation-protocol.md) | Measuring assumed packaging weights | **Protocol only — no measured weights exist** |
+
+Existing docs this builds on (not duplicated here):
+`eval/RESULTS.md` (published TrashNet numbers),
+`docs/benchmark-reproducibility.md` (run-record rules),
+`docs/household-waste-dataset-plan.md`,
+`docs/weights-validation.md`,
+`docs/verify-real-photo-protocol.md` (verification FAR/FRR).
+
+Machine-readable companions: `eval/thresholds.mjs` (constants +
+proposed gates + Wilson helper), `eval/artifacts-manifest.json`
+(generated; regenerate, never hand-edit).
+
+Rules that apply to every number quoted from these docs:
+
+1. State n, dataset + seed/split, provider/model, date and commit
+   (or state that the commit was not recorded — true for all runs
+   in `eval/RESULTS.md` today).
+2. Accuracy, availability and latency separately, never blended.
+   Empty/unknown is an abstention, never rewritten to "trash".
+3. Predictions, fixtures and images stay gitignored. Commit hashes
+   and counts (`eval/artifacts-manifest.json`), never the rows.
+4. Synthetic data (`eval/verify/`) never sets or justifies a
+   threshold. Proposed gates never read as release verdicts until
+   the owner adopts them.

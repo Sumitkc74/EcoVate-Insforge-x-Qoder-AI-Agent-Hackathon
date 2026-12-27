@@ -159,7 +159,7 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
   const soaked = assessDisposal('cardboard', 'contaminated');
   check('contaminated cardboard: physical cardboard, disposal trash',
     soaked.physical_material === 'cardboard' && soaked.recyclable === false
-    && soaked.disposal_recommendation === 'trash');
+    && soaked.disposal_recommendation === 'compost_or_general_waste');
   check('clean glass recycles, unknown stays unknown',
     assessDisposal('glass','clean').disposal_recommendation === 'recycle'
     && assessDisposal(null,null).recyclable === null);

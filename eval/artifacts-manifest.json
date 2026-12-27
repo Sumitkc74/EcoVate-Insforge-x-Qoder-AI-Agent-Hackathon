@@ -1,0 +1,382 @@
+{
+  "schema": "ecovate-eval-artifacts-manifest/v1",
+  "purpose": "Identify eval artifacts by hash and count. Contains no prediction rows, no fixture rows and no images; predictions/fixtures stay gitignored.",
+  "regenerate": "node scripts/eval-manifest.mjs",
+  "check": "node scripts/eval-manifest.mjs --check",
+  "repository": {
+    "head_at_generation": "abcfdd8860a80072a8c7a32766cfb25e7b55c469",
+    "results_last_commit": "abcfdd8860a80072a8c7a32766cfb25e7b55c469",
+    "results_last_commit_subject": "Review fixes: CI fixtures, fail-closed trigger, opt-out pagination, disposal fields"
+  },
+  "results_doc": {
+    "path": "eval/RESULTS.md",
+    "models_mentioned": [
+      "gemini-3.5-flash-lite",
+      "qwen/qwen3.8-27b"
+    ],
+    "datasets_mentioned": [
+      "trashnet"
+    ],
+    "sample_seeds_mentioned": [
+      20261225,
+      42
+    ],
+    "fixture_files_mentioned": [
+      "fixtures-trashnet-heldout.jsonl",
+      "fixtures-trashnet.jsonl"
+    ],
+    "prediction_files_mentioned": [
+      "predictions-gemini-300.jsonl",
+      "predictions-gemini-heldout.jsonl",
+      "predictions-gemini.jsonl",
+      "predictions-groq-300.jsonl",
+      "predictions-groq.jsonl"
+    ],
+    "commit_ids_mentioned": [],
+    "commit_note": "eval/RESULTS.md records no deployed-code commit id for any run. repository.results_last_commit below is only the last commit that touched the results doc; it does not identify the prompt that ran. Future runs must record the deployed commit (docs/eval/artifacts-manifest.md)."
+  },
+  "fixture_overlap_dev_vs_heldout_ids": 0,
+  "runs": [
+    {
+      "run": "Gemini held-out 300 (fixed prompt)",
+      "date": "2026-12-25",
+      "model": "gemini-3.5-flash-lite",
+      "dataset": "trashnet",
+      "sample_seed": 20261225,
+      "attempted_in_results": 300,
+      "fixtures": "eval/fixtures-trashnet-heldout.jsonl",
+      "predictions": "eval/predictions-gemini-heldout.jsonl",
+      "fixtures_present": true,
+      "fixtures_rows": 300,
+      "fixtures_sha256": "065eff4f05e4ea560648ba114a0bf5d8bb647db3ce63f9d909c9cab90336901d",
+      "predictions_present": true,
+      "predictions_rows_local": 300,
+      "predictions_sha256": "78d97827e5dbb242cb360e8e96693251c66d0beee03ef221703236540f11da42",
+      "predictions_rows_match_results": true,
+      "deployed_commit": null
+    },
+    {
+      "run": "Gemini 300 (development sample, old prompt)",
+      "date": "2026-12-24/25",
+      "model": "gemini-3.5-flash-lite",
+      "dataset": "trashnet",
+      "sample_seed": 42,
+      "attempted_in_results": 300,
+      "fixtures": "eval/fixtures-trashnet.jsonl",
+      "predictions": "eval/predictions-gemini-300.jsonl",
+      "fixtures_present": true,
+      "fixtures_rows": 300,
+      "fixtures_sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
+      "predictions_present": true,
+      "predictions_rows_local": 300,
+      "predictions_sha256": "35ea8e29ca6496d3d7c75af55caa019a1a7149b00ae3dd1db3f03536c8856238",
+      "predictions_rows_match_results": true,
+      "deployed_commit": null
+    },
+    {
+      "run": "Groq 300 (partial, do not quote as final)",
+      "date": "2026-12-25",
+      "model": "qwen/qwen3.8-27b",
+      "dataset": "trashnet",
+      "sample_seed": 42,
+      "attempted_in_results": 57,
+      "fixtures": "eval/fixtures-trashnet.jsonl",
+      "predictions": "eval/predictions-groq-300.jsonl",
+      "fixtures_present": true,
+      "fixtures_rows": 300,
+      "fixtures_sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
+      "predictions_present": true,
+      "predictions_rows_local": 120,
+      "predictions_sha256": "b3a670d1fec3540913e8a794ab5c4db64890bb8819d6fe61762a26a3090aecc7",
+      "predictions_rows_match_results": false,
+      "deployed_commit": null
+    },
+    {
+      "run": "Gemini smoke 20 (superseded)",
+      "date": "2026-12-24",
+      "model": "gemini-3.5-flash-lite",
+      "dataset": "trashnet",
+      "sample_seed": 42,
+      "attempted_in_results": 20,
+      "fixtures": "eval/fixtures-trashnet.jsonl",
+      "predictions": "eval/predictions-gemini.jsonl",
+      "fixtures_present": true,
+      "fixtures_rows": 300,
+      "fixtures_sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
+      "predictions_present": true,
+      "predictions_rows_local": 20,
+      "predictions_sha256": "ad820dcce30e79d0e2b6ac2ca9070e170610ee34947978698b127a9bddf60e5a",
+      "predictions_rows_match_results": true,
+      "deployed_commit": null
+    },
+    {
+      "run": "Groq smoke 20 (reliability only)",
+      "date": "2026-12-24",
+      "model": "qwen/qwen3.8-27b",
+      "dataset": "trashnet",
+      "sample_seed": 42,
+      "attempted_in_results": 20,
+      "fixtures": "eval/fixtures-trashnet.jsonl",
+      "predictions": "eval/predictions-groq.jsonl",
+      "fixtures_present": true,
+      "fixtures_rows": 300,
+      "fixtures_sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
+      "predictions_present": true,
+      "predictions_rows_local": 20,
+      "predictions_sha256": "6a13719f37562444ed02e9182486d4af63f30698a39dd448c1e2806cc6debd2c",
+      "predictions_rows_match_results": true,
+      "deployed_commit": null
+    }
+  ],
+  "files": [
+    {
+      "path": "eval/README.md",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 7794,
+      "sha256": "698f72347ad563b6e2f1d316c6f5b98b9b4cd01d3421ca528c0911ffdcc2fcd6"
+    },
+    {
+      "path": "eval/RESULTS.md",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 15799,
+      "sha256": "71d2ab5bb5487fc538f24d18028edc6ac02fb348cfbe7bae9ad2a7d491dd1d62"
+    },
+    {
+      "path": "eval/coarse.mjs",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 2589,
+      "sha256": "0674ea2f7f51b322dfc3c055fbef123722399d3ce936aff17ac0b8d823c8d858"
+    },
+    {
+      "path": "eval/fixtures-trashnet-heldout.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 159098,
+      "sha256": "065eff4f05e4ea560648ba114a0bf5d8bb647db3ce63f9d909c9cab90336901d",
+      "jsonl": {
+        "rows": 300,
+        "unparseable_rows": 0,
+        "unique_ids": 300,
+        "duplicate_id_rows": 0,
+        "coarse_class_counts": {
+          "cardboard": 50,
+          "glass": 50,
+          "metal": 50,
+          "paper": 50,
+          "plastic": 50,
+          "trash": 50
+        },
+        "sample_seeds": {
+          "20261225": 300
+        },
+        "dataset_counts": {
+          "trashnet": 300
+        }
+      }
+    },
+    {
+      "path": "eval/fixtures-trashnet.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 156998,
+      "sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
+      "jsonl": {
+        "rows": 300,
+        "unparseable_rows": 0,
+        "unique_ids": 300,
+        "duplicate_id_rows": 0,
+        "coarse_class_counts": {
+          "cardboard": 50,
+          "glass": 50,
+          "metal": 50,
+          "paper": 50,
+          "plastic": 50,
+          "trash": 50
+        },
+        "sample_seeds": {
+          "42": 300
+        },
+        "dataset_counts": {
+          "trashnet": 300
+        }
+      }
+    },
+    {
+      "path": "eval/fixtures.jsonl",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 125,
+      "sha256": "7223b0437a49c492619f335463c2ae739b28dacb355ddb98fd28b13b45e24469",
+      "jsonl": {
+        "rows": 1,
+        "unparseable_rows": 0,
+        "unique_ids": 1,
+        "duplicate_id_rows": 0
+      }
+    },
+    {
+      "path": "eval/predictions-gemini-300.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 49382,
+      "sha256": "35ea8e29ca6496d3d7c75af55caa019a1a7149b00ae3dd1db3f03536c8856238",
+      "jsonl": {
+        "rows": 300,
+        "unparseable_rows": 0,
+        "unique_ids": 300,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "gemini/(none)": 4,
+          "gemini/gemini-3.5-flash-lite": 296
+        },
+        "error_rows": 4,
+        "empty_materials_rows": 17
+      }
+    },
+    {
+      "path": "eval/predictions-gemini-heldout.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 49147,
+      "sha256": "78d97827e5dbb242cb360e8e96693251c66d0beee03ef221703236540f11da42",
+      "jsonl": {
+        "rows": 300,
+        "unparseable_rows": 0,
+        "unique_ids": 300,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "gemini/gemini-3.5-flash-lite": 300
+        },
+        "error_rows": 0,
+        "empty_materials_rows": 9
+      }
+    },
+    {
+      "path": "eval/predictions-gemini.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 3270,
+      "sha256": "ad820dcce30e79d0e2b6ac2ca9070e170610ee34947978698b127a9bddf60e5a",
+      "jsonl": {
+        "rows": 20,
+        "unparseable_rows": 0,
+        "unique_ids": 20,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "gemini/gemini-3.5-flash-lite": 20
+        },
+        "error_rows": 0,
+        "empty_materials_rows": 1
+      }
+    },
+    {
+      "path": "eval/predictions-groq-300.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 18551,
+      "sha256": "b3a670d1fec3540913e8a794ab5c4db64890bb8819d6fe61762a26a3090aecc7",
+      "jsonl": {
+        "rows": 120,
+        "unparseable_rows": 0,
+        "unique_ids": 120,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "groq/(none)": 24,
+          "groq/qwen/qwen3.8-27b": 96
+        },
+        "error_rows": 24,
+        "empty_materials_rows": 30
+      }
+    },
+    {
+      "path": "eval/predictions-groq.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 3014,
+      "sha256": "6a13719f37562444ed02e9182486d4af63f30698a39dd448c1e2806cc6debd2c",
+      "jsonl": {
+        "rows": 20,
+        "unparseable_rows": 0,
+        "unique_ids": 20,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "groq/(none)": 17,
+          "groq/qwen/qwen3.8-27b": 3
+        },
+        "error_rows": 17,
+        "empty_materials_rows": 17
+      }
+    },
+    {
+      "path": "eval/score.mjs",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 13876,
+      "sha256": "5bcb45882a9c7f35791b1a08222a35a3d07a452ccd658b4a4ff126bcfe112fe6"
+    },
+    {
+      "path": "eval/thresholds.mjs",
+      "tracked_by_git": false,
+      "gitignored": false,
+      "present": true,
+      "bytes": 5273,
+      "sha256": "f1b941ef9e8b654be35343e6ba31c4e35b26604a0cea935fa5441e634cdc57e3"
+    },
+    {
+      "path": "eval/trashnet-manifest.json",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 1075,
+      "sha256": "3f9cb34cd44171f6d8e0c1b9e2533befd51900d22b19bdfded9a698a1259002c"
+    },
+    {
+      "path": "eval/verify/README.md",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 9301,
+      "sha256": "9322e5b8905a37df0d049fdbd734c84bf33423671e0bb1a17ee878b669c862d3"
+    },
+    {
+      "path": "eval/verify/synthetic-cases.jsonl",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 179843,
+      "sha256": "b0031c6c5f560174497b9f1f212963eb1291d5b92f66de97b0f9518902b8154b",
+      "jsonl": {
+        "rows": 600,
+        "unparseable_rows": 0,
+        "unique_ids": 600,
+        "duplicate_id_rows": 0
+      }
+    },
+    {
+      "path": "scripts/eval-manifest.mjs",
+      "tracked_by_git": false,
+      "gitignored": false,
+      "present": true,
+      "bytes": 11610,
+      "sha256": "ee9c41fb0cf918c7dcd1309ebfb97f2152965469c1b8ca5e2aad6e03ee99a4e1"
+    }
+  ],
+  "warnings": [
+    "Groq 300 (partial, do not quote as final): eval/RESULTS.md reports 57 attempted rows but eval/predictions-groq-300.jsonl now has 120 rows. The published numbers do not describe the current file; re-score and update RESULTS.md before quoting either."
+  ]
+}

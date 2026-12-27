@@ -267,3 +267,19 @@ export function webpHeaderInfo(bytes: Uint8Array): WebpHeaderInfo | null {
   }
   return null;
 }
+
+/** Async assessment: declared sharp decodes WebP server-side. */
+export async function assessServerPhotoHashAsync(bytes: Uint8Array): Promise<ServerPhotoHashAssessment> {
+  const sync = assessServerPhotoHash(bytes);
+  if (sync.dhash || sync.imageType !== 'image/webp') return sync;
+  const info = webpHeaderInfo(bytes);
+  if (!info || info.animated || !info.width || !info.height || info.width * info.height > MAX_PIXELS) return sync;
+  try {
+    const sharp = (await import('sharp')).default;
+    const { data, info: out } = await sharp(Buffer.from(bytes), { limitInputPixels: MAX_PIXELS, animated: false })
+      .rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    if (out.channels !== 4 || data.length < out.width * out.height * 4) return sync;
+    const dhash = dhashFromGrayscale(grayscaleGrid9x8({ data: new Uint8Array(data), width: out.width, height: out.height }, null));
+    return { dhash, imageType: 'image/webp', nearDuplicateCheck: 'available', unavailableReason: null, webp: info };
+  } catch { return sync; }
+}

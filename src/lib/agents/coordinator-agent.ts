@@ -13,6 +13,8 @@ import { runVisionAgent } from './vision-agent';
 import { runResearchAgent } from './research-agent';
 import { downgradeLowConfidenceVision, mergeVisionWithHints, selectVisionHints, withPackagingBodyMaterial, type VisionHints } from '../vision/vision-merge';
 import type { ScanResult } from '../data/supabase';
+import { assessDisposal } from '../disposal';
+import type { MaterialCondition } from '../vision/material-prompt';
 
 export interface CoordinatorResult {
   success: boolean;
@@ -31,6 +33,7 @@ export interface ManualScanInput {
   // Automatic readings (OCR/shape/material guess). Hints only:
   // they never skip vision and never override an unsure read.
   hints?: VisionHints;
+  material_condition?: MaterialCondition | null;
 }
 
 // The coordinator's real stages, reported to the caller as they
@@ -172,6 +175,7 @@ export async function runCoordinatorAgent(
           selectedHints,
         );
         partialData.scan_source = 'ai_vision';
+        partialData.material_condition = visionResult.condition ?? manual?.material_condition ?? null;
         partialData.product_name = merged.product_name;
         partialData.detected_materials = merged.detected_materials;
         partialData.label_text = merged.label_text;
@@ -187,6 +191,7 @@ export async function runCoordinatorAgent(
     // score it would compute from that default is dropped and
     // the results page says the score is unknown — except a
     // carton, whose 60 comes from the packaging type.
+    partialData.material_condition = partialData.material_condition ?? manual?.material_condition ?? null;
     partialData.material_unknown =
       materialUnknown ||
       (partialData.detected_materials?.length === 1 &&
@@ -221,6 +226,8 @@ export async function runCoordinatorAgent(
       }));
     }
 
+    partialData.disposal = assessDisposal(partialData.detected_materials?.[0] ?? null, partialData.material_condition ?? null);
+    if (partialData.disposal.recyclable === false) partialData.recyclability_score = 0;
     // No DIY ideas here by design: they load separately on the
     // results page via /api/diy-ideas, so this scan succeeds with
     // identification + research even when idea generation is down.

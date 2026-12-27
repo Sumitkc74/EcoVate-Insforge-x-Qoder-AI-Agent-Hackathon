@@ -15,6 +15,7 @@ export interface VisionResult {
   label_text: string;
   packaging_type: string;
   confidence: number;
+  condition?: import('../vision/material-prompt').MaterialCondition | null;
 }
 
 export async function runVisionAgent(imageBase64: string, deadlineMs?: number): Promise<{ result: VisionResult | null; error: Error | null }> {

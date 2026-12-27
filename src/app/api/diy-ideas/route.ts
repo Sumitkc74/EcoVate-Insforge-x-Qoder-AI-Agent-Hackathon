@@ -589,7 +589,7 @@ async function getDiyIdeas(
     ];
     const diyStartedAt = Date.now();
     diyLatestStart.set(scanId, diyStartedAt);
-    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles);
+    const { ideas, error } = await runDIYAgent(packagingType, scan.materials || [], Date.now() + 50000, constraints, avoidTitles, scan.material_condition ?? null);
     recordAiMetric('diy', error ? 'error' : 'ok', {
       latencyMs: Date.now() - diyStartedAt, ideas: ideas?.length ?? 0, cacheHit: false,
     });

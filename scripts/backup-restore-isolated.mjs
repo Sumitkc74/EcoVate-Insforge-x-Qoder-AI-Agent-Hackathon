@@ -4,6 +4,13 @@
  *
  *   node scripts/backup-restore-isolated.mjs [backup.json]
  *   node scripts/backup-restore-isolated.mjs backup.json --out plan.json
+ *   node scripts/backup-restore-isolated.mjs --out=plan.json backup.json
+ *
+ * Argument parsing is strict on purpose: an unknown flag, a
+ * missing --out value, two input files, or --out pointing at the
+ * input file itself all refuse (exit 2) instead of silently
+ * validating the built-in sample or overwriting the backup with
+ * the plan. Procedure: docs/backup-restore.md.
  *
  * Restores a decrypted /api/backup export into a throwaway
  * in-memory database (fresh Maps, parents first) and reports
@@ -35,7 +42,7 @@
  * duplicate completion) exercises the quarantine path.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RESTORE_ORDER, validateBackup } from './backup-restore-test.mjs';
@@ -70,7 +77,19 @@ export const ISOLATED_SAMPLE = {
  * backup is restorable once the owner decides on those rows.
  */
 export function simulateIsolatedRestore(backup) {
-  const { failures, photos } = validateBackup(backup);
+  const { failures } = validateBackup(backup);
+  // Photo manifest from the rows: scan/action storage_key plus
+  // user avatar_storage_key (validateBackup counts only the
+  // first two). These keys are what must be present as entries
+  // in the /api/backup/photos ZIP (its manifest.json lists every
+  // archived key, including orphans no row references, so the
+  // ZIP may legitimately hold more keys than this list).
+  const photoKeys = [...new Set([
+    ...(backup?.tables?.scans ?? []).map((r) => r?.storage_key),
+    ...(backup?.tables?.user_actions ?? []).map((r) => r?.storage_key),
+    ...(backup?.tables?.users ?? []).map((r) => r?.avatar_storage_key),
+  ].filter((k) => typeof k === 'string' && k.length > 0))].sort();
+  const photos = photoKeys.length;
   const tables = backup?.tables ?? {};
   const db = Object.fromEntries(RESTORE_ORDER.map((t) => [t, new Map()]));
   const quarantined = [];
@@ -123,16 +142,63 @@ export function simulateIsolatedRestore(backup) {
     }
   }
   const inserted = Object.fromEntries(RESTORE_ORDER.map((t) => [t, db[t].size]));
-  return { failures, inserted, quarantined, scores, drift, photos };
+  return { failures, inserted, quarantined, scores, drift, photos, photoKeys };
+}
+
+/**
+ * Strict CLI parsing. Returns { file, outPath } (either may be
+ * null); throws an Error with a usage message on anything
+ * ambiguous. Exported for offline tests.
+ *
+ * Regression this guards: the old parser located the input as
+ * "first arg that is not --out's value", which with no --out at
+ * all excluded argv[0] — so `script backup.json` silently
+ * validated the built-in sample and reported success for a file
+ * it never read.
+ */
+export function parseIsolatedArgs(args) {
+  let file = null;
+  let outPath = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--apply' || arg === '--live') {
+      throw new Error('Refusing: this script is an isolated dry run and has no apply/live mode.');
+    }
+    if (arg === '--out' || arg.startsWith('--out=')) {
+      if (outPath !== null) throw new Error('usage: --out given twice');
+      const value = arg === '--out' ? args[i + 1] : arg.slice('--out='.length);
+      if (!value || value.startsWith('--')) throw new Error('usage: --out needs a plan file path');
+      outPath = value;
+      if (arg === '--out') i += 1;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`usage: unknown option ${arg}`);
+    } else if (file !== null) {
+      throw new Error('usage: exactly one backup file (or none for the built-in sample)');
+    } else {
+      file = arg;
+    }
+  }
+  if (file && outPath && path.resolve(file) === path.resolve(outPath)) {
+    throw new Error('Refusing: --out is the input backup file; the plan would overwrite the backup.');
+  }
+  return { file, outPath };
 }
 
 function main() {
   const args = process.argv.slice(2);
-  const outIdx = args.indexOf('--out');
-  const outPath = outIdx >= 0 ? args[outIdx + 1] : null;
-  const file = args.find((a, i) => !a.startsWith('--') && i !== outIdx + 1);
-  if (args.includes('--apply') || args.includes('--live')) {
-    console.error('Refusing: this script is an isolated dry run and has no apply/live mode.');
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log('usage: node scripts/backup-restore-isolated.mjs [backup.json] [--out plan.json]');
+    console.log('Isolated dry run only: no network, no apply mode. No file = built-in sample.');
+    console.log('See docs/backup-restore.md for the full restore procedure.');
+    return;
+  }
+  let file;
+  let outPath;
+  try {
+    ({ file, outPath } = parseIsolatedArgs(args));
+  } catch (error) {
+    console.error(error.message);
+    console.error('usage: node scripts/backup-restore-isolated.mjs [backup.json] [--out plan.json]');
     process.exit(2);
   }
   // Even though nothing is written, refuse a production target in
@@ -176,11 +242,21 @@ function main() {
     leaderboard_recomputed: result.scores,
     score_cache_drift: result.drift,
     photo_rows_with_storage_key: result.photos,
-    note: 'Nothing written, no network. Real restore: scratch Supabase project, migrations in order, insert in restore_order, decide quarantined rows, restore photos from the ZIP, verify leaderboard, only then consider production.',
+    photo_storage_keys: result.photoKeys,
+    note: 'Nothing written, no network. Every photo_storage_keys entry must exist in the photos ZIP manifest (the ZIP may hold extra orphan files). Real restore: scratch Supabase project, migrations in order, insert in restore_order, decide quarantined rows, restore photos from the ZIP into the user-uploads bucket, verify leaderboard, only then consider production. See docs/backup-restore.md.',
   };
   console.log(JSON.stringify(plan, null, 2));
   if (outPath) {
-    writeFileSync(outPath, `${JSON.stringify(plan, null, 2)}\n`);
+    // Write via a sibling temp file + rename so a crash mid-write
+    // cannot leave a truncated plan that looks complete.
+    const tmpPath = `${outPath}.tmp-${process.pid}`;
+    try {
+      writeFileSync(tmpPath, `${JSON.stringify(plan, null, 2)}\n`);
+      renameSync(tmpPath, outPath);
+    } catch (error) {
+      console.error(`Could not write plan to ${outPath}: ${error.message}`);
+      process.exit(1);
+    }
     console.error(`plan written to ${outPath}`);
   }
 }

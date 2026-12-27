@@ -41,18 +41,29 @@ hard-coded: provider pricing changes, so whoever wires a call
 site passes the rates they verified that day, and a missing
 rate returns `null` instead of recording a free call.
 
-Neither field is a database column yet. Until a migration adds
-`cache_hit` / `cost_usd` to `ai_metrics`, they ride the
-`ai_metric` log lines and any caller-built rows; DB-sourced
-summaries report them as zero/uncosted rather than guessing.
+Migration `0010` added `cache_hit`, `cost_usd`,
+`input_tokens`, `output_tokens` and `cost_status` to
+`ai_metrics` (verify with the 0010 query in
+`docs/migration-verification.md`; `/api/metrics` probes
+`ai_metrics.cache_cost_columns`). Until a given project has
+run 0010, inserts fall back to base columns and cache/cost
+data is log-only, so DB-sourced summaries there report
+zero/uncosted rather than guessing — a zero cache rate on a
+project that has not run 0010 means "not recorded", not
+"no cache hits".
 
 ## Operational alerts
 
 Sustained problems alert the owner by email (Resend) or
-webhook — whichever of `ALERT_EMAIL`+`RESEND_API_KEY` /
-`ALERT_WEBHOOK_URL` is set; neither set means alerts are
-counted in `alert_events` but delivered nowhere, and
-`POST /api/alerts/test` says so. Rules and defaults live in
+webhook. Email needs BOTH `ALERT_EMAIL` and
+`RESEND_API_KEY` and takes precedence: with both channels
+set, only email is sent. A half-set email pair silently
+falls through to the webhook, and with neither channel set
+alerts are counted in `alert_events` but delivered nowhere.
+`node scripts/maintenance.mjs --alert-check` checks this
+offline (booleans only, sends nothing, exits non-zero on a
+half-set pair / no channel / invalid threshold values);
+`POST /api/alerts/test` proves actual delivery. Rules and defaults live in
 `src/lib/alert-rules.ts`; counting/cooldown/delivery in
 `src/lib/alerts.ts`. Each signal delivers at most once per
 cooldown (1 hour; migrations 24 hours), claimed across
@@ -120,9 +131,15 @@ hashes), guarded leaderboard recompute vs the score cache,
 photo `storage_key` count, file SHA-256:
 
 ```sh
-node scripts/backup-restore-isolated.mjs path/to/ecovate-backup.json
+node scripts/backup-restore-isolated.mjs path/to/ecovate-backup.json --out restore-plan.json
 node scripts/backup-restore-isolated.mjs   # built-in sample
 ```
+
+The plan's `source`/`sha256` prove which file was read, and
+its `photo_storage_keys` must all appear in the photos ZIP
+manifest. Full procedure — decrypting, cross-checking the
+ZIP, restoring into a scratch project, and age-key loss /
+rotation recovery — is `docs/backup-restore.md`.
 
 Also dry-run only, no apply mode, no network. Real parallel
 concurrency against staging (scan dedupe, DIY refresh, verify
@@ -200,7 +217,13 @@ only prints a review-first transaction. After resolving,
 re-run 0013. PostgREST cannot see indexes/triggers, so
 `/api/metrics` proves the 0012 columns exist but not the
 0013 index/trigger — use the `pg_indexes`/`pg_trigger`
-queries at the end of 0013 to verify those.
+queries in `docs/migration-verification.md` (0012/0013
+sections) to verify those. Migration `0015` then made the
+trigger fail closed: unexpected trigger errors reject the
+award as retryable `serialization_failure` instead of
+warning and allowing it unchecked — verify with the 0015
+`prosrc` query in the same doc (no app-side probe can see
+it, and the stale form does not error on the happy path).
 
 WebP points verification: there is still no server-side WebP
 decoder (no declared pure-JS decoder; lossy VP8 is a full
