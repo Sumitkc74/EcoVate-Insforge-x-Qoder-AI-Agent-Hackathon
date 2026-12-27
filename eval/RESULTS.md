@@ -37,6 +37,7 @@ for every run — never blended into one number:
 | Gemini 300 (development sample, old prompt) | 2026-12-24/25 | `gemini-3.5-flash-lite` | 300 | 0.777 (233/300) | 0.823 (233/283) | 0.737 | 283/300 (0.943) | 4 |
 | Gemini held-out 300 (fixed prompt) | 2026-12-25 | `gemini-3.5-flash-lite` | 300 | 0.913 (274/300) | 0.942 (274/291) | 0.928 | 291/300 (0.970) | 0 in final file |
 | Gemini disposal-prompt held-out 300 (full re-run, held-out fixtures reused) | 2026-12-26/27 | `gemini-3.5-flash-lite` | 300 | 0.887 (266/300) | 0.917 (266/290) | 0.902 | 290/300 (0.967) | 0 in final file (2 first-attempt 503s, retried) |
+| Gemini disposal-guidance prompt paired sample | 2026-12-27 | `gemini-3.5-flash-lite` | 96 (same ids as disposal sample) | 0.927 (89/96) | 0.947 (89/94) | — | 94/96 | 0 |
 | Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 137 of 300 recorded (132 non-error rows incl. missing-material) | 0.818 (112/137) | 0.896 (112/125) | 0.855 | 125/137 | 5 |
 | Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) before → 1.000 (117/117) after jurisdiction-aware routing (consistency check) | recyclable exact 0.632 → 1.000 | — | false-recyclable 37 → 0 | — |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
@@ -359,6 +360,26 @@ is the measurement of the fixed prompt.
 - All 300 attempts: avg 2181 ms, p50 1606 ms, p95 5237 ms.
 - Valid answers only (n=283): avg 2107 ms, p50 1548 ms,
   p95 5173 ms.
+
+## Gemini disposal-guidance prompt — paired 96, 2026-12-27
+
+After the checklist batch deployed (live `/api/version`
+verified commit `956130a`), the improved disposal-guidance
+prompt was evaluated on the **same 96 held-out ids**
+(16/class) as the 2026-12-26 disposal sample, paced 7.5s,
+predictions `eval/predictions-gemini-prompt2-paired96.jsonl`
+(gitignored). Exact **0.927** [share matching label,
+abstentions as misses] (89/96) vs **0.917** (88/96) for the
+previous prompt on identical ids; valid-only **0.947**
+(89/94) vs 0.946 (88/93); 2 missing-material, 0 provider
+failures. Discordant pairs 3 new-only correct vs 2 old-only
+correct, McNemar exact p=1.0 — **no measurable material-
+accuracy change** on this paired sample; the held-out set
+is tuning-adjacent by now, so this is a regression check,
+not a fresh generalization claim. Per-class correct /16:
+glass 16, metal 16, paper 16, cardboard 14, plastic 14,
+trash 13. Latency valid-only avg 2249 ms, p50 1481,
+p95 6460.
 
 ## Groq 300 — partial, reconciled 2026-12-27 (provider 503s)
 
