@@ -33,9 +33,9 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     estimateUpcycleCo2e([{ material: 'bioplastic', percentage: 100 }], 0.05) === null);
   // Points basis is upcycle, not recycling.
   const bottle = diyPointsForScan(['PET plastic'], 'bottle');
-  check('points from upcycle central', near(bottle.saving.central, 0.05 * 0.5 * 3.9) && bottle.points === 12);
+  check('points from upcycle central', near(bottle.saving.central, 0.0145 * 0.5 * 3.9) && bottle.points === 11);
   check('recycling potential for scan separate',
-    near(recyclingPotentialForScan(['PET plastic'], 'bottle').central, 0.06));
+    near(recyclingPotentialForScan(['PET plastic'], 'bottle').central, 0.0145 * 1.2));
   check('factorSavingForScan is upcycle basis',
     near(factorSavingForScan(['PET plastic'], 'bottle').central, bottle.saving.central));
   // Single weight table.
@@ -43,7 +43,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     ASSUMED_WEIGHT_KG_BY_PACKAGING.bottle === 0.05 && assumedWeightKg('can') === 0.03);
   const research = readFileSync('src/lib/agents/research-agent.ts', 'utf8');
   check('research agent has no duplicate weight table',
-    !/'bottle': 0\.05/.test(research) && research.includes('assumedWeightKg'));
+    !/'bottle': 0\.05/.test(research) && research.includes('estimatePackagingWeight'));
   check('factor references carry publisher URLs',
     EMISSION_FACTOR_REFERENCES.length >= 3 &&
     EMISSION_FACTOR_REFERENCES.every((r) => r.url.startsWith('https://')));

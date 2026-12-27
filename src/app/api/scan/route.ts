@@ -18,6 +18,8 @@ import { uploadImage, imageUrlForDisplay } from '@/lib/data/storage';
 import { checkDetailsAgainstPhoto, DETAIL_MISMATCH_CONFIDENCE } from '@/lib/vision/detail-check';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { acquireLock } from '@/lib/inflight-lock';
+import { decideScanDedupe } from '@/lib/scan-dedupe';
+import { parsePackagingSizeBand } from '@/lib/emission-factors';
 import {
   assertServiceKey,
   requireUser,
@@ -210,23 +212,40 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     const submittedCondition = (['clean','contaminated','mixed_materials','unknown'].includes(body.material_condition as string) ? body.material_condition : null) as 'clean'|'contaminated'|'mixed_materials'|'unknown'|null;
     const submittedPackaging = typeof body.packaging_type === 'string' ? body.packaging_type.trim() : '';
 
+    const submittedSize = parsePackagingSizeBand(body.packaging_size);
+
     // Same-photo dedupe: re-scanning the identical photo returns
-    // the stored scan with no AI call and no attempt spent. Needs
-    // the one-time SQL: ALTER TABLE public.scans ADD COLUMN IF NOT
-    // EXISTS image_hash TEXT; until it exists the lookup errors
-    // and the scan runs normally.
+    // the stored scan with no AI call and no attempt spent.
+    // Product/packaging/materials changes invalidate it (fresh
+    // analysis); a condition or size change recalculates the
+    // deterministic parts (disposal, score gate, weight/CO2e)
+    // and persists them — see lib/scan-dedupe.ts. The disposal
+    // columns need migration 0016 and packaging_size_band
+    // 0017; until they exist the select falls back to the older
+    // column set and dedupe still answers, with disposal
+    // recalculated from whatever condition was submitted.
     const imageHash = createHash('sha256').update(base64Image).digest('hex');
     try {
-      const { data: existing, error: dedupeError } = await serverDb
+      const dedupeSelect = (columns: string) => serverDb
         .from('scans')
-        .select('id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error')
+        .select(columns)
         .eq('user_id', userId)
         .eq('image_hash', imageHash)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
+      let { data: existing, error: dedupeError } = await dedupeSelect(
+        'id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error, material_condition, disposal_recommendation, packaging_size_band',
+      );
+      if (dedupeError && /material_condition|disposal_recommendation|packaging_size_band|42703|PGRST204/.test(
+        `${(dedupeError as { code?: string }).code || ''} ${dedupeError.message || ''}`,
+      )) {
+        ({ data: existing, error: dedupeError } = await dedupeSelect(
+          'id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error',
+        ));
+      }
       if (!dedupeError && existing && !(existing as { scan_error?: string | null }).scan_error) {
-        const row = existing as Record<string, unknown>;
+        const row = existing as unknown as Record<string, unknown>;
         const { data: action } = await serverDb
           .from('user_actions')
           .select('packaging_type')
@@ -235,20 +254,39 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
           .maybeSingle();
         const packagingType = (action as { packaging_type?: string } | null)?.packaging_type || 'unknown';
         const materials = Array.isArray(row.materials) ? (row.materials as string[]) : [];
-        // Corrections win over dedupe: if the user changed the
-        // product, packaging, or materials for the same photo,
-        // fall through to a fresh analysis instead of returning
-        // the old result. Identical retries still dedupe.
-        const norm = (v: string) => v.trim().toLowerCase();
-        const detailsChanged =
-          (submittedProduct && norm(submittedProduct) !== norm(String(row.product_name || ''))) ||
-          (submittedPackaging && norm(submittedPackaging) !== norm(packagingType)) ||
-          (submittedMaterials.length > 0 &&
-            submittedMaterials.map(norm).sort().join('|') !== materials.map(norm).sort().join('|'));
-        if (detailsChanged) throw new Error('details changed');
+        const decision = decideScanDedupe(row, packagingType, {
+          productName: submittedProduct,
+          packagingType: submittedPackaging,
+          materials: submittedMaterials,
+          materialCondition: submittedCondition,
+        });
+        if (decision.invalidate) throw new Error('details changed');
+        const storedSize = parsePackagingSizeBand(row.packaging_size_band);
+        const sizeChanged = submittedSize !== 'unknown' && submittedSize !== storedSize;
+        const effectiveSize = sizeChanged ? submittedSize : storedSize;
         const research = await runResearchAgent(materials, packagingType, {
           materialUnknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
+          sizeBand: effectiveSize,
         });
+        // Persist a condition/size change so History, the
+        // results page and points pricing (which re-read the
+        // scan row) see the same figures this answer carries.
+        // Best effort: a missing 0016/0017 column must not fail
+        // the deduped answer, which is already recalculated.
+        if (decision.conditionChanged || sizeChanged) {
+          const update: Record<string, unknown> = {
+            material_condition: decision.materialCondition,
+            disposal_recommendation: decision.disposal.disposal_recommendation,
+            recyclability_score: decision.recyclabilityScore,
+            carbon_footprint: research.result?.carbon_footprint_kg ?? row.carbon_footprint,
+          };
+          if (effectiveSize !== 'unknown') update.packaging_size_band = effectiveSize;
+          const { error: updateError } = await serverDb
+            .from('scans').update(update).eq('id', row.id as string).eq('user_id', userId);
+          if (updateError) {
+            console.warn('Deduped scan condition/size update not stored:', updateError.message);
+          }
+        }
         return NextResponse.json({
           success: true,
           scanId: row.id,
@@ -258,9 +296,13 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
             packaging_type: packagingType,
             detected_materials: materials,
             label_text: '',
-            carbon_footprint_kg: row.carbon_footprint,
-            recyclability_score: row.recyclability_score,
+            carbon_footprint_kg: research.result?.carbon_footprint_kg ?? row.carbon_footprint,
+            recyclability_score: decision.recyclabilityScore,
             estimated_weight_kg: research.result?.estimated_weight_kg ?? null,
+            weight_estimate: research.result?.weight_estimate ?? null,
+            packaging_size_band: effectiveSize,
+            material_condition: decision.materialCondition,
+            disposal: decision.disposal,
             material_breakdown: research.result?.material_breakdown ?? [],
             diy_ideas: Array.isArray(row.diy_ideas) ? row.diy_ideas : [],
             scan_source: row.scan_source ?? undefined,
@@ -324,6 +366,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       detected_materials: manualMaterials,
       label_text: typeof body.label_text === 'string' ? body.label_text : undefined,
       material_condition: submittedCondition,
+      packaging_size_band: submittedSize,
       hints: {
         product_name:
           typeof rawHints.product_name === 'string'
@@ -558,6 +601,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       diy_ideas: coordinatorResult.data!.diy_ideas || [],
       material_condition: coordinatorResult.data!.material_condition ?? null,
       disposal_recommendation: coordinatorResult.data!.disposal?.disposal_recommendation ?? null,
+      ...(submittedSize !== 'unknown' ? { packaging_size_band: submittedSize } : {}),
       image_hash: imageHash,
       ...(coordinatorResult.data!.scan_source
         ? { scan_source: coordinatorResult.data!.scan_source }
@@ -573,10 +617,10 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         .select()
         .single();
 
-      if (dbError && /diy_ideas|scan_source|image_hash|42703/.test(
+      if (dbError && /diy_ideas|scan_source|image_hash|material_condition|disposal_recommendation|packaging_size_band|42703/.test(
         `${(dbError as { code?: string }).code || ''} ${(dbError as { message?: string }).message || ''}`,
       )) {
-        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, material_condition: _dc, disposal_recommendation: _dd, ...fallbackData } = scanData;
+        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, material_condition: _dc, disposal_recommendation: _dd, packaging_size_band: _ds, ...fallbackData } = scanData;
         ({ data: scanRecord, error: dbError } = await serverDb
           .from('scans')
           .insert([fallbackData])

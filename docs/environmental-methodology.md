@@ -8,11 +8,12 @@ where they are weak. The factor table itself lives in
 
 - **Estimated (scan)** — the Impact tab's carbon footprint.
   Production emissions for the scanned packaging, from the
-  documented production factors below, an assumed weight by
-  packaging type (bottle 50 g, can 30 g, box 100 g, …), and an
-  equal-weight split across detected materials. Displayed as a
-  range allowing roughly ±30% either way. It is not a
-  measurement of the item in hand.
+  documented production factors below, a material-aware
+  assumed weight (packaging type × primary material × size
+  band, low/central/high — see "Assumed weight" below), and an
+  equal-weight split across detected materials. Displayed as
+  a range covering the weight range and the factor range. It
+  is not a measurement of the item in hand.
 - **Potential (recycling)** — what could be avoided if the
   item is recycled instead of landfilled: assumed (or
   user-corrected) weight × material share × WARM
@@ -159,27 +160,25 @@ base 10, plus 20 per kg of the upcycle central scenario
 above (not the recycling figure), with the saving counted
 toward points capped at 1 kg
 (30 points maximum). The central effective factor is still
-0.5 (now 0.625 displacement × 0.8 lifespan/quality), so
-awards barely moved when the landfill term was dropped: a
-PET bottle still earns 12 and an aluminium can 13, while a
-cardboard box — whose landfill factor was the largest —
-went 12 → 11. Past awards are unchanged. Realistic savings for one package are
+0.5 (now 0.625 displacement × 0.8 lifespan/quality). On the
+material-aware weight centrals a PET bottle earns 11, an
+aluminium drink can 11, a cardboard box 11 (large shipping
+box 15), a glass bottle 14. Past awards are unchanged. Realistic savings for one package are
 tens to a few hundred grams, so typical awards are 10–17
 points; the cap only binds on an unusual material/weight
 pairing and bounds what a wrong packaging type could mint.
 
 The basis is recomputed server-side from the scan's stored
-materials and packaging type (assumed weight from the single
-table in `src/lib/emission-factors.ts` and equal-weight
-split), or from the user's validated correction when one is
+materials, packaging type and stored size band
+(material-aware assumed weight from
+`src/lib/emission-factors.ts` and equal-weight split), or
+from the user's validated correction when one is
 stored (`corrected_weight_kg` /
 `corrected_material_breakdown`, POST /api/scan-corrections:
 1 g–5 kg, shares only for detected materials, normalised to
 100; until docs/analytics.sql runs the API reports
 persisted:false and the page labels it preview-only).
-Known gap: /api/verify still recomputes from the assumed
-basis, so a corrected preview can differ from the final
-award until verify reads the correction. When no factor
+When no factor
 covers the material, or there is no packaging type to assume
 a weight from, there is no saving figure and the project
 earns the base 10 only. A scan whose material was never
@@ -243,7 +242,7 @@ measurement, and no total error bar is claimed:
 
 | Source | Affects | Size | Covered by the displayed range? |
 | --- | --- | --- | --- |
-| Assumed weight by packaging type (unvalidated, `docs/weights-validation.md`) | all figures, points | Unknown; a 2 L bottle and a 330 ml bottle both default to 50 g | No — a badly wrong weight sits outside ±30% |
+| Material-aware assumed weight (published examples, not measured, `docs/weights-online-sourced-check.md`) | all figures, points | Material dominates: PET bottle ~14.5 g vs glass 250–320 g; unknown size widens the range (box 64–490 g) | Partly — the CO2e range now spans the weight range; the central (points basis) can still be wrong for an unusual item |
 | Material identification error | all figures | Wrong material = wrong factor entirely (held-out TrashNet: 17/291 valid answers wrong, 9/300 missing-material, `eval/RESULTS.md`) | No |
 | Equal-weight material split | multi-material items | Unknown until component weighing exists; a cap-and-label bottle is not 50/50 | No |
 | Emission factor spread | recycling potential, footprint | Recycling low–high is roughly ±30% (wider for paper/cardboard, see above); production spread is one-sided (recycled content only lowers it) | Recycling: yes, that is the range. Footprint: partly — see below |
@@ -253,28 +252,55 @@ measurement, and no total error bar is claimed:
 
 Two display details worth stating plainly:
 
-- The **footprint** range shown in the UI is a flat ±30%
-  around the central value (`uncertaintyRange()`), not the
-  production factor's published low–high. For aluminium,
-  whose factor spread is 6.7–13 around 9.1, ±30% understates
-  the low side; for PET (2.2–3.9, central at the high end)
-  ±30% extends above any published variant checked. It is an
-  illustrative range, and this mismatch is a known weakness,
-  not a calibration.
-- The **recycling potential** range is the factor low–high
-  at the assumed (or corrected) weight, so it covers factor
-  spread only — weight and split errors move the whole range.
+- The **footprint / recycling / upcycle** ranges shown in
+  the UI combine the factor low–high with the assumed-weight
+  low–high (low weight × low factor to high weight × high
+  factor; central at the central weight). A wide weight
+  range (unknown-size box, no published example for the
+  material) therefore shows as a wide CO2e range instead of
+  hiding behind a flat ±30%. It is still an illustrative
+  range, not a confidence interval: the weight examples are
+  published figures for other items, not measurements of
+  this one, and the equal-weight split error is not in it.
+  A user-corrected weight replaces the assumed range with
+  the single corrected value.
 
-Worked example, one assumed 50 g PET bottle, single material:
+## Assumed weight (type × material × size)
 
-- Footprint: central 0.05 kg × 3.9 = 195 g CO2e; displayed
-  ±30% range ≈ 140–250 g. At the recycled-feedstock factor
-  (2.2) the same bottle is 110 g — below the displayed low.
-- Recycling potential: 0.05 × (0.8–1.2–1.5) = 40–60–75 g.
-  If the bottle actually weighs 25 g, every number halves;
-  nothing in the display says so unless the user corrects
-  the weight.
-- Upcycle estimate: central 195 g × 0.5 ≈ 98 g (12 points);
+`estimatePackagingWeight()` in `src/lib/emission-factors.ts`
+keys the assumed weight on packaging type, primary material
+and an optional user-given size band (small/standard/large,
+stored as `scans.packaging_size_band`, migration 0017).
+Centrals and ranges come from the published examples in
+`docs/weights-online-sourced-check.md` (online-sourced, NOT
+measured, NOT validated): PET bottle ~14.5 g, glass bottle
+250–320 g, aluminium can ~13 g, steel food can 48–52 g,
+HDPE bag ~8 g, paper bag ~55 g, plastic tub ~10 g, 1 L
+carton 26–40 g, small mailer 64–109 g vs 12-inch shipping
+box 400–490 g, 4 oz glass jar 100–130 g vs 8 oz 180–230 g.
+Where only one example exists, low/high are an illustrative
+uncertainty around it; where no size example exists, small/
+large scale by a disclosed assumption (×0.6 / ×1.8); unknown
+size keeps the standard central (points never mint from an
+unknown) with a wider range. A type × material with no
+published example falls back to the old per-type central
+with a wide range, labelled assumed in the UI. The central
+is the points/CO2e basis, so light plastic items now earn
+fewer points than under the old per-type table (PET bottle
+12 → 11, aluminium can 13 → 11) and heavy glass/steel more;
+past awards are never recomputed. A user-corrected weight
+still overrides the whole estimate.
+
+Worked example, one PET bottle at the published-example
+weight (about 14.5 g, roughly 10–22 g), single material:
+
+- Footprint: central 0.0145 kg × 3.9 ≈ 57 g CO2e; displayed
+  range ≈ 22–86 g (10 g × 2.2 to 22 g × 3.9).
+- Recycling potential: central 0.0145 × 1.2 ≈ 17 g, range
+  ≈ 8–33 g. A glass bottle instead keys on 250–320 g, so
+  its figures are roughly twenty times larger — material,
+  not type, drives the weight.
+- Upcycle estimate: central 57 g × 0.5 ≈ 28 g (11 points);
   labelled scenarios span 0 g (nothing displaced) to
   ≈ 160 g (0.8 effective). The scenario spread dwarfs the
   factor spread, which is why the scenarios are labelled
@@ -286,14 +312,17 @@ Worked example, one assumed 50 g PET bottle, single material:
   central factor. A high-recycled-content item's real
   footprint sits toward the low end of the published range;
   the displayed ±30% does not capture aluminium's full spread.
-- Assumed weight by packaging type and the equal-weight
-  material split dominate the error for any single item. The
-  ±30% range does not cover a badly wrong weight.
+- The assumed weight (published examples, still unmeasured
+  here — the weighed-items gate is unmet) and the
+  equal-weight material split dominate the error for any
+  single item. The range covers the stated weight span, not
+  a badly wrong material/size reading; correcting the
+  weight on the Impact tab overrides the assumption.
 - Each DIY idea's `estimated_co2_saved_kg` is still generated
   by the AI model (clamped to 0–5 kg), but it no longer
   drives points or the displayed saving (see "DIY points"
-  above). For a 50 g PET bottle the factor-based potential
-  is roughly 40–75 g CO2e, well under typical AI figures —
+  above). For a PET bottle the factor-based recycling
+  potential is roughly 8–33 g CO2e, well under typical AI figures —
   which is why awards dropped when the basis changed. The
   AI field remains in stored ideas; removing it from the
   generation prompt is a separate cleanup.

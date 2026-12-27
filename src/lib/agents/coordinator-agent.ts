@@ -15,6 +15,7 @@ import { downgradeLowConfidenceVision, mergeVisionWithHints, selectVisionHints, 
 import type { ScanResult } from '../data/supabase';
 import { assessDisposal } from '../disposal';
 import type { MaterialCondition } from '../vision/material-prompt';
+import type { PackagingSizeBand } from '../emission-factors';
 
 export interface CoordinatorResult {
   success: boolean;
@@ -34,6 +35,9 @@ export interface ManualScanInput {
   // they never skip vision and never override an unsure read.
   hints?: VisionHints;
   material_condition?: MaterialCondition | null;
+  // User-given size band for the weight estimate; absent =
+  // unknown (standard central, wider range).
+  packaging_size_band?: PackagingSizeBand;
 }
 
 // The coordinator's real stages, reported to the caller as they
@@ -205,7 +209,10 @@ export async function runCoordinatorAgent(
     const researchResult = await runResearchAgent(
       partialData.detected_materials!,
       partialData.packaging_type!,
-      { materialUnknown: partialData.material_unknown === true },
+      {
+        materialUnknown: partialData.material_unknown === true,
+        sizeBand: manual?.packaging_size_band ?? 'unknown',
+      },
     );
 
     // Process Research Agent result
@@ -219,6 +226,8 @@ export async function runCoordinatorAgent(
       // and the split are based on — the breakdown used to be
       // stripped to bare percentages.
       partialData.estimated_weight_kg = researchResult.result.estimated_weight_kg;
+      partialData.weight_estimate = researchResult.result.weight_estimate;
+      partialData.packaging_size_band = researchResult.result.packaging_size_band;
       partialData.material_breakdown = researchResult.result.material_breakdown.map(m => ({
         material: m.material,
         percentage: m.percentage,

@@ -31,6 +31,7 @@ interface StoredScanRow {
   scan_source?: string | null;
   material_condition?: string | null;
   disposal_recommendation?: string | null;
+  packaging_size_band?: string | null;
 }
 
 interface StoredResearch {
@@ -40,6 +41,8 @@ interface StoredResearch {
   estimated_weight_kg?: number | null;
   corrected_weight_kg?: number | null;
   corrected_material_breakdown?: { material: string; percentage: number }[] | null;
+  weight_estimate?: ScanResult['weight_estimate'];
+  packaging_size_band?: ScanResult['packaging_size_band'];
 }
 
 /** Map the ownership-checked /api/diy-ideas storedOnly response to ScanResult. */
@@ -66,6 +69,8 @@ export function scanResultFromStored(result: {
         : Number(scan.carbon_footprint),
     recyclability_score: scan.recyclability_score ?? research?.recyclability_score ?? null,
     estimated_weight_kg: research?.estimated_weight_kg ?? null,
+    weight_estimate: research?.weight_estimate ?? null,
+    packaging_size_band: research?.packaging_size_band, 
     corrected_weight_kg: research?.corrected_weight_kg ?? null,
     corrected_material_breakdown: research?.corrected_material_breakdown ?? null,
     material_breakdown: (research?.material_breakdown || []).map((m) => ({

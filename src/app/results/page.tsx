@@ -21,7 +21,7 @@ import { municipalRulesForPlace } from '@/lib/municipal-recycling';
 import { diySafetyWarnings } from '@/lib/diy-safety';
 import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/local-recycling';
 import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
-import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, formatWeightEstimate, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
 import { disposalLabel, recyclingPotentialEligible } from '@/lib/disposal';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
@@ -264,15 +264,18 @@ function ResultsContent() {
   // lib/emission-factors.ts) and the scan's estimated weight
   // and material split. Null when no material has a factor —
   // the Impact tab then shows no figure instead of inventing one.
+  const weightRange = scanData?.weight_estimate
+    ? { low: scanData.weight_estimate.lowKg, central: scanData.weight_estimate.centralKg, high: scanData.weight_estimate.highKg }
+    : null;
   const recyclingPotential = scanData && recyclingPotentialEligible(scanData.disposal)
-    ? estimateRecyclingCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    ? estimateRecyclingCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
     : null;
   // Upcycle route, separate from recycling: landfill diversion
   // plus a disclosed half-displacement production scenario
   // (lib/emission-factors). The two potentials are alternatives
   // for one item and are never added together.
   const upcyclePotential = scanData
-    ? estimateUpcycleCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    ? estimateUpcycleCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
     : null;
   // Same factor basis for the production footprint, only to
   // surface its known share: a material with no published
@@ -280,7 +283,7 @@ function ResultsContent() {
   // tab says what share of the packaging it covers (mirrors
   // the potential-saving note below).
   const productionEstimate = scanData
-    ? estimateProductionCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg)
+    ? estimateProductionCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
     : null;
   // A DIY project's estimated saving and points use the
   // UPCYCLE basis above (not the recycling figure), recomputed
@@ -880,9 +883,9 @@ function ResultsContent() {
                 <div className="bg-gradient-to-br from-red-50 to-orange-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
                     <h2 className="font-semibold text-gray-900">Estimated Carbon Footprint</h2>
-                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : formatCo2eRange(uncertaintyRange(scanData.carbon_footprint_kg))}</span>
+                    <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : formatCo2eRange(productionEstimate ?? uncertaintyRange(scanData.carbon_footprint_kg))}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan — there wasn\u2019t enough evidence to calculate one.' : scanData.estimated_weight_kg != null ? `Estimated CO₂ equivalent from production — assuming ${scanData.packaging_type === 'unknown' ? 'this item' : `a ${scanData.packaging_type}`} weighs about ${scanData.estimated_weight_kg} kg and standard factors for the detected materials. The range allows roughly 30% either way; it is an estimate from the scan, not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}` : `Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}`}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan.' : scanData.weight_estimate ? `Estimated CO₂ equivalent from production, using standard factors and an assumed weight of ${formatWeightEstimate(scanData.weight_estimate)}. ${scanData.weight_estimate.basis} The range covers that weight range and the factor range; it is an estimate, not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}` : 'Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.'}</p>
                 </div>
 
                 {/* Two alternative routes for one item, shown

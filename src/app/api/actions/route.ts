@@ -16,7 +16,7 @@ import {
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
-import { diyPointsForScan } from '@/lib/emission-factors';
+import { diyPointsForScan, parsePackagingSizeBand } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
 
 export async function POST(request: NextRequest) {
@@ -112,6 +112,9 @@ export async function POST(request: NextRequest) {
       (scan as { materials?: string[] | null }).materials,
       serverPackagingType || (typeof packagingType === 'string' ? packagingType : null),
       correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
+      parsePackagingSizeBand(
+        (scan as { packaging_size_band?: unknown }).packaging_size_band,
+      ),
     );
     if (factorBasis.saving) {
       insertRow.estimated_co2_saved = Math.round(factorBasis.saving.central * 10000) / 10000;

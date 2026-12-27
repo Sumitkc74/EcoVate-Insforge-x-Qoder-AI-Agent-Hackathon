@@ -139,6 +139,9 @@ export default function ScanPage() {
   // because appearance alone cannot prove a material.
   const [materialGuess, setMaterialGuess] = useState('');
   const [materialCondition, setMaterialCondition] = useState<string | null>(null);
+  // Optional size band: sharpens the material-aware weight
+  // estimate (a small mailer vs a shipping box). '' = not given.
+  const [packagingSize, setPackagingSize] = useState('');
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
     name: string | null;
@@ -786,6 +789,7 @@ export default function ScanPage() {
             : {}),
           hints: details.hints,
           ...(materialCondition ? { material_condition: materialCondition } : {}),
+          ...(packagingSize ? { packaging_size: packagingSize } : {}),
         }),
       });
 
@@ -889,7 +893,7 @@ export default function ScanPage() {
     } finally {
       clearTimeout(timeoutId);
     }
-  }, [selectedFile, router, productName, packagingType, materialsText, ocrText, materialCondition]);
+  }, [selectedFile, router, productName, packagingType, materialsText, ocrText, materialCondition, packagingSize]);
 
   // One-tap manual recovery: confirm the details already on the
   // form and re-run without vision. The user can still edit the
@@ -1233,6 +1237,21 @@ export default function ScanPage() {
                     placeholder="Materials, comma separated, e.g. plastic, paper"
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 placeholder:text-gray-600"
                   />
+                </div>
+                <div>
+                  <label htmlFor="packaging-size" className="block text-xs font-semibold text-gray-700 mb-1">Size (optional)</label>
+                  <select
+                    id="packaging-size"
+                    value={packagingSize}
+                    onChange={(e) => setPackagingSize(e.target.value)}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white text-gray-900"
+                  >
+                    <option value="">Size not given</option>
+                    <option value="small">Small</option>
+                    <option value="standard">Standard</option>
+                    <option value="large">Large</option>
+                  </select>
+                  <p className="text-xs text-gray-700 mt-1">Helps estimate the weight. You can correct the weight later.</p>
                 </div>
                 <p className="text-xs text-gray-700">Name + packaging filled: skips AI vision.</p>
               </div>

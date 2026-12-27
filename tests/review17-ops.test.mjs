@@ -25,13 +25,15 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
   check('verify-migrations needles include 0015 fail-closed objects',
     read('scripts/verify-migrations.mjs').includes('duplicate-photo check unavailable, retry'));
   const docs = read('docs/migration-verification.md');
-  check('migration doc: 0008-0015, live 0015 prosrc query, order rule',
-    docs.includes('# Migration verification: 0008–0015') &&
+  check('migration doc: 0008-0017, live 0015 prosrc + 0016 queries, order rule',
+    docs.includes('# Migration verification: 0008–0017') &&
     docs.includes('warn_and_allow') &&
     docs.includes('0015 after 0013') &&
-    docs.includes('0001 → 0015'));
+    docs.includes('material_condition') &&
+    docs.includes('users_email_lower_idx') &&
+    docs.includes('0001 → 0017'));
   check('maintenance doc + ops doc point at 0015, no stale 0008-0014 range',
-    read('docs/maintenance.md').includes('0008–0015') &&
+    read('docs/maintenance.md').includes('0008–0017') &&
     read('docs/ops-monitoring.md').includes('0015') &&
     !read('docs/maintenance.md').includes('0008–0014 are safe'));
 }

@@ -108,6 +108,17 @@ const PROBES: Probe[] = [
     run: async (serverDb) => serverDb.from('user_actions').select('verify_photo_dhash, verify_photo_sha256, verify_photo_dhash_band1, verify_photo_dhash_band2, verify_photo_dhash_band3, verify_photo_dhash_band4, verify_photo_dhash_band5, verify_photo_dhash_band6').limit(1),
   },
   {
+    id: 'leaderboard_opted_out',
+    sql: 'supabase/migrations/0017_normalized_email_opt_out.sql',
+    run: async (serverDb) =>
+      serverDb.rpc('leaderboard_opted_out', { p_ids: [], p_emails: [] }),
+  },
+  {
+    id: 'scans.packaging_size_band',
+    sql: 'supabase/migrations/0017_normalized_email_opt_out.sql',
+    run: async (serverDb) => serverDb.from('scans').select('packaging_size_band').limit(1),
+  },
+  {
     id: 'alert_events',
     sql: 'docs/concurrency-constraints.sql',
     run: async (serverDb) => serverDb.from('alert_events').select('id').limit(1),

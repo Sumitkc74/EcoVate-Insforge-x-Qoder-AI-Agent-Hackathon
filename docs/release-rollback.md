@@ -4,9 +4,12 @@ Before widening a rollout, run in order:
 
 1. `node tests/release-db-check.mjs` — unique completed-verification
    index exists; no duplicate completed records block it.
-2. `npm run test:staging` against staging (never production; the
-   script refuses the live host and requires
-   `ECOVATE_STAGING_CONFIRM=staging`).
+2. `node tests/staging-regression.mjs --live` against staging
+   (never production; the script refuses the live host and
+   requires `ECOVATE_STAGING_CONFIRM=staging`. Bare
+   `npm run test:staging` is dry-run only and proves nothing
+   live; a live run deletes the seeded scan fixture, so
+   re-seed afterwards).
 3. Rollback drill: deploy the update to staging, create a scan and
    start a project, roll the app back to the previous build, then
    `node tests/rollback-check.mjs` — previous build must read the

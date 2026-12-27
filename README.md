@@ -358,7 +358,7 @@ npm test
 
 `npm run test:db` runs DB integration checks in mock mode (no network, no env). Its `--live` mode is read-only and refused for any host but the staging Supabase project `ppdtwqmpnrvstnksmdkb`, which is separate from production; see `tests/db-integration.mjs` and [docs/staging-isolation.md](docs/staging-isolation.md).
 
-`npm run test:staging` runs photo-lifecycle checks against a staging deployment when `ECOVATE_STAGING_URL`, `ECOVATE_TOKEN_A`, and `ECOVATE_TOKEN_B` are set; otherwise it skips.
+`npm run test:staging` is a dry-run plan by default (no network). `node tests/staging-regression.mjs --live` runs the photo-lifecycle checks against a staging deployment (fixtures in the file header; production refused, seeded scan fixture is consumed).
 
 Build and run the production version:
 

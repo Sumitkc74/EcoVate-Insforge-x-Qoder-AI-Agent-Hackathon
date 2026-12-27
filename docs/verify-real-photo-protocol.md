@@ -91,6 +91,15 @@ thresholds for the model that produced them.
 
 ## Analysis and threshold decisions
 
+- Readiness / file validation first:
+  `node scripts/verify-protocol-readiness.mjs` (offline:
+  protocol + scaffold present, targets stated, zero real rows
+  claimed) and, once rows exist,
+  `node scripts/verify-protocol-readiness.mjs --input
+  <real.jsonl>` (schema, `synthetic:false`, scenario/truth
+  match, no photos/codes/user ids/emails, counts vs the
+  minimum reporting set below; below-target = PRELIMINARY).
+  It computes no rates.
 - Run `scripts/verify-threshold-analysis.mjs --input
   <real.jsonl>`; it cross-checks against the shipped
   classifier before printing. Report FAR,

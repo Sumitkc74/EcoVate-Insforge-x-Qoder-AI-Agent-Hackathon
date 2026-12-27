@@ -116,3 +116,7 @@ whoever contributed. The dataset measures EcoVate on
 household packaging like its collectors'; it does not
 measure "waste in general", and results must be worded
 that way.
+
+
+## Status 2026-12-27
+External proxy done: Garbage v2 indoor-filtered 240, exact 0.767 (eval/RESULTS.md) — not household-user performance. Own smartphone set still 0/240.

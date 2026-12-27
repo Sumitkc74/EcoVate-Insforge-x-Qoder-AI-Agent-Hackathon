@@ -13,7 +13,7 @@
  * heuristic (below), not an emission factor.
  */
 
-import { assumedWeightKg, emissionFactorFor, estimateProductionCo2e, type CorrectedBasis } from '../emission-factors';
+import { emissionFactorFor, estimatePackagingWeight, estimateProductionCo2e, type CorrectedBasis, type PackagingSizeBand, type WeightEstimate } from '../emission-factors';
 
 export interface ResearchResult {
   // Null when the item could not be scored at all (no materials
@@ -50,6 +50,10 @@ export interface ResearchResult {
   // Assumed weight (kg) the footprint math used — the Impact tab
   // shows it so the figure's basis is visible, not just its value.
   estimated_weight_kg: number;
+  // Material-aware weight range + basis (null on a user
+  // correction, where the corrected weight is the basis).
+  weight_estimate: WeightEstimate | null;
+  packaging_size_band: PackagingSizeBand;
 }
 
 // Recyclability heuristic, kept separate from the emission
@@ -91,15 +95,13 @@ function recyclabilityFor(material: string): number | null {
   return substringKey === undefined ? null : RECYCLABILITY_HEURISTIC[substringKey];
 }
 
-// Assumed packaging weight comes from the single table in
-// lib/emission-factors.ts (assumedWeightKg) — the same basis
-// DIY points use, so display and points cannot drift. An
-// unknown/blank type keeps the historical 50 g display default
-// here (the scan always has a type by this point); the points
-// path treats a missing type as no basis instead.
-function estimateWeight(packagingType: string): number {
-  return assumedWeightKg(packagingType) ?? 0.05;
-}
+// Assumed packaging weight comes from the material-aware
+// estimator in lib/emission-factors.ts (type x primary
+// material x size band, published-example ranges) — the same
+// basis DIY points use, so display and points cannot drift.
+// An unknown/blank type keeps the historical 50 g display
+// default here (the scan always has a type by this point);
+// the points path treats a missing type as no basis instead.
 
 export async function runResearchAgent(
   detectedMaterials: string[],
@@ -109,10 +111,15 @@ export async function runResearchAgent(
   // the table produces for that default are not this item's
   // figures, so they are dropped (below) and the results page
   // says the score is unknown.
-  options?: { materialUnknown?: boolean; corrected?: CorrectedBasis | null },
+  options?: { materialUnknown?: boolean; corrected?: CorrectedBasis | null; sizeBand?: PackagingSizeBand },
 ): Promise<{ result: ResearchResult | null; error: Error | null }> {
   try {
-    const estimatedWeight = options?.corrected?.weightKg ?? estimateWeight(packagingType);
+    const sizeBand = options?.sizeBand ?? 'unknown';
+    const weightEstimate = options?.corrected
+      ? null
+      : estimatePackagingWeight(packagingType, detectedMaterials, sizeBand);
+    const estimatedWeight =
+      options?.corrected?.weightKg ?? weightEstimate?.centralKg ?? 0.05;
 
     // Calculate material breakdown. The shares must sum to 100:
     // Math.round(100 / n) each gave 33/33/33 = 99 for three
@@ -138,7 +145,12 @@ export async function runResearchAgent(
 
     // Production footprint from the documented factors over
     // the known share only; null when no material has a factor.
-    const production = estimateProductionCo2e(materialBreakdown, estimatedWeight);
+    const production = estimateProductionCo2e(
+      materialBreakdown, estimatedWeight,
+      weightEstimate
+        ? { low: weightEstimate.lowKg, central: weightEstimate.centralKg, high: weightEstimate.highKg }
+        : null,
+    );
 
     // The score averages only the materials the heuristic
     // knows, renormalised over their share. An unknown material
@@ -212,6 +224,8 @@ export async function runResearchAgent(
       water_usage_liters: null,
       energy_consumption_mj: null,
       estimated_weight_kg: estimatedWeight,
+      weight_estimate: weightEstimate,
+      packaging_size_band: sizeBand,
     };
 
     return { result, error: null };

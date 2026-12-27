@@ -7,10 +7,15 @@ real restore always lands in a scratch Supabase project first,
 never straight into production.
 
 Honest status: the validation scripts below run offline and
-have been exercised on samples and a real export, but a true
-restore into an isolated Supabase project is still pending
-(see `docs/ops-monitoring.md`). This document is the procedure
-for that restore, not proof it has happened.
+have been exercised on samples and a real export; the staging
+database restore was completed by the owner on 2026-12-26
+(counts not recorded, signed-in isolation against the restored
+data not yet verified) and the photos backup decrypt was
+verified. A full scratch-project restore with photos opened
+through the app, and any auth-identity relink, are still
+unproven — see `docs/disaster-recovery.md` for the recorded
+state, the identity strategy, and the scratch rehearsal plan.
+This document is the procedure, not proof it has happened.
 
 ## What a backup is — and is not
 
@@ -34,10 +39,12 @@ newer tables (`project_checklists`, `user_supplies`,
 `diy_idea_cache`, `alert_events`, `ai_metrics`,
 `rate_limit_buckets`). Restored `public.users` rows keep their
 original ids; relinking them to sign-in identities after a
-real production loss is a manual step this procedure does not
-solve. That is another reason the first restore is always
-into a scratch project: to see exactly what comes back before
-deciding anything about production.
+real production loss is covered by the strategy in
+`docs/disaster-recovery.md` (preserve ids if possible, else
+remap by verified email; guest tokens do not survive a
+project move). That is another reason the first restore is
+always into a scratch project: to see exactly what comes back
+before deciding anything about production.
 
 ## The three secrets, kept apart
 
@@ -204,5 +211,9 @@ Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
   `docs/ops-monitoring.md`. No key material, no user data in
   the record.
 - The open proof is still one full scratch-project restore
-  (above). Until it is done and recorded, describe backups as
-  "decrypt-tested and validated", not "restore-proven".
+  (above, with the identity rehearsal in
+  `docs/disaster-recovery.md`). The 2026-12-26 staging restore
+  does not close it: counts unrecorded, signed-in isolation
+  unverified. Until the scratch run is done and recorded,
+  describe backups as "decrypt-tested and validated", not
+  "restore-proven".

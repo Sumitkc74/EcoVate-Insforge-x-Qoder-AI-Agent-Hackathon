@@ -99,3 +99,6 @@ date, deployed commit (or "not recorded"), manifest check result
 (proposed vs adopted + date). A bare "passed" without those is
 not a result. Never compare two providers/thresholds on point
 estimates whose intervals overlap heavily and call one better.
+
+
+Checker: `node eval/check-thresholds.mjs [metrics.json]` warn-only; `--enforce` only after owner adoption recorded here with date.

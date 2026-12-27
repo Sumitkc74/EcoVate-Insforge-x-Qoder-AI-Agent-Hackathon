@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Verify migrations 0008-0015 still contain the objects they
+ * Verify migrations 0008-0017 still contain the objects they
  * (filename kept at 0008-0014: maintenance.mjs and tests
- * reference it; coverage now includes 0015)
+ * reference it; coverage now includes 0015, 0016 and 0017)
  * exist to create, and that the final leaderboard functions
  * match docs/leaderboard.sql (migration drift).
  *
@@ -83,6 +83,23 @@ const EXPECTED = {
     /ERRCODE = 'serialization_failure'/,
     /ERRCODE = 'unique_violation'/,
   ],
+  '0016_scan_disposal.sql': [
+    /ADD COLUMN IF NOT EXISTS material_condition/i,
+    /'clean','contaminated','mixed_materials','unknown'/,
+    /ADD COLUMN IF NOT EXISTS disposal_recommendation/i,
+    /'recycle','compost_or_general_waste','specialist_collection','general_waste','check_local_rules','unknown'/,
+    /CREATE INDEX IF NOT EXISTS users_leaderboard_opt_out_idx/i,
+    /CREATE INDEX IF NOT EXISTS users_email_lower_idx/i,
+  ],
+  '0017_normalized_email_opt_out.sql': [
+    /ADD COLUMN email_normalized TEXT/i,
+    /GENERATED ALWAYS AS \(NULLIF\(LOWER\(BTRIM\(email\)\), ''\)\) STORED/i,
+    /CREATE INDEX IF NOT EXISTS users_email_normalized_opt_out_idx/i,
+    /CREATE OR REPLACE FUNCTION public\.leaderboard_opted_out\(/i,
+    /REVOKE ALL ON FUNCTION public\.leaderboard_opted_out\(uuid\[\], text\[\]\) FROM anon/i,
+    /GRANT EXECUTE ON FUNCTION public\.leaderboard_opted_out\(uuid\[\], text\[\]\) TO service_role/i,
+    /ADD COLUMN IF NOT EXISTS packaging_size_band/i,
+  ],
   '0014_leaderboard_per_user_dedupe.sql': [
     /CREATE OR REPLACE FUNCTION public\.leaderboard_top20\(\)/i,
     /CREATE OR REPLACE FUNCTION public\.leaderboard_period_top20\(p_since timestamptz\)/i,
@@ -141,4 +158,4 @@ if (failures) {
   console.error(`verify-migrations-0008-0014: ${failures} failure(s)`);
   process.exit(1);
 }
-console.log('verify-migrations-0008-0014: 8 migrations (0008-0015) OK, objects present, 0015 fails closed, leaderboard bodies match docs.');
+console.log('verify-migrations-0008-0014: 10 migrations (0008-0017) OK, objects present, 0015 fails closed, 0016/0017 columns present, leaderboard bodies match docs.');

@@ -1,4 +1,4 @@
-# Migration verification: 0008–0015
+# Migration verification: 0008–0017
 
 How to prove each repair/extension migration is actually in
 effect — offline (the files still contain what they must) and
@@ -11,7 +11,7 @@ with one protection quietly off.
 
 ```sh
 node scripts/verify-migrations.mjs            # numbering, copies, RLS, defined-before-use
-node scripts/verify-migrations-0008-0014.mjs  # per-migration objects 0008-0015 + leaderboard drift (filename predates 0015)
+node scripts/verify-migrations-0008-0014.mjs  # per-migration objects 0008-0017 + leaderboard drift (filename predates 0015)
 node scripts/validate-db-config.mjs           # tables/RLS/function grants across the sequence
 npx tsx tests/leaderboard-equivalence.test.mjs # TS fallback = SQL guard semantics
 ```
@@ -175,16 +175,83 @@ database backstop is the weaker 0013 form. Re-running 0015
 is safe (`CREATE OR REPLACE` + drop/recreate trigger) and
 does not touch existing rows.
 
+### 0016 — scan disposal columns + opt-out/email indexes
+
+```sql
+select column_name, data_type from information_schema.columns
+where table_schema = 'public' and table_name = 'scans'
+  and column_name in ('material_condition','disposal_recommendation')
+order by column_name;
+
+select conname, pg_get_constraintdef(oid) as definition
+from pg_constraint
+where conrelid = 'public.scans'::regclass
+  and (pg_get_constraintdef(oid) like '%material_condition%'
+    or pg_get_constraintdef(oid) like '%disposal_recommendation%');
+
+select indexname from pg_indexes
+where schemaname = 'public'
+  and indexname in ('users_leaderboard_opt_out_idx','users_email_lower_idx')
+order by indexname;
+```
+
+Expected: both columns (`text`); check constraints naming
+only `clean/contaminated/mixed_materials/unknown` and
+`recycle/compost_or_general_waste/specialist_collection/
+general_waste/check_local_rules/unknown` (plus null); both
+indexes. Live anon probe: `scripts/validate-db-config.mjs
+--live` selects `scans.material_condition` with the staging
+anon key, so a missing 0016 fails there (404 / column error)
+instead of looking like an empty table — it still cannot see
+the check constraints or indexes, which is what the SQL above
+is for. Until 0016 runs, scan inserts fall back to the
+pre-0016 column set and disposal/condition are not persisted.
+
+### 0017 — normalized-email opt-out + packaging size band
+
+```sql
+select column_name, is_generated, generation_expression
+from information_schema.columns
+where table_schema = 'public' and table_name = 'users'
+  and column_name = 'email_normalized';
+
+select column_name from information_schema.columns
+where table_schema = 'public' and table_name = 'scans'
+  and column_name = 'packaging_size_band';
+
+select indexname from pg_indexes
+where schemaname = 'public'
+  and indexname = 'users_email_normalized_opt_out_idx';
+
+select has_function_privilege('anon', 'public.leaderboard_opted_out(uuid[],text[])', 'execute') as anon_can,
+       has_function_privilege('service_role', 'public.leaderboard_opted_out(uuid[],text[])', 'execute') as service_can;
+```
+
+Expected: `email_normalized` present as a generated column
+whose expression is `NULLIF(LOWER(BTRIM(email)), '')`
+(spelling may vary by Postgres version — the semantics are
+trim + lower + empty-to-null, matching `normalizeEmail()`);
+`packaging_size_band` present; the partial opt-out index
+present; `anon_can = false`, `service_can = true` (the
+function returns opted-out users' emails). Live anon probe:
+`scripts/validate-db-config.mjs --live` selects
+`users.email_normalized`, so a missing 0017 fails there. The
+function itself is not RPC-probed (array arguments); its
+grants are pinned offline by `validate-db-config.mjs` and
+proven live only by the `has_function_privilege` query above.
+Until 0017 runs, the leaderboard route falls back to the
+previous targeted opt-out queries.
+
 ## Order and replay
 
 - Fresh project: run `supabase/migrations/` in numeric order,
-  0001 → 0015, then the live queries above.
+  0001 → 0017, then the live queries above.
 - Existing project: run only the files not yet run, in order.
   0014 must come after 0011 (it replaces the same functions);
   0013 after 0012; 0015 after 0013 (it replaces the same
   trigger function — running 0013 after 0015 would restore
   the warn-and-allow form).
-- Re-running any of 0008–0015 is safe by design
+- Re-running any of 0008–0017 is safe by design
   (`CREATE OR REPLACE` / `IF NOT EXISTS` throughout).
 - After any edit to `docs/leaderboard.sql`, the same bodies
   must land in 0003 and a new repair migration;

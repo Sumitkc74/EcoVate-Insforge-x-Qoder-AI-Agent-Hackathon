@@ -114,3 +114,7 @@ Until that lands, keep runs within one day's cap, or raise
 the cap deliberately for one sitting (as the 300 run did)
 and record it — do not hand-merge partial prediction files
 without recording that that is what happened.
+
+
+## Deployed commit (2026-12-27)
+Future runs must record deployed commit (40-hex, operator-supplied, never guessed), fixtures SHA-256, provider/model, cap limit/used and date in a sidecar run-record JSON beside predictions. Past runs: not recorded (null), do not backfill by inference. Groq/Gemini disposal runs in progress 2026-12-27; quota cap currently 1000, restore to 40 after completion.

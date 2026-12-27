@@ -29,7 +29,10 @@ import { serverDb } from '@/lib/data/supabase';
 import { imageUrlForDisplay } from '@/lib/data/storage';
 import { fetchAllRows } from '@/lib/pagination';
 import {
+  filterOptedOut,
   leaderboardFromRpc,
+  normalizeEmail,
+  optedOutRpcArgs,
   leaderboardPeriodStart,
   leaderboardPointsByUser,
   leaderboardRpcFallbackReason,
@@ -78,12 +81,42 @@ interface BoardMember { id: string; name: string; avatar: string | null }
  * board fails closed instead of serving unverified.
  */
 
-/** Targeted opt-out lookup: only rows matching board ids/emails. */
+/**
+ * Targeted opt-out lookup: only rows matching board ids/emails.
+ * Preferred path is the leaderboard_opted_out() RPC (migration
+ * 0017), which normalizes BOTH sides in the database
+ * (users.email_normalized = lower(trim(email))), so a merged
+ * duplicate row stored as ' Foo@Example.com ' — or an email
+ * containing LIKE wildcards (% _) — still matches. Until 0017
+ * runs, fall back to the previous targeted id/ilike queries
+ * (exact .in() for wildcard-unsafe emails) and warn: that
+ * fallback can miss case/space variants, which is exactly
+ * what 0017 fixes. Any other RPC error is returned, so the
+ * caller fails closed instead of serving unverified.
+ */
 async function targetedOptedOut(ids: string[], emails: string[]) {
-  const cleanEmails=[...new Set(emails.map(e=>e.trim().toLowerCase()).filter(Boolean))];
+  const args = optedOutRpcArgs(ids, emails);
+  if (args.p_ids.length === 0 && args.p_emails.length === 0) {
+    return { data: [] as { id: string; email: string | null }[], error: null };
+  }
+  const rpc = await serverDb.rpc('leaderboard_opted_out', args);
+  if (!rpc.error && Array.isArray(rpc.data)) {
+    return {
+      data: rpc.data as { id: string; email: string | null }[],
+      error: null,
+    };
+  }
+  if (rpc.error && !isMissingObjectError(rpc.error)) {
+    return { data: null, error: rpc.error };
+  }
+  warnMissingMigration(
+    'leaderboard_opted_out',
+    `opt-out lookup fell back to ilike matching (${rpc.error?.message ?? 'malformed RPC result'}); run supabase/migrations/0017_normalized_email_opt_out.sql`,
+  );
+  const cleanEmails = args.p_emails;
   const queries: PromiseLike<{data:unknown;error:{message:string}|null}>[]=[];
   if(ids.length) queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true).in('id',ids) as never);
-  if(cleanEmails.length && cleanEmails.every(e=>!/[,()"%_\\]/.test(e))) {
+  if(cleanEmails.length && cleanEmails.every(e=>!/[,()"\\%_]/.test(e))) {
     queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true)
       .or(cleanEmails.map(e=>`email.ilike.${e}`).join(',')) as never);
   } else if(cleanEmails.length) {
@@ -124,7 +157,7 @@ async function cachedBoardStillCurrent(cached: CachedBoard): Promise<boolean> {
     const outIds = new Set((optedOut.data as { id: string }[]).map((u) => u.id));
     const outEmails = new Set(
       (optedOut.data as { email: string | null }[])
-        .map((u) => (u.email || '').trim().toLowerCase())
+        .map((u) => normalizeEmail(u.email))
         .filter(Boolean),
     );
     if (ids.some((id) => outIds.has(id))) return false;
@@ -287,15 +320,7 @@ export async function GET(request: NextRequest) {
           `opt-out re-check skipped (${optOutError.message}); run docs/leaderboard.sql`,
         );
       } else if (Array.isArray(optedOut) && optedOut.length > 0) {
-        const outIds = new Set((optedOut as { id: string }[]).map((u) => u.id));
-        const outEmails = new Set(
-          (optedOut as { email: string | null }[])
-            .map((u) => (u.email || '').trim().toLowerCase())
-            .filter(Boolean),
-        );
-        rankedUsers = rankedUsers.filter(
-          (u) => !outIds.has(u.id) && !(u.email && outEmails.has(u.email.trim().toLowerCase())),
-        );
+        rankedUsers = filterOptedOut(rankedUsers, optedOut);
       }
     }
 
@@ -318,9 +343,7 @@ export async function GET(request: NextRequest) {
       period,
       body,
       cacheGeneration,
-      rankedUsers
-        .map((u) => (u.email || '').trim().toLowerCase())
-        .filter(Boolean),
+      rankedUsers.map((u) => normalizeEmail(u.email)).filter(Boolean),
     );
     return NextResponse.json(body, {
       headers: { 'Cache-Control': 'private, max-age=0, must-revalidate' },

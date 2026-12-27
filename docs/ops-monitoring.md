@@ -167,9 +167,15 @@ key lost); fresh backup encrypted to the new public key was
 decrypt-tested by the owner on Windows (`age -d` succeeded),
 and restore logic ran on a fresh real export (users 4, scans
 13, actions 22; leaderboard recomputed 64/35/35). A true
-restore into an isolated Supabase project is still pending.
-No real backup file was available locally, and the load
-target was a local build, not the deployed site.
+restore into an isolated Supabase project was still pending
+at that point. Update 2026-12-26: staging database restore
+completed by the owner (counts not recorded, signed-in
+isolation against restored staging data not yet verified);
+photos backup decrypt verified. Scratch-project restore +
+auth relink remain unproven — see
+`docs/disaster-recovery.md`. No real backup file was
+available locally, and the load target was a local build, not
+the deployed site.
 
 - **Backup-restore dry run:** `node scripts/backup-restore-test.mjs`
   (built-in sample, no file argument) — OK. It validated the

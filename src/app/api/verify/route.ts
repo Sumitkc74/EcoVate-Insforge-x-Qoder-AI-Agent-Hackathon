@@ -55,7 +55,7 @@ import { duplicateLookupFilter, formatPhotoHashes, isDuplicatePhoto, parsePhotoH
 import { assessServerPhotoHashAsync } from '@/lib/verify/server-photo-hash';
 import { verifyAwardFields, verifySaveError } from '@/lib/verify/verify-response';
 import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
-import { diyPointsForScan } from '@/lib/emission-factors';
+import { diyPointsForScan, parsePackagingSizeBand } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { createHash } from 'node:crypto';
 import { isMissingObjectError, warnMissingMigration } from '@/lib/migration-status';
@@ -405,6 +405,9 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       (scan as { materials?: string[] | null }).materials,
       serverPackagingType,
       correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
+      parsePackagingSizeBand(
+        (scan as { packaging_size_band?: unknown }).packaging_size_band,
+      ),
     );
 
     // Duplicate-photo guard: one awarded photo cannot earn

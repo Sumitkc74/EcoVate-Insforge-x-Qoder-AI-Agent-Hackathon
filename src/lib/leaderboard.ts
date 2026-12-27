@@ -75,9 +75,51 @@ function createdAtMicros(value: string): bigint | null {
 // by id) — merging every blank-email row into one entry would
 // pool strangers' scores. A real email merges case/space-
 // insensitively.
+/**
+ * The one email normalization, matching SQL
+ * NULLIF(LOWER(TRIM(email)), '') and the generated
+ * users.email_normalized column (migration 0017): trim +
+ * lowercase, blank = no email. Opt-out matching, person
+ * merging and cache member emails all use this, so a stored
+ * ' Foo@Example.com ' row is the same person everywhere.
+ */
+export function normalizeEmail(email: string | null | undefined): string {
+  return (email || '').trim().toLowerCase();
+}
+
 function personKey(user: Pick<LeaderboardUser, 'id' | 'email'>): string {
-  const email = (user.email || '').trim().toLowerCase();
+  const email = normalizeEmail(user.email);
   return email ? email : `id:${user.id}`;
+}
+
+/**
+ * Arguments for the leaderboard_opted_out(p_ids, p_emails) RPC
+ * (migration 0017): ids as-is, emails normalized + deduped in
+ * JS, and the database normalizes the stored side
+ * (email_normalized), so case/space variants and emails with
+ * LIKE wildcards (% _) match exactly — the old PostgREST
+ * ilike or-filter could do neither safely.
+ */
+export function optedOutRpcArgs(
+  ids: readonly string[],
+  emails: readonly (string | null | undefined)[],
+): { p_ids: string[]; p_emails: string[] } {
+  return {
+    p_ids: [...new Set(ids.filter(Boolean))],
+    p_emails: [...new Set(emails.map(normalizeEmail).filter(Boolean))],
+  };
+}
+
+/** Drop board rows whose id or normalized email opted out. */
+export function filterOptedOut<T extends { id: string; email?: string | null }>(
+  rows: readonly T[],
+  optedOut: readonly { id: string; email?: string | null }[],
+): T[] {
+  const outIds = new Set(optedOut.map((u) => u.id));
+  const outEmails = new Set(optedOut.map((u) => normalizeEmail(u.email)).filter(Boolean));
+  return rows.filter(
+    (u) => !outIds.has(u.id) && !outEmails.has(normalizeEmail(u.email)),
+  );
 }
 
 // Null / non-finite scores contribute 0 (SQL SUM ignores NULLs);

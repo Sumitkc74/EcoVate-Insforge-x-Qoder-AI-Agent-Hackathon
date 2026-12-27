@@ -22,6 +22,9 @@ re-running is not needed).
 | 0012 | `migrations/0012_duplicate_photo_bands.sql` | Generated dHash-band + SHA-256 columns and indexes for the duplicate-photo lookup, plus a trigger backstop against concurrent near-duplicate awards | — |
 | 0013 | `migrations/0013_duplicate_photo_exact_sha.sql` | Exact-bytes unique index for awarded photos + band-narrowed duplicate trigger | — |
 | 0014 | `migrations/0014_leaderboard_per_user_dedupe.sql` | Leaderboard double-count guard partitioned by (user_id, scan_id, action_type) on both boards (repairs a DB that ran 0003/0011; fresh installs already get the fix from 0003) | — |
+| 0015 | `migrations/0015_duplicate_trigger_fail_closed.sql` | Duplicate-photo trigger fails closed: unexpected errors reject as retryable `serialization_failure` instead of warn-and-allow (must run after 0013; re-running 0013 afterwards restores warn-and-allow) | — |
+| 0016 | `migrations/0016_scan_disposal.sql` | `scans.material_condition` + `scans.disposal_recommendation` (checked value sets) and leaderboard opt-out / lower-email indexes on `users` | — |
+| 0017 | `migrations/0017_normalized_email_opt_out.sql` | `users.email_normalized` generated column + `leaderboard_opted_out()` service-role-only lookup, and `scans.packaging_size_band` | — |
 
 The migration files are byte-identical copies of the originals
 above. The originals stay where existing docs link to them;
@@ -34,6 +37,6 @@ verifying a live database is `docs/migration-verification.md`. New SQL
 goes in as the next numbered migration first, then wherever
 else it needs to be referenced.
 
-The app tolerates 0002–0014 not having run yet (fallbacks are
+The app tolerates 0002–0017 not having run yet (fallbacks are
 noted in each file), so code can deploy before the SQL. 0001 is
 required for a new project.

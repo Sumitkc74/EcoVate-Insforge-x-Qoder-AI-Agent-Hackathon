@@ -35,10 +35,11 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     near(scenarios[1].effectiveFactor, 0.625 * 0.25));
   check('label says avoided production only, one route',
     /avoided production only/i.test(UPCYCLE_ESTIMATE_LABEL) && /one item, one route/i.test(UPCYCLE_ESTIMATE_LABEL));
-  // Points: formula unchanged; typical awards unchanged, the
-  // dropped landfill term moves only cardboard-box pricing.
-  check('PET bottle still 12 points', diyPointsForScan(['PET plastic'], 'bottle').points === 12);
-  check('aluminium can still 13 points', diyPointsForScan(['aluminum'], 'can').points === 13);
+  // Points: formula unchanged; the material-aware weight
+  // centrals move light plastic/aluminium down (published
+  // ~14.5 g PET bottle, ~13 g drink can). Past awards stand.
+  check('PET bottle 11 points on published-example weight', diyPointsForScan(['PET plastic'], 'bottle').points === 11);
+  check('aluminium can 11 points on published-example weight', diyPointsForScan(['aluminum'], 'can').points === 11);
   check('cardboard box 11 points (landfill term dropped, documented)',
     diyPointsForScan(['cardboard'], 'box').points === 11);
 }

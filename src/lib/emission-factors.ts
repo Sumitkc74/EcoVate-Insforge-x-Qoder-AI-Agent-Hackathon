@@ -240,16 +240,18 @@ export interface AvoidedEstimate extends Co2eRange {
 export function estimateAvoidedCo2e(
   breakdown: { material: string; percentage: number }[],
   weightKg: number | null | undefined,
+  weightRangeKg?: Co2eRange | null,
 ): AvoidedEstimate | null {
-  return estimateWithFactor(breakdown, weightKg, (factor) => factor.avoidedVsLandfill);
+  return estimateWithFactor(breakdown, weightKg, (factor) => factor.avoidedVsLandfill, weightRangeKg);
 }
 
 /** Recycling route, named explicitly: avoided vs landfill (WARM). */
 export function estimateRecyclingCo2e(
   breakdown: { material: string; percentage: number }[],
   weightKg: number | null | undefined,
+  weightRangeKg?: Co2eRange | null,
 ): AvoidedEstimate | null {
-  return estimateAvoidedCo2e(breakdown, weightKg);
+  return estimateAvoidedCo2e(breakdown, weightKg, weightRangeKg);
 }
 
 /**
@@ -286,8 +288,8 @@ export function estimateRecyclingCo2e(
  *             factor as the previous half-displacement central,
  *             now decomposed, so points pricing barely moves:
  *             only the dropped landfill term changes it, e.g.
- *             a cardboard box goes 12 -> 11 points, a PET
- *             bottle stays 12; past awards are unchanged);
+ *             a cardboard box goes 12 -> 11 points;
+ *             past awards are unchanged);
  *   high    = 0.8 x 1.0 x production high
  *             (long-lived project, most of a purchase avoided
  *             — still not full displacement).
@@ -340,18 +342,19 @@ function upcycleRangeFor(
 export function estimateUpcycleCo2e(
   breakdown: { material: string; percentage: number }[],
   weightKg: number | null | undefined,
+  weightRangeKg?: Co2eRange | null,
 ): AvoidedEstimate | null {
   const low = estimateWithFactor(
     breakdown, weightKg,
-    upcycleRangeFor(UPCYCLE_DISPLACEMENT.low, UPCYCLE_LIFESPAN_QUALITY.low, 'low'),
+    upcycleRangeFor(UPCYCLE_DISPLACEMENT.low, UPCYCLE_LIFESPAN_QUALITY.low, 'low'), weightRangeKg,
   );
   const central = estimateWithFactor(
     breakdown, weightKg,
-    upcycleRangeFor(UPCYCLE_DISPLACEMENT.central, UPCYCLE_LIFESPAN_QUALITY.central, 'central'),
+    upcycleRangeFor(UPCYCLE_DISPLACEMENT.central, UPCYCLE_LIFESPAN_QUALITY.central, 'central'), weightRangeKg,
   );
   const high = estimateWithFactor(
     breakdown, weightKg,
-    upcycleRangeFor(UPCYCLE_DISPLACEMENT.high, UPCYCLE_LIFESPAN_QUALITY.high, 'high'),
+    upcycleRangeFor(UPCYCLE_DISPLACEMENT.high, UPCYCLE_LIFESPAN_QUALITY.high, 'high'), weightRangeKg,
   );
   if (!low || !central || !high) return null;
   return { ...central, low: low.low, high: high.high };
@@ -400,14 +403,21 @@ export function upcycleSensitivity(
 export function estimateProductionCo2e(
   breakdown: { material: string; percentage: number }[],
   weightKg: number | null | undefined,
+  weightRangeKg?: Co2eRange | null,
 ): AvoidedEstimate | null {
-  return estimateWithFactor(breakdown, weightKg, (factor) => factor.productionKgCo2ePerKg);
+  return estimateWithFactor(breakdown, weightKg, (factor) => factor.productionKgCo2ePerKg, weightRangeKg);
 }
 
 function estimateWithFactor(
   breakdown: { material: string; percentage: number }[],
   weightKg: number | null | undefined,
   pick: (factor: EmissionFactor) => Co2eRange,
+  // Optional weight uncertainty (kg low/central/high): the low
+  // CO2e end uses the low weight, the high end the high weight,
+  // so a wide weight range (e.g. unknown-size box) honestly
+  // widens the CO2e range instead of hiding behind +/-30%.
+  // Central always uses weightKg (the points basis).
+  weightRangeKg?: Co2eRange | null,
 ): AvoidedEstimate | null {
   if (weightKg == null || !Number.isFinite(weightKg) || weightKg <= 0) return null;
   if (!breakdown || breakdown.length === 0) return null;
@@ -425,9 +435,13 @@ function estimateWithFactor(
     }
     knownSharePercent += share * 100;
     const range = pick(factor);
-    low += weightKg * share * range.low;
+    const lowWeight = weightRangeKg && Number.isFinite(weightRangeKg.low) && weightRangeKg.low > 0
+      ? Math.min(weightRangeKg.low, weightKg) : weightKg;
+    const highWeight = weightRangeKg && Number.isFinite(weightRangeKg.high) && weightRangeKg.high > 0
+      ? Math.max(weightRangeKg.high, weightKg) : weightKg;
+    low += lowWeight * share * range.low;
     central += weightKg * share * range.central;
-    high += weightKg * share * range.high;
+    high += highWeight * share * range.high;
   }
   if (knownSharePercent <= 0) return null;
   return { low, central, high, knownSharePercent: Math.round(knownSharePercent), unknownMaterials };
@@ -471,7 +485,68 @@ export function formatCo2eRange(range: Co2eRange): string {
  * (see lib/scan-corrections.ts) overrides the assumed basis
  * where callers pass it in.
  */
-/** Assumed packaging weight (kg) by type — the single source. */
+/**
+ * Material-aware assumed weight: packaging type x primary
+ * material x size band, as a low/central/high range (kg).
+ *
+ * Basis: docs/weights-online-sourced-check.md (2026-12-27) —
+ * published example weights found online, NOT measured here
+ * and NOT validated (the n>=30 weighed-items gate in
+ * docs/eval/weights-validation-protocol.md is still unmet, so
+ * every figure stays "assumed" in UI strings). Material
+ * dominates type: a PET bottle is ~14.5 g, a glass one
+ * 250-320 g; the old single per-type table (50 g for every
+ * bottle) was off by 2x+ for most materials, inflating
+ * plastic CO2e/points and understating glass/steel/paper.
+ *
+ * Rules, kept honest:
+ * - Where the doc gives a published range, low/high are that
+ *   range and central is its middle (or the published point).
+ * - Where it gives one published example, central is that
+ *   example and low/high are an illustrative uncertainty
+ *   around it (labelled as such in `basis`), not a published
+ *   min/max.
+ * - Size bands with a published example (small mailer vs
+ *   12-inch shipping box; 4 oz vs 8 oz jar) use those figures.
+ *   Other small/large bands scale the standard figure by a
+ *   disclosed assumption (small x0.6, large x1.8) — an
+ *   assumption, not a published weight, and `basis` says so.
+ * - Unknown size keeps the standard central (points never
+ *   mint from an unknown) but widens low/high to span the
+ *   published size examples where they exist.
+ * - A type x material with no published example falls back to
+ *   the old per-type assumed central with a wide range
+ *   (x0.4-x2.5), basis 'assumed_type' — never dressed up as
+ *   published.
+ * - A user-corrected weight (lib/scan-corrections.ts) still
+ *   overrides all of this; past point awards are never
+ *   recomputed when centrals move.
+ */
+export type PackagingSizeBand = 'small' | 'standard' | 'large' | 'unknown';
+export const PACKAGING_SIZE_BANDS: readonly PackagingSizeBand[] = [
+  'small', 'standard', 'large', 'unknown',
+];
+export function parsePackagingSizeBand(value: unknown): PackagingSizeBand {
+  return value === 'small' || value === 'standard' || value === 'large'
+    ? value : 'unknown';
+}
+
+export interface WeightEstimate {
+  /** kg, low <= central <= high. Central is the points/CO2e basis. */
+  lowKg: number;
+  centralKg: number;
+  highKg: number;
+  packagingType: string;
+  /** Primary material the estimate keyed on, or null. */
+  material: string | null;
+  sizeBand: PackagingSizeBand;
+  /** 'published_range' = doc example; 'assumed_type' = fallback. */
+  source: 'published_range' | 'assumed_type';
+  /** Plain-English basis for the UI; says assumed/not measured. */
+  basis: string;
+}
+
+/** Old per-type assumed centrals (kg): fallback + unknown material. */
 export const ASSUMED_WEIGHT_KG_BY_PACKAGING: Record<string, number> = {
   bottle: 0.05,
   box: 0.1,
@@ -483,16 +558,160 @@ export const ASSUMED_WEIGHT_KG_BY_PACKAGING: Record<string, number> = {
   carton: 0.08,
 };
 
+type MaterialFamily =
+  | 'pet' | 'hdpe' | 'ldpe' | 'plastic' | 'glass' | 'aluminum'
+  | 'steel' | 'metal' | 'paper' | 'cardboard' | 'lined_carton' | 'other';
+
+function materialFamily(material: string | null | undefined): MaterialFamily {
+  const key = (material ?? '').trim().toLowerCase();
+  if (!key || key === 'unknown' || key === 'trash') return 'other';
+  if (/tetra|lined carton|aseptic/.test(key)) return 'lined_carton';
+  if (/aluminium|aluminum/.test(key)) return 'aluminum';
+  if (/steel|tinplate/.test(key)) return 'steel';
+  if (/glass/.test(key)) return 'glass';
+  if (/cardboard|corrugated|boxboard|cartonboard/.test(key)) return 'cardboard';
+  if (/paper/.test(key)) return 'paper';
+  if (/\bpet\b|pet plastic/.test(key)) return 'pet';
+  if (/hdpe/.test(key)) return 'hdpe';
+  if (/ldpe/.test(key)) return 'ldpe';
+  if (/metal/.test(key)) return 'metal';
+  if (/plastic|polypropylene|\bpp\b|bioplastic|film|wrapper/.test(key)) return 'plastic';
+  return 'other';
+}
+
+interface PublishedWeight {
+  lowG: number; centralG: number; highG: number; example: string;
+  /** Published size examples, when the doc gives them. */
+  small?: PublishedWeight; large?: PublishedWeight;
+  /** Unknown-size span (published examples), central unchanged. */
+  unknownLowG?: number; unknownHighG?: number;
+}
+
+// Grams, from docs/weights-online-sourced-check.md only.
+// Key: `${type}:${family}`; family groups share an entry where
+// the doc's example covers them (plastic bottle ~ PET example).
+const PUBLISHED_WEIGHTS: Record<string, PublishedWeight> = {
+  'bottle:pet': { lowG: 10, centralG: 14.5, highG: 22, example: 'a published 500 ml PET bottle with cap (about 14.5 g)' },
+  'bottle:plastic': { lowG: 10, centralG: 14.5, highG: 30, example: 'a published 500 ml PET bottle with cap (about 14.5 g); other plastics vary more' },
+  'bottle:glass': { lowG: 250, centralG: 285, highG: 320, example: 'a published 500 ml glass bottle (250–320 g)' },
+  'box:cardboard': {
+    lowG: 64, centralG: 100, highG: 490, example: 'published cardboard boxes, from a small mailer (64–109 g) to a 12-inch shipping box (400–490 g)',
+    small: { lowG: 64, centralG: 86, highG: 109, example: 'a published small mailer box (64–109 g)' },
+    large: { lowG: 400, centralG: 445, highG: 490, example: 'a published 12-inch shipping box (400–490 g)' },
+  },
+  'box:paper': {
+    lowG: 64, centralG: 100, highG: 490, example: 'published cardboard boxes, from a small mailer (64–109 g) to a 12-inch shipping box (400–490 g)',
+    small: { lowG: 64, centralG: 86, highG: 109, example: 'a published small mailer box (64–109 g)' },
+    large: { lowG: 400, centralG: 445, highG: 490, example: 'a published 12-inch shipping box (400–490 g)' },
+  },
+  'bag:hdpe': { lowG: 6, centralG: 8.12, highG: 12, example: 'a published thin HDPE carrier bag (about 8 g)' },
+  'bag:ldpe': { lowG: 25, centralG: 34.94, highG: 45, example: 'a published heavy LDPE bag for life (about 35 g)' },
+  'bag:plastic': { lowG: 6, centralG: 8.12, highG: 35, example: 'published plastic carrier bags, from a thin HDPE bag (about 8 g) to a heavy bag for life (about 35 g)' },
+  'bag:paper': { lowG: 40, centralG: 55.2, highG: 75, example: 'a published paper carrier bag (about 55 g)' },
+  'jar:glass': {
+    lowG: 180, centralG: 205, highG: 230, example: 'a published 8 oz glass mason jar (180–230 g)',
+    small: { lowG: 100, centralG: 115, highG: 130, example: 'a published 4 oz glass mason jar (100–130 g)' },
+    unknownLowG: 100, unknownHighG: 230,
+  },
+  'can:aluminum': { lowG: 11, centralG: 13, highG: 16, example: 'a published average aluminium drink can (about 13 g)' },
+  'can:steel': { lowG: 48, centralG: 50, highG: 52, example: 'a published 400 g steel food can, empty (48–52 g)' },
+  'can:metal': { lowG: 13, centralG: 30, highG: 50, example: 'published cans, from an aluminium drink can (about 13 g) to a steel food can (48–52 g)' },
+  'wrapper:plastic': { lowG: 8, centralG: 12.5, highG: 18, example: 'a published metallised chip bag (about 12.5 g)' },
+  'container:plastic': { lowG: 8, centralG: 10, highG: 14, example: 'published plastic food tubs (about 9–11 g)' },
+  'carton:lined_carton': { lowG: 26, centralG: 35, highG: 40, example: 'a published 1 litre beverage carton (26–40 g)' },
+  'carton:cardboard': { lowG: 26, centralG: 35, highG: 40, example: 'a published 1 litre beverage carton (26–40 g)' },
+  'carton:paper': { lowG: 26, centralG: 35, highG: 40, example: 'a published 1 litre beverage carton (26–40 g)' },
+};
+
+// Disclosed size-scaling assumption where no published size
+// example exists (see header). Not a measured factor.
+const SIZE_SCALE: Record<'small' | 'large', number> = { small: 0.6, large: 1.8 };
+
+const grams = (g: number) => Math.round(g * 100) / 100000; // g -> kg, 0.01 g
+
 /**
- * Assumed packaging weight (kg) by type, or null when there is
- * no packaging type to assume from. An unlisted type gets the
- * 50 g default; a missing type gets no weight, and therefore
- * no factor saving and base points only.
+ * Assumed weight range for a scan from its packaging type,
+ * primary (first/dominant) material and size band. Null when
+ * there is no packaging type to assume from. The primary
+ * material keys the weight because it is the physical item;
+ * the material split still drives the CO2e factors.
  */
-export function assumedWeightKg(packagingType: string | null | undefined): number | null {
-  const key = (packagingType ?? '').trim().toLowerCase();
-  if (!key) return null;
-  return ASSUMED_WEIGHT_KG_BY_PACKAGING[key] ?? 0.05;
+export function estimatePackagingWeight(
+  packagingType: string | null | undefined,
+  materials?: readonly string[] | null,
+  sizeBand: PackagingSizeBand = 'unknown',
+): WeightEstimate | null {
+  const type = (packagingType ?? '').trim().toLowerCase();
+  if (!type) return null;
+  const material = (materials ?? []).find(
+    (m) => typeof m === 'string' && m.trim() !== '',
+  )?.trim() ?? null;
+  const family = materialFamily(material);
+  const published = PUBLISHED_WEIGHTS[`${type}:${family}`];
+  const sizeNote = sizeBand === 'unknown'
+    ? ' Size was not given, so the range may be wider.'
+    : '';
+  if (!published) {
+    const centralKg = ASSUMED_WEIGHT_KG_BY_PACKAGING[type] ?? 0.05;
+    const scale = sizeBand === 'small' || sizeBand === 'large' ? SIZE_SCALE[sizeBand] : 1;
+    return {
+      lowKg: grams(centralKg * 1000 * scale * 0.4),
+      centralKg: grams(centralKg * 1000 * scale),
+      highKg: grams(centralKg * 1000 * scale * 2.5),
+      packagingType: type, material, sizeBand, source: 'assumed_type',
+      basis: `Assumed weight for a ${type} — no published example for this material, so the range is wide. Not measured; correct the weight below if you know it.${sizeNote}`,
+    };
+  }
+  let entry = published;
+  let scaled = false;
+  if (sizeBand === 'small' || sizeBand === 'large') {
+    if (published[sizeBand]) entry = published[sizeBand]!;
+    else scaled = true;
+  }
+  const scale = scaled ? SIZE_SCALE[sizeBand as 'small' | 'large'] : 1;
+  const lowG = sizeBand === 'unknown' && published.unknownLowG != null
+    ? published.unknownLowG : entry.lowG * scale;
+  const highG = sizeBand === 'unknown' && published.unknownHighG != null
+    ? published.unknownHighG : entry.highG * scale;
+  return {
+    lowKg: grams(lowG),
+    centralKg: grams(entry.centralG * scale),
+    highKg: grams(highG),
+    packagingType: type, material, sizeBand, source: 'published_range',
+    basis: `Assumed from ${entry.example}. Published example, not measured on your item — correct the weight below if you know it.${scaled ? ' The size adjustment is an assumption, not a published weight.' : ''}${sizeNote}`,
+  };
+}
+
+/**
+ * Central assumed weight (kg), or null with no packaging type.
+ * With materials/size this is the material-aware central;
+ * type-only keeps the old per-type table (unknown material).
+ * An unlisted type gets the 50 g default.
+ */
+export function assumedWeightKg(
+  packagingType: string | null | undefined,
+  materials?: readonly string[] | null,
+  sizeBand: PackagingSizeBand = 'unknown',
+): number | null {
+  if (!materials || materials.length === 0) {
+    const key = (packagingType ?? '').trim().toLowerCase();
+    if (!key) return null;
+    const central = ASSUMED_WEIGHT_KG_BY_PACKAGING[key] ?? 0.05;
+    const scale = sizeBand === 'small' || sizeBand === 'large' ? SIZE_SCALE[sizeBand] : 1;
+    return grams(central * 1000 * scale);
+  }
+  return estimatePackagingWeight(packagingType, materials, sizeBand)?.centralKg ?? null;
+}
+
+/** "about 15 g (roughly 10–22 g)" / kg above a kilogram. */
+export function formatWeightEstimate(w: WeightEstimate): string {
+  const fmt = (kg: number) => (kg >= 1
+    ? `${Math.round(kg * 100) / 100} kg`
+    : `${Math.round(kg * 1000)} g`);
+  const range = w.highKg < 1
+    ? `${Math.round(w.lowKg * 1000)}–${Math.round(w.highKg * 1000)} g`
+    : `${fmt(w.lowKg)}–${fmt(w.highKg)}`;
+  return `about ${fmt(w.centralKg)} (roughly ${range})`;
 }
 
 /**
@@ -542,9 +761,14 @@ export function factorSavingForScan(
   materials: string[] | null | undefined,
   packagingType: string | null | undefined,
   corrected?: CorrectedBasis | null,
+  sizeBand: PackagingSizeBand = 'unknown',
 ): AvoidedEstimate | null {
   if (corrected) return estimateUpcycleCo2e(corrected.breakdown, corrected.weightKg);
-  return estimateUpcycleCo2e(equalShareBreakdown(materials), assumedWeightKg(packagingType));
+  const weight = estimatePackagingWeight(packagingType, materials, sizeBand);
+  if (!weight) return null;
+  return estimateUpcycleCo2e(equalShareBreakdown(materials), weight.centralKg, {
+    low: weight.lowKg, central: weight.centralKg, high: weight.highKg,
+  });
 }
 
 /** Recycling-basis potential for a scan (display only; never points). */
@@ -552,9 +776,14 @@ export function recyclingPotentialForScan(
   materials: string[] | null | undefined,
   packagingType: string | null | undefined,
   corrected?: CorrectedBasis | null,
+  sizeBand: PackagingSizeBand = 'unknown',
 ): AvoidedEstimate | null {
   if (corrected) return estimateRecyclingCo2e(corrected.breakdown, corrected.weightKg);
-  return estimateRecyclingCo2e(equalShareBreakdown(materials), assumedWeightKg(packagingType));
+  const weight = estimatePackagingWeight(packagingType, materials, sizeBand);
+  if (!weight) return null;
+  return estimateRecyclingCo2e(equalShareBreakdown(materials), weight.centralKg, {
+    low: weight.lowKg, central: weight.centralKg, high: weight.highKg,
+  });
 }
 
 /** Points every verified DIY project earns, factor saving or not. */
@@ -587,7 +816,11 @@ export function diyPointsForScan(
   materials: string[] | null | undefined,
   packagingType: string | null | undefined,
   corrected?: CorrectedBasis | null,
-): { saving: AvoidedEstimate | null; points: number } {
-  const saving = factorSavingForScan(materials, packagingType, corrected);
-  return { saving, points: diyPointsForFactorSaving(saving?.central) };
+  sizeBand: PackagingSizeBand = 'unknown',
+): { saving: AvoidedEstimate | null; points: number; weight: WeightEstimate | null } {
+  const saving = factorSavingForScan(materials, packagingType, corrected, sizeBand);
+  const weight = corrected
+    ? null
+    : estimatePackagingWeight(packagingType, materials, sizeBand);
+  return { saving, points: diyPointsForFactorSaving(saving?.central), weight };
 }

@@ -120,7 +120,7 @@ export function storageKeyFromUrl(url) {
 
 export const DRIFT_CHECKS = [
   'scripts/verify-migrations.mjs',
-  'scripts/verify-migrations-0008-0014.mjs', // covers 0008-0015; filename predates 0015
+  'scripts/verify-migrations-0008-0014.mjs', // covers 0008-0017; filename predates 0015
   'scripts/validate-db-config.mjs',
 ];
 

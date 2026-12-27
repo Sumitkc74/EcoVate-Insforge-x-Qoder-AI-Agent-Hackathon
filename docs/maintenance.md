@@ -14,8 +14,10 @@ alert secrets mirroring the hosting env (`ALERT_EMAIL` +
 `RESEND_API_KEY` and/or `ALERT_WEBHOOK_URL`, thresholds
 optional); unset alert secrets fail `--alert-check` on purpose.
 That proves config shape in the Actions environment only —
-end-to-end delivery is still `POST /api/alerts/test` against
-the deployed app. Workflow files cannot be pushed through
+end-to-end delivery is `scripts/alert-delivery-test.mjs
+--send` (dry-run by default; sends one real test alert via
+the token-gated `POST /api/alerts/test`, refuses without
+`BACKUP_TOKEN` + explicit confirm) against the deployed app. Workflow files cannot be pushed through
 push-files (no Workflows permission); upload via the GitHub
 web UI.
 
@@ -116,9 +118,9 @@ Three layers, cheapest first:
    `verify-migrations.mjs` (numbering, byte-identical copies,
    RLS coverage, defined-before-use),
    `verify-migrations-0008-0014.mjs` (repair migrations
-   0008–0015 still contain their objects, incl. 0015's
+   0008–0017 still contain their objects, incl. 0015's
    fail-closed trigger with no `RAISE WARNING`; filename
-   predates 0015; final leaderboard bodies match
+   predates 0015; 0016 disposal columns/indexes present; final leaderboard bodies match
    `docs/leaderboard.sql`), and `validate-db-config.mjs`
    (tables/RLS/grants across the sequence).
 2. **Live probes, continuous** — owner-only `GET /api/metrics`
@@ -137,5 +139,5 @@ Three layers, cheapest first:
 Drift found by layer 1 is fixed in the repo (edit both copies
 or neither). Drift found by layers 2–3 is fixed by running
 the named migration file in the Supabase SQL editor — all of
-0008–0015 are safe to re-run (0015 after 0013; re-running
+0008–0017 are safe to re-run (0015 after 0013; re-running
 0013 afterwards would restore the warn-and-allow trigger).

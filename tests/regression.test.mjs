@@ -513,16 +513,18 @@ console.log(`\n${passed} passed`);
     && equalShareBreakdown(null).length === 0);
 
   // Upcycle basis (separate from recycling, avoided
-  // production only): 50 g PET bottle 0.05 x 0.625
-  // displacement x 0.8 lifespan/quality x 3.9 production
-  // = 0.0975 kg central -> 12 points, whatever any AI idea claimed.
+  // production only) on the material-aware weight: a PET
+  // bottle is ~14.5 g (published example), not the old 50 g
+  // per-type assumption: 0.0145 x 0.625 displacement x 0.8
+  // lifespan/quality x 3.9 production = 0.028275 -> 11 points,
+  // whatever any AI idea claimed. Past awards are unchanged.
   const bottle = diyPointsForScan(['PET plastic'], 'bottle');
   check('PET bottle upcycle saving and points', bottle.saving !== null
-    && Math.abs(bottle.saving.central - 0.0975) < 1e-9 && bottle.points === 12);
-  // 30 g aluminium can: 0.03 x 0.5 x 9.1 = 0.1365 -> 13.
+    && Math.abs(bottle.saving.central - 0.028275) < 1e-9 && bottle.points === 11);
+  // 13 g aluminium drink can: 0.013 x 0.5 x 9.1 = 0.05915 -> 11.
   const can = diyPointsForScan(['aluminum'], 'can');
   check('aluminium can upcycle saving and points', can.saving !== null
-    && Math.abs(can.saving.central - 0.1365) < 1e-9 && can.points === 13);
+    && Math.abs(can.saving.central - 0.05915) < 1e-9 && can.points === 11);
   // A validated heavy correction hits the saving cap -> 30.
   check('cap binds on corrected heavy aluminium',
     diyPointsForScan(['aluminum'], 'box', {
@@ -539,12 +541,13 @@ console.log(`\n${passed} passed`);
   check('no packaging type, base points only', noType.saving === null && noType.points === 10);
   check('factor saving null without weight basis',
     factorSavingForScan(['glass'], '') === null);
-  // Partial coverage: half glass jar (0.08 kg) counts, bioplastic
-  // share excluded: 0.08 x 0.5 x 0.5 x 1.4 = 0.028 -> 11.
+  // Partial coverage: half glass jar (0.205 kg material-aware
+  // central) counts, bioplastic share excluded:
+  // 0.205 x 0.5 x 0.5 x 1.4 = 0.07175 -> 11.
   const partial = diyPointsForScan(['glass', 'bioplastic'], 'jar');
   check('partial factor coverage priced on known share', partial.saving !== null
     && partial.saving.knownSharePercent === 50
-    && Math.abs(partial.saving.central - 0.028) < 1e-9 && partial.points === 11);
+    && Math.abs(partial.saving.central - 0.07175) < 1e-9 && partial.points === 11);
   console.log(`\n${passed} passed total`);
 }
 
@@ -583,8 +586,10 @@ console.log(`\n${passed} passed`);
 
   // Research agent on documented factors; water/energy null.
   const pet = (await runResearchAgent(['PET plastic'], 'bottle')).result;
+  // Material-aware weight: 14.5 g PET bottle x 3.9 = 0.057 kg.
   check('sliceA research PET footprint from factor table',
-    pet !== null && Math.abs(pet.carbon_footprint_kg - 0.195) < 1e-9
+    pet !== null && Math.abs(pet.carbon_footprint_kg - 0.057) < 1e-9
+    && Math.abs(pet.estimated_weight_kg - 0.0145) < 1e-9
     && pet.material_breakdown[0].carbon_intensity === 3.9
     && pet.carbon_footprint_known_share_percent === 100);
   check('sliceA research water/energy null, not invented',

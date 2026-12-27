@@ -54,8 +54,8 @@ export const PROD_REF = 'bbjyzqowxnanwpplxogl';
 // table -> a column that must exist; selecting it proves both the
 // table and the column are in the PostgREST schema cache.
 export const TABLE_PROBES = {
-  users: 'id',
-  scans: 'id',
+  users: 'email_normalized', // 0017 generated column: proves opt-out migration live
+  scans: 'material_condition', // 0016 column: proves table + disposal migration live
   user_actions: 'id',
   usage_attempts: 'id',
   diy_idea_cache: 'cache_key',
@@ -83,6 +83,7 @@ export const ALL_FUNCTIONS = [
   'user_analytics',
   'check_rate_limit',
   'prune_rate_limit_buckets',
+  'leaderboard_opted_out', // 0017; grants checked offline, not RPC-probed (array args)
 ];
 
 /** Classify an anon table probe. Returns {ok, reason}. */
@@ -150,6 +151,14 @@ export function analyzeMigrations(files) {
     ['leaderboard opt-out column', /leaderboard_opt_out/],
     ['completion double-count guard', /completion_rank/i],
     ['verify photo hash column', /verify_photo_hash/],
+    ['0016 material_condition column', /material_condition/],
+    ['0016 disposal_recommendation column', /disposal_recommendation/],
+    ['0016 opt-out index', /users_leaderboard_opt_out_idx/],
+    ['0016 lower-email index', /users_email_lower_idx/],
+    ['0015 fail-closed trigger', /duplicate-photo check unavailable, retry/],
+    ['0017 email_normalized column', /email_normalized/],
+    ['0017 leaderboard_opted_out function', /leaderboard_opted_out/],
+    ['0017 packaging_size_band column', /packaging_size_band/],
   ];
   for (const [label, re] of required) if (!re.test(all)) failures.push(`missing: ${label}`);
   return { failures, tables: [...tables].sort(), rlsTables: [...rls].sort() };

@@ -279,6 +279,10 @@ export interface ScanResult {
   // made before this field existed don't carry it, and the Impact
   // tab falls back to a generic estimate note.
   estimated_weight_kg?: number | null;
+  // Material-aware weight range + plain-English basis, and the
+  // user-given size band behind it (absent on older scans).
+  weight_estimate?: import('../emission-factors').WeightEstimate | null;
+  packaging_size_band?: import('../emission-factors').PackagingSizeBand;
   // User-corrected basis, when saved (null/absent = assumed).
   corrected_weight_kg?: number | null;
   corrected_material_breakdown?: { material: string; percentage: number }[] | null;

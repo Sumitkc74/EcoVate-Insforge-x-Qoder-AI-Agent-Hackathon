@@ -27,6 +27,7 @@ import { sanitizeImageBytes } from '@/lib/image-metadata';
 import { runVisionAgent } from '@/lib/agents/vision-agent';
 import { runDIYAgent, generatePhotoTips } from '@/lib/agents/diy-agent';
 import { runResearchAgent } from '@/lib/agents/research-agent';
+import { parsePackagingSizeBand } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { NO_FILTERS, parseMaxMinutes, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
 import { filterFeasibleIdeas } from '@/lib/diy-feasibility';
@@ -344,6 +345,9 @@ async function getDiyIdeas(
     const corrected = correctionFromScanRow(scan);
     const { result: research } = await runResearchAgent(scan.materials || [], packagingType, {
       corrected,
+      sizeBand: parsePackagingSizeBand(
+        (scan as { packaging_size_band?: unknown }).packaging_size_band,
+      ),
     });
     const researchJson = research
       ? {
@@ -353,6 +357,8 @@ async function getDiyIdeas(
           estimated_weight_kg: research.estimated_weight_kg,
           corrected_weight_kg: corrected?.weightKg ?? null,
           corrected_material_breakdown: corrected?.breakdown ?? null,
+          weight_estimate: research.weight_estimate,
+          packaging_size_band: research.packaging_size_band,
         }
       : null;
 
