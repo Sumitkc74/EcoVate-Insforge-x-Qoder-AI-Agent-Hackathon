@@ -1,0 +1,92 @@
+# Scheduled maintenance + alert-config check (item 15).
+#
+# Schedule runs READ-ONLY modes only: offline migration drift
+# (--check), offline alert config (--alert-check, booleans only,
+# sends nothing), and live counts (--report, deletes nothing).
+# Deletes (--apply) are manual workflow_dispatch only and need
+# the confirm input typed as "apply" — a schedule can never
+# delete. See docs/maintenance.md.
+#
+# Required repository secrets (values never in this file):
+#   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+#   ECOVATE_MAINTENANCE_TARGET (the SUPABASE_URL host, exactly)
+# Alert secrets mirror the hosting env so --alert-check proves
+# the same shape delivery uses; if they are unset here the
+# alert-check step fails on purpose (config not proven):
+#   ALERT_EMAIL, RESEND_API_KEY and/or ALERT_WEBHOOK_URL
+# Optional threshold secrets are passed through when set.
+# This proves config shape in THIS environment only; end-to-end
+# delivery is POST /api/alerts/test against the deployed app.
+#
+# NOTE: this file lives under .github/workflows/, so it cannot be
+# pushed through the push-files route (no Workflows permission);
+# upload it through the GitHub web UI instead.
+name: Maintenance
+
+on:
+  schedule:
+    # Weekly, Monday 17:23 UTC (~09:23 PST). Report-only.
+    - cron: "23 17 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "report (read-only counts) or apply (bounded deletes)"
+        type: choice
+        options: [report, apply]
+        default: report
+      confirm:
+        description: 'Type "apply" to confirm deletes (apply mode only)'
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintenance:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ECOVATE_MAINTENANCE_TARGET: ${{ secrets.ECOVATE_MAINTENANCE_TARGET }}
+      ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      ALERT_ROUTE_FAILURES: ${{ secrets.ALERT_ROUTE_FAILURES }}
+      ALERT_GUEST_LIMIT_HITS: ${{ secrets.ALERT_GUEST_LIMIT_HITS }}
+      ALERT_PROVIDER_FAILURES: ${{ secrets.ALERT_PROVIDER_FAILURES }}
+      ALERT_LATENCY_MS: ${{ secrets.ALERT_LATENCY_MS }}
+      ALERT_LATENCY_COUNT: ${{ secrets.ALERT_LATENCY_COUNT }}
+      ALERT_RATE_LIMIT_FALLBACKS: ${{ secrets.ALERT_RATE_LIMIT_FALLBACKS }}
+      ALERT_DB_FAILURES: ${{ secrets.ALERT_DB_FAILURES }}
+      ALERT_DELETION_FAILURES: ${{ secrets.ALERT_DELETION_FAILURES }}
+      ALERT_COST_USD_PER_HOUR: ${{ secrets.ALERT_COST_USD_PER_HOUR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      # No npm ci: maintenance + drift scripts use Node built-ins.
+      - name: Migration drift (offline)
+        run: node scripts/maintenance.mjs --check
+      - name: Alert config (offline, sends nothing)
+        run: node scripts/maintenance.mjs --alert-check
+      - name: Maintenance report (read-only counts)
+        if: github.event_name == 'schedule' || inputs.mode == 'report'
+        env:
+          ECOVATE_MAINTENANCE_CONFIRM: report
+        run: node scripts/maintenance.mjs --report
+      - name: Maintenance apply (manual, bounded deletes)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'apply'
+        env:
+          ECOVATE_MAINTENANCE_CONFIRM: apply
+          CONFIRM_INPUT: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM_INPUT" != "apply" ]; then
+            echo "Refusing: type apply in the confirm input to delete."
+            exit 1
+          fi
+          node scripts/maintenance.mjs --apply
