@@ -45,7 +45,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RESTORE_ORDER, validateBackup } from './backup-restore-test.mjs';
+import { BACKUP_PRIMARY_KEYS, RESTORE_ORDER, validateBackup } from './backup-restore-test.mjs';
 import { PROD_REF } from './validate-db-config.mjs';
 
 export const ISOLATED_SAMPLE = {
@@ -98,7 +98,11 @@ export function simulateIsolatedRestore(backup) {
 
   for (const table of RESTORE_ORDER) {
     for (const row of tables[table] ?? []) {
-      if (db[table].has(row.id)) continue; // duplicate id already a failure
+      // Key by the table's primary key (checklists/supplies/
+      // diy_idea_cache have no `id` column).
+      const rowKey = BACKUP_PRIMARY_KEYS[table]
+        .map((col) => String(row?.[col] ?? '')).join('\u0000');
+      if (db[table].has(rowKey)) continue; // duplicate key already a failure
       if (table === 'user_actions' && row.action_type === 'diy_completed') {
         const key = `${row.user_id}:${row.scan_id}`;
         if (row.scan_id && completedKeys.has(key)) {
@@ -112,7 +116,7 @@ export function simulateIsolatedRestore(backup) {
         if (row.scan_id) completedKeys.add(key);
         if (row.verify_photo_hash) awardedHashes.add(`${row.user_id}:${row.verify_photo_hash}`);
       }
-      db[table].set(row.id, row);
+      db[table].set(rowKey, row);
     }
   }
 

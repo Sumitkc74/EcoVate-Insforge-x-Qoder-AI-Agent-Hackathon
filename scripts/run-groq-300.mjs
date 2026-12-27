@@ -117,7 +117,9 @@ function loadJsonl(file) {
 }
 
 function score(out, fixturesPath) {
-  const scored = spawnSync(process.execPath, ['eval/score.mjs', '--coarse', fixturesPath, out], { encoding: 'utf8' });
+  // Partial by design until 300/300: --allow-partial scores the
+  // in-progress file (flagged partial); duplicates still reject.
+  const scored = spawnSync(process.execPath, ['eval/score.mjs', '--coarse', '--allow-partial', fixturesPath, out], { encoding: 'utf8' });
   console.log(`--- score groq (${out}) ---\n${scored.stdout || scored.stderr}`);
   return scored.status === 0;
 }

@@ -52,19 +52,25 @@ the deployed commit (`git rev-parse HEAD` of the deployment, per
 `docs/benchmark-reproducibility.md`); a model name without a commit
 does not identify the prompt.
 
-## Warnings (generated 2026-12-26)
+## Warnings (updated 2026-12-27)
 
-- **Groq 300 partial:** `eval/RESULTS.md` reports 57 attempted
-  rows; `eval/predictions-groq-300.jsonl` now has **120 rows**
-  (96 tagged `groq/qwen3.8-27b`, 24 error rows). The published
-  partial numbers (exact 0.825 on 57) do not describe the current
-  file. Do not quote either until the file is re-scored, RESULTS.md
-  is updated with the new denominator, and the manifest is
-  regenerated — and still not as a completed Groq 300 or a provider
-  comparison (120/300, quota-selected).
-- All other runs match their published denominators locally:
-  Gemini held-out 300/300, Gemini development 300/300, both
-  smokes 20/20. Fixture overlap dev vs held-out: 0 ids.
+- **Groq 300 partial:** reconciled 2026-12-27 at 137 recorded
+  rows / 132 non-error, exact 0.818 partial (112/137,
+  availability-confounded) in `eval/RESULTS.md`. The local
+  `eval/predictions-groq-300.jsonl` keeps changing while the
+  resume runs, so its hash/count drift from the committed
+  manifest until the run finishes; regenerate the manifest and
+  re-score strict (no `--allow-partial`) at 300/300 before
+  quoting anything — and never as a provider comparison before
+  then.
+- Completed runs: Gemini held-out 300/300 (exact 0.913),
+  Gemini disposal-prompt held-out re-run 300/300 (exact 0.887),
+  Garbage Dataset v2 indoor-filtered 240/240 (exact 0.767),
+  Gemini development 300/300 (exact 0.777 corrected), disposal
+  routes 117/117 cases (route exact 0.581 before the
+  jurisdiction-aware routing change, 1.000 after —
+  consistency check, oracle-material, not photo accuracy).
+  Fixture overlap dev vs held-out: 0 ids.
 
 ## Workflow
 

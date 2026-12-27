@@ -298,3 +298,17 @@ export function recordDbFailureAlert(where: string): void {
 export function recordDeletionFailureAlert(where: string): void {
   recordOperational(deletionFailureAlertSignal(where, alertThresholdsFromEnv()));
 }
+
+/**
+ * The disposal assessment threw. Recorded as an ai_metric
+ * (route 'disposal', outcome 'error', no provider call) so it
+ * lands in ai_metrics / the /api/metrics failure summary as
+ * well as feeding the disposal_error alert signal — a pure
+ * operational signal would alert but leave no countable row.
+ * `where` is a code label only, never user data.
+ */
+export function recordDisposalErrorAlert(where: string): void {
+  recordAiMetric('disposal', 'error', {
+    where, disposalError: true, cacheHit: false, noProviderCall: true,
+  });
+}

@@ -34,6 +34,7 @@ import {
   isMissingCorrectionColumnError,
   validateScanCorrection,
 } from '@/lib/scan-corrections';
+import { materialCompositionNote } from '@/lib/primary-material';
 
 export async function POST(request: NextRequest) {
   try {
@@ -99,6 +100,9 @@ export async function POST(request: NextRequest) {
       serverAvailable: persisted,
       correctedWeightKg: basis.weightKg,
       correctedMaterialBreakdown: basis.breakdown,
+      materialBreakdownBasis: 'user_corrected',
+      materialBreakdownEstimated: false,
+      materialBreakdownNote: materialCompositionNote('user_corrected', basis.breakdown.length),
       carbonFootprintKg: impact.carbonFootprintKg,
       recyclingPotential: impact.recycling,
       upcyclePotential: impact.upcycle,

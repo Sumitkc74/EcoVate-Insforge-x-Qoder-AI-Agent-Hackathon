@@ -42,6 +42,13 @@
  * - deletion failures: account/history deletion errors. 3 in
  *   10 minutes — deletion is a privacy promise, so this is
  *   deliberately more sensitive than a generic route failure.
+ * - disposal errors: the deterministic disposal assessment
+ *   threw (route 'disposal', or extra.disposalError). 3 in
+ *   10 minutes, keyed by where it failed. Disposal is pure
+ *   local logic, so any repeat is a code/data bug, not a
+ *   provider blip — hence tighter than route failures. This
+ *   replaces the generic route signal for that event so one
+ *   failure does not count toward two thresholds.
  *
  * Every threshold is owner-tunable by env; invalid values
  * fall back to the defaults rather than disabling alerts.
@@ -61,6 +68,7 @@ export interface AlertThresholds {
   rateLimitFallbacks: number;
   dbFailures: number;
   deletionFailures: number;
+  disposalErrors: number;
 }
 
 export const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = {
@@ -76,6 +84,7 @@ export const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = {
   rateLimitFallbacks: 10,
   dbFailures: 5,
   deletionFailures: 3,
+  disposalErrors: 3,
 };
 
 function positiveInt(value: string | undefined, fallback: number): number {
@@ -105,12 +114,14 @@ export function alertThresholdsFromEnv(
     rateLimitFallbacks: positiveInt(env.ALERT_RATE_LIMIT_FALLBACKS, d.rateLimitFallbacks),
     dbFailures: positiveInt(env.ALERT_DB_FAILURES, d.dbFailures),
     deletionFailures: positiveInt(env.ALERT_DELETION_FAILURES, d.deletionFailures),
+    disposalErrors: positiveInt(env.ALERT_DISPOSAL_ERRORS, d.disposalErrors),
   };
 }
 
 export type AlertSignalKind =
   | 'route_failure' | 'provider_failure' | 'latency' | 'migration'
-  | 'provider_circuit' | 'rate_limit_fallback' | 'db_failure' | 'deletion_failure';
+  | 'provider_circuit' | 'rate_limit_fallback' | 'db_failure' | 'deletion_failure'
+  | 'disposal_error';
 
 export interface AlertSignal {
   kind: AlertSignalKind;
@@ -163,7 +174,11 @@ export function alertSignalsForMetric(
   const signals: AlertSignal[] = [];
   const windowMinutes = Math.round(thresholds.windowMs / 60_000);
   if (isFailureOutcome(outcome, extra)) {
-    if (route === 'guest_limit') {
+    if (route === 'disposal' || extra.disposalError === true) {
+      signals.push(disposalErrorAlertSignal(
+        typeof extra.where === 'string' ? extra.where : route, thresholds,
+      ));
+    } else if (route === 'guest_limit') {
       signals.push({
         kind: 'route_failure',
         key: 'guest_limit',
@@ -290,6 +305,24 @@ export function dbFailureAlertSignal(
     cooldownMs: thresholds.cooldownMs,
     describe: (count) =>
       `EcoVate alert: ${count} database failures in ${windowMinutes} minutes (${name}); affected requests are failing closed.`,
+  };
+}
+
+/** The disposal assessment threw (label = where it failed). */
+export function disposalErrorAlertSignal(
+  where: string,
+  thresholds: AlertThresholds = DEFAULT_ALERT_THRESHOLDS,
+): AlertSignal {
+  const name = safeLabel(where);
+  const windowMinutes = Math.round(thresholds.windowMs / 60_000);
+  return {
+    kind: 'disposal_error',
+    key: `disposal:${name}`,
+    threshold: thresholds.disposalErrors,
+    windowMs: thresholds.windowMs,
+    cooldownMs: thresholds.cooldownMs,
+    describe: (count) =>
+      `EcoVate alert: disposal assessment failed ${count} times in ${windowMinutes} minutes (${name}); affected scans show disposal as unknown.`,
   };
 }
 

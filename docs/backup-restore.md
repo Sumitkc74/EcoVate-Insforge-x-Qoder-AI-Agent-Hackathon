@@ -23,9 +23,16 @@ This document is the procedure, not proof it has happened.
 A weekly backup is a pair of files from the same date:
 
 - `ecovate-backup-<date>.json` (age-encrypted at rest) — every
-  row of `users`, `scans`, `user_actions`, `usage_attempts`
+  row of `users`, `scans`, `user_actions`, `usage_attempts`,
+  `project_checklists`, `user_supplies`, and `diy_idea_cache`
   from `GET /api/backup`, each photo row carrying its
-  `storage_key` (avatars: `avatar_storage_key`).
+  `storage_key` (avatars: `avatar_storage_key`). The export is
+  paginated (500 rows/page, ordered by primary key) with the
+  exact database count verified on every page
+  (`pagination.counts_verified: true` in the file): a count
+  mismatch fails the export instead of silently truncating at
+  the PostgREST row cap. Local/unpushed at writing — verify
+  against the deployed route before relying on it.
 - `ecovate-photos-<date>.zip` (age-encrypted at rest) — every
   file in the private `user-uploads` bucket from
   `GET /api/backup/photos`. The first entry is `manifest.json`
@@ -35,10 +42,14 @@ A weekly backup is a pair of files from the same date:
   extra keys are expected, missing keys are not.
 
 Not in the backup, so a restore does not bring them back:
-Supabase Auth identities (Google sign-in accounts), and the
-newer tables (`project_checklists`, `user_supplies`,
-`diy_idea_cache`, `alert_events`, `ai_metrics`,
-`rate_limit_buckets`). Restored `public.users` rows keep their
+Supabase Auth identities (Google sign-in accounts) and the
+operational tables (`alert_events`, `ai_metrics`,
+`rate_limit_buckets` — prunable telemetry, excluded by
+design). Older backups may lack `project_checklists`,
+`user_supplies`, and `diy_idea_cache`; the validators accept
+the older four-table shape and flag any table they do not
+know, so a future export table cannot be silently dropped by
+the restore plan. Restored `public.users` rows keep their
 original ids; relinking them to sign-in identities after a
 real production loss is covered by the strategy in
 `docs/disaster-recovery.md` (preserve ids if possible, else
@@ -174,7 +185,9 @@ Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
 3. Create the private storage bucket `user-uploads` if the
    migrations did not.
 4. Insert rows in the plan's `restore_order`:
-   `users → scans → user_actions → usage_attempts`, skipping
+   `users → scans → user_actions → usage_attempts →
+   project_checklists → user_supplies → diy_idea_cache`
+   (tables absent from an older backup are skipped), skipping
    (or explicitly resolving) the quarantined rows. Keep the
    original ids — photo keys and cross-references depend on
    them.

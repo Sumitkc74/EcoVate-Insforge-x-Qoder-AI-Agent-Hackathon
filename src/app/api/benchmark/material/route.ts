@@ -265,7 +265,7 @@ export async function POST(request: NextRequest) {
       materials: guess.material ? [guess.material] : [],
       packaging_type: guess.packaging,
       condition: guess.condition,
-      ...assessDisposal(guess.material, guess.condition),
+      ...assessDisposal(guess.material, guess.condition, { packagingType: guess.packaging }),
       uncertain: guess.uncertain,
       latency_ms: latencyMs,
       daily_cap: { limit: BENCHMARK_DAILY_CAP, used: used > 0 ? used : null },

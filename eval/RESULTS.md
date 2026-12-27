@@ -5,8 +5,10 @@ trash; 50/class in each 300 set). No PET-vs-HDPE,
 aluminium-vs-steel, packaging-type, weight, or verification
 claim follows from these runs. All runs were against the
 deployment (`POST /api/benchmark/material`, token-gated),
-scored with `node eval/score.mjs --coarse`. Numbers below were
-recomputed from the prediction files on 2026-12-25.
+scored with `node eval/score.mjs --coarse` (strict by
+default since 2026-12-27: missing/duplicate/unknown
+prediction rows are rejected; a partial run is scored only
+with explicit `--allow-partial` and flagged partial).
 
 ## How to read this file
 
@@ -35,8 +37,8 @@ for every run — never blended into one number:
 | Gemini 300 (development sample, old prompt) | 2026-12-24/25 | `gemini-3.5-flash-lite` | 300 | 0.777 (233/300) | 0.823 (233/283) | 0.737 | 283/300 (0.943) | 4 |
 | Gemini held-out 300 (fixed prompt) | 2026-12-25 | `gemini-3.5-flash-lite` | 300 | 0.913 (274/300) | 0.942 (274/291) | 0.928 | 291/300 (0.970) | 0 in final file |
 | Gemini disposal-prompt held-out 300 (full re-run, held-out fixtures reused) | 2026-12-26/27 | `gemini-3.5-flash-lite` | 300 | 0.887 (266/300) | 0.917 (266/290) | 0.902 | 290/300 (0.967) | 0 in final file (2 first-attempt 503s, retried) |
-| Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 139 of 300 attempted (130 non-error rows incl. missing-material) | 0.791 (110/139) | 0.894 (110/123) | 0.840 | 123/139 | 9 |
-| Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) | recyclable exact 0.632 (74/117) | — | false-recyclable 37 | — |
+| Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 137 of 300 recorded (132 non-error rows incl. missing-material) | 0.818 (112/137) | 0.896 (112/125) | 0.855 | 125/137 | 5 |
+| Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) before → 1.000 (117/117) after jurisdiction-aware routing (consistency check) | recyclable exact 0.632 → 1.000 | — | false-recyclable 37 → 0 | — |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
 
@@ -220,6 +222,22 @@ scored accuracy, since TrashNet has no disposal ground
 truth. Quote trash recall as 0.780 under TrashNet labels;
 do not silently re-score contaminated paper as trash.
 
+### Paired prompt comparison (pre-disposal vs disposal)
+
+`node eval/compare-prompt-versions.mjs --coarse` on the same
+held-out 300 (both files complete; missing/duplicate rows
+would be rejected): exact 0.913 (274/300) → 0.887 (266/300),
+difference −0.027. Paired by fixture: both correct 259,
+pre-disposal only 15, disposal only 7, both wrong 19 —
+discordant pairs 15 vs 7, exact McNemar two-sided
+p = 0.134, so the overall drop is **not statistically
+significant** at n=300; do not quote it as a proven
+regression. Per-class exact recall movement is concentrated
+in trash (0.920 → 0.780), partly offset by plastic
+(0.880 → 0.920). Neither run recorded a prompt version in
+its sidecar, so the prompts are identified by file/label
+only; future runs record `--prompt-version`.
+
 ### Availability and latency
 
 - Final file: **290 valid** (266 correct, 24 incorrect),
@@ -346,60 +364,62 @@ is the measurement of the fixed prompt.
 
 **Not a completed run. Do not quote these as Groq accuracy
 or as a provider comparison.** Cumulative recorded:
-139 attempted rows in `eval/predictions-groq-300.jsonl`
-(gitignored, resumable; all 9 error rows preserved and
-retried on resume), 130 non-error, against seed-42 fixtures
+137 rows in `eval/predictions-groq-300.jsonl`
+(gitignored, resumable; 5 error rows preserved and
+retried on resume — the runner drops retried error rows,
+so recorded rows fell from 139 to 137 while non-error
+rose 130 → 132), 132 non-error, against seed-42 fixtures
 in stratified order — roughly class-balanced, but the first
 part of the order, not a random sample of the 300.
-161 fixtures were never attempted; 170 non-error rows
-remain to finish (161 untouched + 9 error retries).
-Latest legs 2026-12-27: 106 → 130 non-error (+24 over
-50 calls, 26 HTTP 503s, stopped on consecutive failures
-despite backoff; benchmark cap ~691/1000, not the blocker).
+163 fixtures were never attempted; 168 non-error rows
+remain to finish (163 untouched + 5 error retries).
+Latest legs 2026-12-27: 106 → 132 non-error (benchmark
+cap 758/1000 at last check, not the blocker; Groq 503s
+stopped every leg despite backoff).
 
-### Accuracy (partial, n=139 attempted, reconciled 2026-12-27)
+### Accuracy (partial, n=137 recorded, reconciled 2026-12-27)
 
-- Exact **0.791** [share of attempted rows matching the
-  label, failures count against] (110/139, Wilson 95% CI
-  0.716–0.851); valid-only **0.894** [accuracy among usable
-  concrete predictions] (110/123, CI 0.828–0.937);
-  macro F1 **0.840** [average per-class precision/recall
-  balance]; 13 incorrect, 7 missing-material, 9 provider
+- Exact **0.818** [share of recorded rows matching the
+  label, failures count against] (112/137, Wilson 95% CI
+  0.744–0.873); valid-only **0.896** [accuracy among usable
+  concrete predictions] (112/125, CI 0.830–0.938);
+  macro F1 **0.855** [average per-class precision/recall
+  balance]; 13 incorrect, 7 missing-material, 5 provider
   failures (all HTTP 503, preserved). Availability-
   confounded: not Groq accuracy, no provider comparison
   until the same 300 complete.
-- Per class (support = attempted rows in that class):
+- Per class (support = recorded rows in that class):
 
   | Class | Support | Precision | Recall | F1 | Predicted |
   | --- | ---: | ---: | ---: | ---: | ---: |
-  | cardboard | 24 | 0.913 | 0.875 | 0.894 | 23 |
-  | glass | 23 | 0.955 | 0.913 | 0.933 | 22 |
+  | cardboard | 24 | 0.917 | 0.917 | 0.917 | 24 |
+  | glass | 22 | 0.955 | 0.955 | 0.955 | 22 |
   | metal | 23 | 1.000 | 0.826 | 0.905 | 19 |
   | paper | 23 | 0.900 | 0.783 | 0.837 | 20 |
-  | plastic | 23 | 1.000 | 0.652 | 0.789 | 15 |
-  | trash | 23 | 0.667 | 0.696 | 0.681 | 24 |
+  | plastic | 22 | 1.000 | 0.682 | 0.811 | 15 |
+  | trash | 23 | 0.680 | 0.739 | 0.708 | 25 |
 
 - Confusion (rows = gold, columns = predicted):
 
   | Gold \ Pred | cardboard | glass | metal | paper | plastic | trash | missing | failure |
   | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-  | cardboard | 21 | 0 | 0 | 0 | 0 | 2 | 0 | 1 |
-  | glass | 0 | 21 | 0 | 0 | 0 | 0 | 0 | 2 |
+  | cardboard | 22 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
+  | glass | 0 | 21 | 0 | 0 | 0 | 0 | 0 | 1 |
   | metal | 0 | 0 | 19 | 0 | 0 | 2 | 2 | 0 |
   | paper | 1 | 0 | 0 | 18 | 0 | 3 | 1 | 0 |
-  | plastic | 0 | 1 | 0 | 0 | 15 | 1 | 2 | 4 |
-  | trash | 1 | 0 | 0 | 2 | 0 | 16 | 2 | 2 |
+  | plastic | 0 | 1 | 0 | 0 | 15 | 1 | 2 | 3 |
+  | trash | 1 | 0 | 0 | 2 | 0 | 17 | 2 | 1 |
 
 ### Availability and latency (partial, reconciled 2026-12-27)
 
-- **123 valid** (110 correct, 13 incorrect), **7
-  missing-material**, **9 provider failures** (HTTP 503,
-  preserved) of 139 attempted. Many more 503s were retried
+- **125 valid** (112 correct, 13 incorrect), **7
+  missing-material**, **5 provider failures** (HTTP 503,
+  preserved) of 137 recorded. Many more 503s were retried
   across resumes. Honest statement: Groq could not complete
   300 calls across 2026-12-25–27; cause (quota vs capacity)
   unconfirmed. Resume:
   `PACE=10 python3 ~/workspace/run-groq100.py 300`.
-- Latency valid-only (n=123): avg 780 ms, p50 755 ms,
+- Latency valid-only (n=125): avg 778 ms, p50 754 ms,
   p95 1025 ms. Not comparable to Gemini until complete.
 
 ## Disposal routes — rule-derived gold, oracle-material, 2026-12-27
@@ -436,6 +456,15 @@ eval/disposal/predictions-assessdisposal-oracle.jsonl`.
   not be quoted as such. Full method/caveats:
   `eval/disposal/README.md`. A human-labelled photo set is
   still needed for end-to-end disposal accuracy.
+- After (2026-12-27, jurisdiction-aware item-level routing):
+  route exact **1.000** (117/117), recyclable exact 1.000,
+  false-recyclable 0 on the same oracle-material set. The
+  production rules now encode the same sourced guides the
+  gold was derived from, so this is a consistency/regression
+  check that the encoding is faithful when item and
+  jurisdiction are known — **not** independent disposal
+  accuracy, and it says nothing about vision identification
+  errors. Quote it only with that caveat.
 
 ## Earlier smoke runs — 2026-12-24, n=20/provider (superseded)
 
@@ -576,4 +605,80 @@ exact), mostly from the carton/cardboard label definition
 mismatch and over-predicting trash. Excluding cardboard,
 exact on the other 200 is 170/200 = 0.850. This set does not
 replace Sumit's own household smartphone photos for a
+household-performance claim.
+
+## Gemini RealWaste residential-waste 60 — 2026-12-27
+
+External online result, **not** household-user performance
+and **not** indoor: RealWaste (Single, Iranmanesh & Raad
+2023, UCI dataset 908) was collected during a residential
+waste audit at the Wollongong landfill reception, so items
+are household-origin but photographed singly on concrete,
+often dirty or deformed. It is a second realistic external
+set after Garbage v2 indoor above, not a replacement for
+Sumit's own household smartphone photos, and not comparable
+head-to-head with TrashNet or Garbage v2 (different images,
+labels, and n). The Alistair King `real_world` household set
+was inspected first via the `TrashBusters/combined` mirror
+(seeded 30/class contact sheets) and rejected for this run:
+mostly catalogue/studio/multi-item images, some mislabels
+(glass bottles under plastic soda bottles, people/office
+scenes under paper), and the harmonizer maps styrofoam to
+paper. RealWaste was obtained without credentials via the
+`shahzaibvohra/realwaste` Hugging Face mirror (class counts
+match UCI exactly). Licence is recorded as the stricter
+CC BY-NC-SA 4.0 (paper/ZIP README; UCI and the mirror list
+CC BY 4.0) — images and fixtures kept local/gitignored, not
+redistributed, only metrics and hashes recorded.
+
+Mapping: Cardboard/Glass/Metal/Paper/Plastic as-is,
+Miscellaneous Trash → trash; Food Organics, Vegetation, and
+Textile Trash excluded. Seed 20261227, candidate pool
+30/class, first 10/class in seeded order passing manual
+contact-sheet review (single main item, material
+identifiable; piles/multi-item, tiny/shard/fragment,
+extreme crop, and label-contradicted images excluded).
+That identifiability filter biases scores up versus raw
+RealWaste, and excluding glass shards means glass here is
+intact bottles/jars only. Exact SHA-256 overlap with local
+TrashNet (2,527 files) and the 240 Garbage v2 fixtures is
+0; closest dHash distance to those 2,767 images is 7/64
+(no near-duplicate at ≤5). Fixtures
+`eval/fixtures-realwaste-household.jsonl`, predictions
+`eval/predictions-gemini-realwaste-household.jsonl` (both
+gitignored), scored with `node eval/score.mjs --coarse`.
+Model `gemini-3.5-flash-lite` via the deployed benchmark
+endpoint; live prompt is deployed 973e314, i.e. before the
+local unpushed DISPOSAL_GUIDANCE. Benchmark cap 758/1000
+at end of run; the 60-call cap for this run meant the 3
+provider 503s were not retried.
+
+- Exact (attempted) [share of all 60 with the right coarse
+  material, failures counting as misses]: **0.833
+  (50/60)**, Wilson 95% CI 0.720–0.907.
+- Exact (valid only) [same, over concrete answers only]:
+  **0.877 (50/57)**, Wilson 95% CI 0.768–0.939.
+- Macro F1 [per-class precision/recall balance averaged
+  equally over 6 classes]: **0.856**. Micro F1 0.855.
+- Availability [share producing a concrete answer]: valid
+  57/60 (0.950), missing-material 0, provider failures 3
+  (HTTP 503: 2 glass, 1 plastic; not retried, see cap).
+- Latency [response time]: avg 2079 ms, p50 1520, p95
+  3597 (all rows); valid-only avg 2130, p50 1538, p95 4151.
+- Per-class F1: metal 1.000, paper 1.000, glass 0.889
+  (8/8 valid correct; both misses are 503s), plastic
+  0.778, cardboard 0.750, trash 0.720.
+- Main confusion: cardboard → trash 4/10 (lined juice/oat
+  cartons, cigarette pack, flattened carton — the same
+  carton label-definition tension as Garbage v2); plastic
+  → trash 2 (flexible film bag, which the prompt itself
+  calls trash, and a black tray fragment); trash →
+  plastic 1 (blister pack). Trash predicted 15 times
+  (precision 0.600, recall 0.900).
+
+Reading: on curated single-item residential waste the
+model is stronger than on Garbage v2 indoor (0.833 vs
+0.767 exact attempted), but n=60 gives a wide CI, glass
+was curated to intact items, and cardboard→trash remains
+the dominant real miss. This still does not support a
 household-performance claim.

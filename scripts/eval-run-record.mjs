@@ -42,6 +42,13 @@ export function parseCap(raw, flag) {
   return Number(raw);
 }
 
+/** Prompt version string, or explicit null for past runs; else throw. */
+export function parsePromptVersion(raw) {
+  if (raw === 'null') return null;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  throw new Error('--prompt-version must be a non-empty version string or the explicit word null (never invented)');
+}
+
 /** YYYY-MM-DD, optionally a same-month range suffix (2026-12-24/25). */
 export function parseRunDate(raw) {
   if (raw === undefined) return new Date().toISOString().slice(0, 10);
@@ -91,6 +98,7 @@ export function buildRunRecord(opts) {
     record_generated_at: new Date().toISOString(),
     provider: opts.provider,
     model: opts.model,
+    prompt_version: parsePromptVersion(opts.promptVersion),
     deployed_commit: deployedCommit,
     cap: {
       limit: parseCap(opts.capLimit, '--cap-limit'),
@@ -99,6 +107,11 @@ export function buildRunRecord(opts) {
     fixtures: describeJsonl(opts.fixtures),
     predictions: describeJsonl(opts.predictions),
   };
+  if (record.prompt_version === null) {
+    record.prompt_version_note =
+      'Not recorded at run time; null by design — identify the prompt by ' +
+      'file/label only, do not invent a version after the fact.';
+  }
   if (deployedCommit === null) {
     record.deployed_commit_note =
       'Not recorded at run time; null by design — do not backfill by inference ' +
@@ -113,7 +126,7 @@ function parseArgs(argv) {
   const valueFlags = {
     '--predictions': 'predictions', '--fixtures': 'fixtures',
     '--provider': 'provider', '--model': 'model',
-    '--deployed-commit': 'deployedCommit', '--date': 'date',
+    '--deployed-commit': 'deployedCommit', '--prompt-version': 'promptVersion', '--date': 'date',
     '--cap-limit': 'capLimit', '--cap-used': 'capUsed', '--note': 'note',
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -135,12 +148,12 @@ function main() {
     process.exit(2);
   }
   if (opts.help) {
-    console.log('usage: node scripts/eval-run-record.mjs --predictions <file.jsonl> --fixtures <file.jsonl> --provider <p> --model <m> --deployed-commit <40-hex|null> [--date YYYY-MM-DD] [--cap-limit N] [--cap-used N] [--note "..."] [--force]');
+    console.log('usage: node scripts/eval-run-record.mjs --predictions <file.jsonl> --fixtures <file.jsonl> --provider <p> --model <m> --deployed-commit <40-hex|null> --prompt-version <version|null> [--date YYYY-MM-DD] [--cap-limit N] [--cap-used N] [--note "..."] [--force]');
     return;
   }
-  for (const k of ['predictions', 'fixtures', 'provider', 'model', 'deployedCommit']) {
+  for (const k of ['predictions', 'fixtures', 'provider', 'model', 'deployedCommit', 'promptVersion']) {
     if (!opts[k]) {
-      console.error(`FAIL - --${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} is required (deployed commit: 40-hex or explicit null, never guessed)`);
+      console.error(`FAIL - --${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} is required (deployed commit / prompt version: real value or explicit null, never guessed)`);
       process.exit(2);
     }
   }

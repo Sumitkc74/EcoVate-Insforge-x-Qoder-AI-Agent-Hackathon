@@ -116,6 +116,39 @@ the wild. What it does establish: material+condition alone cannot
 express these official routes; item type and jurisdiction are
 needed for general-waste/specialist correctness.
 
+## After: jurisdiction-aware item-level routing in production
+
+`src/lib/disposal.ts` now routes by item form + condition +
+jurisdiction (resolved from the municipal registry:
+`seattle-recycling.ts` / `municipal-recycling.ts`), with
+hazardous/specialist detection first and a fail-safe that
+emits `recycle` only for clean, positively identified forms
+sourced as accepted — uncertain/unsupported items fail to
+`check_local_rules` (or a sourced general/specialist route),
+never recycling. Production callers pass item/packaging; the
+results page recomputes with the browser-only saved place.
+`make_predictions.mjs` now imports the production logic and
+feeds item + jurisdiction:
+
+```
+npx tsx eval/disposal/make_predictions.mjs
+node eval/disposal-eval.mjs \
+  eval/disposal/labels.jsonl eval/disposal/predictions-assessdisposal-oracle.jsonl
+→ {"n": 117, "routeExact": 1, "recyclableExact": 1,
+   "falseRecyclable": 0}
+```
+
+Route exact 0.581 (68/117) → 1.000 (117/117); recyclable
+exact 0.632 → 1.000; false-recyclable 37 → 0. Honest reading:
+the production rules now encode the same sourced guides this
+gold was derived from, so the after score is a consistency /
+regression check that the encoding is faithful when item and
+jurisdiction are known — **not** independent disposal
+accuracy. It says nothing about vision errors in identifying
+the item/material/condition, or about places outside the four
+sourced jurisdictions (those fail safe to check-local unless
+the form is accepted in every sourced guide covering it).
+
 ## Caveats / next steps
 
 - Rule-derived gold inherits each guide's scope (residential,

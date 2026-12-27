@@ -5,6 +5,25 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-27 eval/backup hardening (local, unpushed at
+  writing): benchmark scorers (`eval/score.mjs`,
+  `eval/disposal-eval.mjs`) reject missing/duplicate/unknown
+  prediction rows by default (`--allow-partial` only for a run
+  in progress, flagged partial); threshold checker validates
+  artifact consistency and full provenance (prompt version,
+  file SHA-256s, completeness) before evaluating proposed
+  gates; paired prompt-version comparison
+  (`eval/compare-prompt-versions.mjs`, exact McNemar —
+  pre-disposal vs disposal prompt 0.913 → 0.887, discordant
+  15 vs 7, p = 0.134, not significant); run records require
+  `--prompt-version <version|null>`; backup export paginated
+  with exact count verified per page across all 7 user tables
+  (no silent PostgREST truncation), validators cover the extra
+  tables and flag unknown ones. Benchmark numbers synced:
+  Groq 137 recorded / 132 non-error exact 0.818 partial,
+  Gemini disposal 0.887, Garbage v2 indoor 0.767, disposal
+  route 0.581 → 1.000 oracle-material (consistency check).
+
 - 2026-12-27 review-24 fixes (local, unpushed at writing):
   stale recyclability score after condition correction fixed
   (recomputed research score); failed correction persistence
@@ -22,7 +41,7 @@ Dates are when the change landed on `main`.
   for eval provenance; disposal-eval scorer plus 117-case rule-derived gold set
   recorded (`eval/disposal/`, oracle-material route exact
   0.581, not photo accuracy); Groq reconciled
-  139 attempted / 130 non-error, exact 0.791 partial.
+  137 recorded / 132 non-error, exact 0.818 partial.
   Gemini disposal-prompt 300 complete: exact 0.887 (266/300).
   Still blocked: Groq finish (503s), cap restore after Groq,
   real verify photos, physical weighings, household photos,
@@ -41,7 +60,8 @@ Dates are when the change landed on `main`.
   material-aware weights (`469485d`, still assumed, not
   measured); benchmark sidecar run records
   (`scripts/eval-run-record.mjs`). Groq 300 still in
-  progress (~106 valid rows) and the benchmark cap is still
+  progress (137 recorded / 132 non-error, exact 0.818
+  partial) and the benchmark cap is still
   1000 pending its completion, then restore to 40/day.
 
 - Leaderboard privacy: opt-out, rename, avatar change, and
@@ -84,7 +104,8 @@ Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 TrashNet Gemini run is done and corrected (exact 0.777, macro
 F1 0.737, trash recall 0.00), the fixed prompt measured
 held-out at exact 0.913 and Garbage v2 indoor at 0.767, Groq
-300 is still in progress (~106 valid rows, no completed run
+300 is still in progress (137 recorded / 132 non-error,
+exact 0.818 partial, no completed run
 or quotable comparison), and verification thresholds are still
 calibrated on synthetic cases only, with no real labelled
 completed-project photos. Draft notes and the full blockers

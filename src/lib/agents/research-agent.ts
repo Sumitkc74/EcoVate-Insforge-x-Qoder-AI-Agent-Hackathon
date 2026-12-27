@@ -14,6 +14,7 @@
  */
 
 import { emissionFactorFor, estimatePackagingWeight, estimateProductionCo2e, type CorrectedBasis, type PackagingSizeBand, type WeightEstimate } from '../emission-factors';
+import { materialComposition, materialCompositionNote, type MaterialCompositionBasis } from '../primary-material';
 
 export interface ResearchResult {
   // Null when the item could not be scored at all (no materials
@@ -31,6 +32,14 @@ export interface ResearchResult {
   // intensity line instead of showing a guessed factor as that
   // material's own.
   material_breakdown: { material: string; percentage: number; carbon_intensity?: number }[];
+  // Where the shares came from, stated explicitly so no caller
+  // presents an assumed split as measured: 'estimated' (the
+  // shared dominant-share assumption), 'user_corrected', or
+  // 'unknown' (no breakdown). The note is the plain-English
+  // uncertainty wording for display.
+  material_breakdown_basis: MaterialCompositionBasis;
+  material_breakdown_estimated: boolean;
+  material_breakdown_note: string;
   // Share (0-100) of the item's assumed weight the footprint
   // covers, and the materials excluded for lack of a factor.
   // Null/empty when there is no footprint at all. Callers that
@@ -121,27 +130,22 @@ export async function runResearchAgent(
     const estimatedWeight =
       options?.corrected?.weightKg ?? weightEstimate?.centralKg ?? 0.05;
 
-    // Calculate material breakdown. The shares must sum to 100:
-    // Math.round(100 / n) each gave 33/33/33 = 99 for three
-    // materials. Floor shares, and give the remainder to the first.
-    const shareBase = Math.floor(100 / detectedMaterials.length);
-    const shareRemainder = 100 - shareBase * detectedMaterials.length;
-    const correctedShare = new Map(
-      (options?.corrected?.breakdown ?? []).map((b) => [b.material.trim().toLowerCase(), b.percentage]),
+    // Material composition from the one shared helper
+    // (primary-material.ts): the same dominant-share estimate
+    // the points/recycling bases price, or the user's validated
+    // correction. This agent used to split equally while points
+    // used dominant shares, so one item carried two splits.
+    const composition = materialComposition(
+      detectedMaterials, packagingType, options?.corrected?.breakdown,
     );
-    const materialBreakdown = detectedMaterials.map((material, index) => {
-      const percentage =
-        correctedShare.get(material.trim().toLowerCase()) ??
-        shareBase + (index === 0 ? shareRemainder : 0);
-      return {
-        material,
-        percentage,
-        recyclability: recyclabilityFor(material),
-        // Central production factor, absent when the material
-        // has no published factor — never a stand-in.
-        carbon_intensity: emissionFactorFor(material)?.productionKgCo2ePerKg.central,
-      };
-    });
+    const materialBreakdown = composition.breakdown.map(({ material, percentage }) => ({
+      material,
+      percentage,
+      recyclability: recyclabilityFor(material),
+      // Central production factor, absent when the material
+      // has no published factor — never a stand-in.
+      carbon_intensity: emissionFactorFor(material)?.productionKgCo2ePerKg.central,
+    }));
 
     // Production footprint from the documented factors over
     // the known share only; null when no material has a factor.
@@ -213,6 +217,11 @@ export async function runResearchAgent(
             percentage: m.percentage,
             carbon_intensity: m.carbon_intensity,
           })),
+      material_breakdown_basis: materialUnknown ? 'unknown' : composition.basis,
+      material_breakdown_estimated: !materialUnknown && composition.estimated,
+      material_breakdown_note: materialUnknown
+        ? materialCompositionNote('unknown')
+        : composition.note,
       carbon_footprint_known_share_percent:
         detectedMaterials.length > 0 && !materialUnknown && production !== null
           ? production.knownSharePercent

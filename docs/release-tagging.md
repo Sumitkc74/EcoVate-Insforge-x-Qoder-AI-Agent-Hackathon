@@ -48,14 +48,15 @@ number for different code.
 ## 1.0.0 — NOT RELEASED (prep only, 2026-12-24)
 
 Do not bump `package.json` to `1.0.0` or tag `v1.0.0` yet.
-Blockers (full checklist in `docs/release-notes-v1.0.0.md`):
-the expanded 300-fixture TrashNet benchmark has not been run
-(only n=20/provider; Gemini 18/20 coarse exact), Groq is still
-blocked (3/20 answered, 17 HTTP 503 — no valid accuracy or
-provider comparison), and verify thresholds have no real
-labelled photos (synthetic scaffold only). Live staging
-isolation proof and a real restore drill also remain to be
-confirmed. Draft notes live in `docs/release-notes-v1.0.0.md`
+Blockers (full checklist in `docs/release-notes-v1.0.0.md`,
+updated 2026-12-27): the Gemini 300s are done (held-out exact
+0.913; disposal-prompt re-run 0.887; Garbage v2 indoor 0.767),
+but Groq is still partial (137 recorded / 132 non-error,
+exact 0.818 partial — no completed run or provider
+comparison), the benchmark cap is still raised to 1000,
+verify thresholds have no real labelled photos (synthetic
+scaffold only), and live staging isolation / scratch-restore
+proof remain incomplete. Draft notes live in `docs/release-notes-v1.0.0.md`
 and as a marked draft under `## Unreleased` in `CHANGELOG.md`.
 
 When every blocker is checked off and the owner approves,

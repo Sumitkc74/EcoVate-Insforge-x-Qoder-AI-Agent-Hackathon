@@ -11,7 +11,13 @@ where they are weak. The factor table itself lives in
   documented production factors below, a material-aware
   assumed weight (packaging type × primary material × size
   band, low/central/high — see "Assumed weight" below), and an
-  equal-weight split across detected materials. Displayed as
+  estimated material split from the one shared helper
+  (`materialComposition` in `src/lib/primary-material.ts`:
+  the main material dominates — 85/15 for two materials,
+  70/15/15 for three — the same split the points and
+  recycling/upcycle bases price). The API and Impact tab
+  label it estimated, not measured, unless the user corrected
+  it. Displayed as
   a range covering the weight range and the factor range. It
   is not a measurement of the item in hand.
 - **Potential (recycling)** — what could be avoided if the
@@ -171,7 +177,8 @@ pairing and bounds what a wrong packaging type could mint.
 The basis is recomputed server-side from the scan's stored
 materials, packaging type and stored size band
 (material-aware assumed weight from
-`src/lib/emission-factors.ts` and equal-weight split), or
+`src/lib/emission-factors.ts` and the shared estimated
+split above), or
 from the user's validated correction when one is
 stored (`corrected_weight_kg` /
 `corrected_material_breakdown`, POST /api/scan-corrections:
@@ -261,7 +268,7 @@ Two display details worth stating plainly:
   hiding behind a flat ±30%. It is still an illustrative
   range, not a confidence interval: the weight examples are
   published figures for other items, not measurements of
-  this one, and the equal-weight split error is not in it.
+  this one, and the estimated-split error is not in it.
   A user-corrected weight replaces the assumed range with
   the single corrected value.
 
@@ -314,7 +321,7 @@ weight (about 14.5 g, roughly 10–22 g), single material:
   the displayed ±30% does not capture aluminium's full spread.
 - The assumed weight (published examples, still unmeasured
   here — the weighed-items gate is unmet) and the
-  equal-weight material split dominate the error for any
+  estimated material split dominate the error for any
   single item. The range covers the stated weight span, not
   a badly wrong material/size reading; correcting the
   weight on the Impact tab overrides the assumption.

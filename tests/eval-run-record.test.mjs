@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  parseDeployedCommit, parseCap, parseRunDate, buildRunRecord,
+  parseDeployedCommit, parseCap, parseRunDate, parsePromptVersion, buildRunRecord,
 } from '../scripts/eval-run-record.mjs';
 
 let passed = 0;
@@ -45,9 +45,15 @@ writeFileSync(predictions,
   '{"id":"a","provider":"gemini","model":"m1"}\n'
   + '{"id":"b","provider":"gemini","model":"m1","error":"quota"}\n');
 
+check('prompt version: string and explicit null parse, missing refused',
+  parsePromptVersion('disposal-v2') === 'disposal-v2'
+  && parsePromptVersion('null') === null
+  && throws(() => parsePromptVersion(undefined))
+  && throws(() => parsePromptVersion('  ')));
 const record = buildRunRecord({
   predictions, fixtures, provider: 'gemini', model: 'm1',
-  deployedCommit: 'null', date: '2026-12-25', capLimit: '1000', capUsed: '2',
+  deployedCommit: 'null', promptVersion: 'null',
+  date: '2026-12-25', capLimit: '1000', capUsed: '2',
 });
 check('record: hashes match the files',
   record.fixtures.sha256 === createHash('sha256').update(readFileSync(fixtures)).digest('hex')
@@ -60,6 +66,7 @@ check('record: null commit carries the not-recorded note, cap recorded',
   record.deployed_commit === null
   && /Not recorded at run time/.test(record.deployed_commit_note)
   && record.cap.limit === 1000 && record.cap.used === 2
+  && record.prompt_version === null && /Not recorded/.test(record.prompt_version_note)
   && record.run_date === '2026-12-25');
 check('record: contains no prediction/fixture rows',
   !JSON.stringify(record).includes('"id"'));
@@ -76,20 +83,22 @@ const base = ['--predictions', predictions, '--fixtures', fixtures,
   '--provider', 'gemini', '--model', 'm1', '--date', '2026-12-25'];
 const sidecar = `${predictions}.run.json`;
 
-let r = run([...base, '--deployed-commit', 'null']);
+let r = run([...base, '--deployed-commit', 'null', '--prompt-version', 'disposal-v2']);
 check('CLI writes <predictions>.run.json beside predictions',
   r.code === 0 && existsSync(sidecar)
   && JSON.parse(readFileSync(sidecar, 'utf8')).deployed_commit === null);
-r = run([...base, '--deployed-commit', 'null']);
+r = run([...base, '--deployed-commit', 'null', '--prompt-version', 'disposal-v2']);
 check('CLI refuses to overwrite without --force', r.code === 1 && /refusing to overwrite/.test(r.out));
-r = run([...base, '--deployed-commit', 'b'.repeat(40), '--force']);
+r = run([...base, '--deployed-commit', 'b'.repeat(40), '--prompt-version', 'disposal-v2', '--force']);
 check('CLI --force overwrites, 40-hex commit recorded',
   r.code === 0 && JSON.parse(readFileSync(sidecar, 'utf8')).deployed_commit === 'b'.repeat(40));
-r = run([...base, '--deployed-commit', 'abc123', '--force']);
+r = run([...base, '--deployed-commit', 'abc123', '--prompt-version', 'disposal-v2', '--force']);
 check('CLI refuses a short/guessed commit', r.code === 2 && /40-hex/.test(r.out));
 r = run(base);
 check('CLI refuses when --deployed-commit is omitted entirely', r.code === 2);
-r = run([...base, '--deployed-commit', 'null', '--fixtures', join(dir, 'nope.jsonl'), '--force']);
+r = run([...base, '--deployed-commit', 'null', '--force']);
+check('CLI refuses when --prompt-version is omitted entirely', r.code === 2);
+r = run([...base, '--deployed-commit', 'null', '--prompt-version', 'null', '--fixtures', join(dir, 'nope.jsonl'), '--force']);
 check('CLI refuses a missing fixtures file', r.code === 1 && /not found/.test(r.out));
 
 console.log(`eval-run-record: ${passed} checks passed`);

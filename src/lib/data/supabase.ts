@@ -287,5 +287,11 @@ export interface ScanResult {
   corrected_weight_kg?: number | null;
   corrected_material_breakdown?: { material: string; percentage: number }[] | null;
   material_breakdown: { material: string; percentage: number; carbon_intensity?: number }[];
+  // Composition provenance (lib/primary-material.ts): absent on
+  // scans made before it existed — the UI then labels the split
+  // estimated unless a correction is present.
+  material_breakdown_basis?: 'estimated' | 'user_corrected' | 'unknown';
+  material_breakdown_estimated?: boolean;
+  material_breakdown_note?: string;
   diy_ideas: DIYIdea[];
 }

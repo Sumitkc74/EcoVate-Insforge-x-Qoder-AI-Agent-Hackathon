@@ -160,8 +160,9 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
   check('contaminated cardboard: physical cardboard, disposal trash',
     soaked.physical_material === 'cardboard' && soaked.recyclable === false
     && soaked.disposal_recommendation === 'compost_or_general_waste');
-  check('clean glass recycles, unknown stays unknown',
-    assessDisposal('glass','clean').disposal_recommendation === 'recycle'
+  check('clean glass bottle recycles, generic glass checks local, unknown stays unknown',
+    assessDisposal('glass','clean',{item:'glass bottle'}).disposal_recommendation === 'recycle'
+    && assessDisposal('glass','clean').disposal_recommendation === 'check_local_rules'
     && assessDisposal(null,null).recyclable === null);
   const mig = read('supabase/migrations/0015_duplicate_trigger_fail_closed.sql');
   check('0015 trigger fails closed, no warning-skip',

@@ -23,7 +23,8 @@ import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/loc
 import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
 import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, formatWeightEstimate, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
-import { disposalLabel, recyclingPotentialEligible } from '@/lib/disposal';
+import { assessDisposal, disposalLabel, recyclingPotentialEligible } from '@/lib/disposal';
+import { materialCompositionNote, normalizeMaterialShares } from '@/lib/primary-material';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
 
@@ -259,6 +260,18 @@ function ResultsContent() {
   const seattleRules = isSeattlePlace(recycleCity)
     ? getSeattleRules(recyclingMaterials, scanData?.packaging_type)
     : [];
+  // Jurisdiction-aware disposal: recomputed here, in the
+  // browser, from the saved place (which never leaves this
+  // browser) plus the item form. The server-side assessment
+  // has no place, so it stays jurisdiction-blind fail-safe;
+  // typing a covered city/ZIP above refines the route live.
+  const effectiveDisposal = scanData?.disposal
+    ? assessDisposal(scanData.disposal.physical_material, scanData.material_condition ?? scanData.disposal.contamination, {
+        item: scanData.product_name,
+        packagingType: scanData.packaging_type,
+        place: recycleCity,
+      })
+    : scanData?.disposal;
   // Potential saving if this item is recycled instead of
   // landfilled, from the published factor table (see
   // lib/emission-factors.ts) and the scan's estimated weight
@@ -267,7 +280,7 @@ function ResultsContent() {
   const weightRange = scanData?.weight_estimate
     ? { low: scanData.weight_estimate.lowKg, central: scanData.weight_estimate.centralKg, high: scanData.weight_estimate.highKg }
     : null;
-  const recyclingPotential = scanData && recyclingPotentialEligible(scanData.disposal)
+  const recyclingPotential = scanData && recyclingPotentialEligible(effectiveDisposal)
     ? estimateRecyclingCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
     : null;
   // Upcycle route, separate from recycling: landfill diversion
@@ -318,12 +331,14 @@ function ResultsContent() {
     (share) => Number.isFinite(share) && share >= 0 && share <= 100,
   );
   const shareSum = parsedShares.reduce((sum, share) => sum + (Number.isFinite(share) ? share : 0), 0);
+  // Same normalizer the server validates with, so the preview
+  // shares are exactly the shares that would save.
   const correctedBreakdown =
     sharesValid && shareSum > 0
-      ? breakdown.map((item, i) => ({
+      ? normalizeMaterialShares(breakdown.map((item, i) => ({
           material: item.material,
-          percentage: (parsedShares[i] / shareSum) * 100,
-        }))
+          percentage: parsedShares[i],
+        })))
       : null;
   const correctedRecyclingPotential =
     correctedBreakdown && weightValid
@@ -371,6 +386,9 @@ function ResultsContent() {
             }),
           ),
           carbon_footprint_kg: result.carbonFootprintKg,
+          material_breakdown_basis: result.materialBreakdownBasis ?? 'user_corrected',
+          material_breakdown_estimated: result.materialBreakdownEstimated ?? false,
+          material_breakdown_note: result.materialBreakdownNote ?? materialCompositionNote('user_corrected', breakdown.length),
         });
         setCorrectedWeightG(null);
         setCorrectedShares(null);
@@ -970,7 +988,7 @@ function ResultsContent() {
                 {(scanData.material_breakdown?.length || 0) > 0 && (
                 <div>
                   <h2 className="font-semibold text-gray-900 mb-3">Material Breakdown</h2>
-                  <p className="text-sm text-gray-600 mb-3">Estimated split — equal weight per material.</p>
+                  <p className="text-sm text-gray-600 mb-3">{scanData.material_breakdown_note ?? materialCompositionNote(scanData.corrected_material_breakdown ? 'user_corrected' : 'estimated', scanData.material_breakdown.length)}</p>
                   <div className="space-y-3">
                     {scanData.material_breakdown?.map((item, idx) => (
                       <div key={idx} className="flex items-center">
@@ -1495,10 +1513,10 @@ function ResultsContent() {
                     </div>
                   </form>
                 </div>
-                {scanData.disposal && (
+                {effectiveDisposal && (
                   <div className="bg-white border border-gray-200 rounded-xl p-4">
-                    <h2 className="font-semibold text-gray-900">Disposal: {disposalLabel(scanData.disposal.disposal_recommendation)}</h2>
-                    <p className="text-sm text-gray-600">{scanData.disposal.disposal_note}</p>
+                    <h2 className="font-semibold text-gray-900">Disposal: {disposalLabel(effectiveDisposal.disposal_recommendation)}</h2>
+                    <p className="text-sm text-gray-600">{effectiveDisposal.disposal_note}</p>
                     {scanData.material_condition && <p className="text-sm text-gray-600">Condition seen: {scanData.material_condition.replace('_',' ')}.</p>}
                   </div>
                 )}

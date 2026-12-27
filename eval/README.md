@@ -20,8 +20,13 @@ counts, and latency percentiles when predictions carry
 material (empty answer), provider failure (error row), and
 missing (labelled fixture with no prediction row). Empty or
 unknown is never scored as trash — trash is a positive
-non-recyclable claim. Duplicate rows for the same id+provider
-keep the last row and are counted in `duplicate_rows_dropped`.
+non-recyclable claim. The scorer is strict by default:
+duplicate rows (same id+provider), unknown prediction ids, and
+labelled fixtures missing a prediction from any provider
+present are rejected (exit 2, no score). `--allow-partial`
+scores a run still in progress, flagged `completeness.partial`;
+duplicates/unknown ids are still rejected. The disposal scorer
+(`eval/disposal-eval.mjs`) follows the same rule.
 
 ## Comparing providers
 
@@ -122,7 +127,7 @@ accuracy from TrashNet, and do not pool it with human-labelled
 EcoVate fixtures. Verification false-accept/reject still needs
 real completed-project photos — no public dataset covers that.
 
-## Groq 300 (resumable, partial — 57/300 attempted 2026-12-25)
+## Groq 300 (resumable, partial — 137 recorded / 132 non-error 2026-12-27)
 
 `scripts/run-groq-300.mjs` runs all 300 TrashNet fixtures
 through Groq on the deployed benchmark route, in the same
@@ -143,12 +148,17 @@ owner to temporarily raise it there (e.g. 340), redeploy, run,
 then remove it to restore 40 — the runner changes no env.
 Without that it stops at the 429 and resumes on later days
 (~8 days at 40/day); `--max-calls 40` chunks deliberately.
-The 2026-12-25 attempt stopped on Groq quota at 57 attempted
-rows (52 non-error); see `eval/RESULTS.md`. Do not quote the
-partial file or the 20-row smoke file as a completed Groq 300
-result, and do not quote a provider comparison until the run
-completes. The held-out Gemini 300 (disjoint fixtures, fixed
-prompt) is also recorded in `eval/RESULTS.md`.
+Reconciled 2026-12-27: 137 recorded rows, 132 non-error,
+exact 0.818 partial (112/137, availability-confounded; 5
+provider failures) — still in progress, stopped on Groq 503s;
+see `eval/RESULTS.md`. Score the in-progress file only with
+`--allow-partial` (the runner does); strict scoring rejects it
+until 300/300. Do not quote the partial file or the 20-row
+smoke file as a completed Groq 300 result, and do not quote a
+provider comparison until the run completes. The held-out
+Gemini 300 (disjoint fixtures, fixed prompt, exact 0.913) and
+the disposal-prompt re-run on the same held-out fixtures
+(exact 0.887) are also recorded in `eval/RESULTS.md`.
 
 ## Artifacts manifest, thresholds, protocols
 
@@ -156,8 +166,29 @@ prompt) is also recorded in `eval/RESULTS.md`.
 `artifacts-manifest.md` (hashes/counts identifying the gitignored
 fixtures/predictions without committing them — run
 `node scripts/eval-manifest.mjs --check` before quoting a number;
-note the Groq partial file has grown past its published 57 rows),
+note the Groq partial file keeps growing while the resume
+runs — regenerate after it finishes),
 `acceptance-thresholds.md` (shipped lib constants mirrored in
 `eval/thresholds.mjs`, plus proposed — not owner-approved —
 pass/fail gates), and the household smartphone-photo and weights
 validation protocols (both protocol-only; no such data exists yet).
+
+## Comparing prompt versions (paired)
+
+`eval/compare-prompt-versions.mjs` compares two complete
+prediction files on the same labelled fixtures, paired by id:
+exact match + Wilson CI per version, the difference, the 2x2
+table (both correct / baseline only / candidate only / both
+wrong), an exact two-sided McNemar p-value on the discordant
+pairs, per-class exact recall, and the regression/improvement
+id lists. Missing, duplicate, or unknown rows in either file
+are rejected — there is no `--allow-partial`, because a paired
+comparison needs both runs complete. Provenance (provider,
+model, `prompt_version`, deployed commit, date) is read from
+each file's `.run.json` sidecar; missing/identical prompt
+versions or differing models warn, and `--require-provenance`
+makes those warnings a rejection. Record the prompt version
+with `scripts/eval-run-record.mjs --prompt-version <version|null>`
+when a run finishes. Example (pre-disposal vs disposal prompt,
+same held-out 300): exact 0.913 → 0.887, discordant 15 vs 7,
+McNemar p = 0.134 — see `eval/RESULTS.md`.

@@ -60,8 +60,12 @@ A run that misses the minimum n, reuses tuning fixtures, or pools
 providers is not scored against these gates at all — it is
 reported as counts with intervals and labelled preliminary.
 Groq has no completed 300, so no Groq gate verdict exists; the
-partial file (57 published, 120 rows local — see
-artifacts-manifest.md) must not be gate-scored.
+partial file (137 recorded / 132 non-error, exact 0.818
+partial, 2026-12-27 — see artifacts-manifest.md) must not be
+gate-scored. The disposal-prompt held-out re-run (exact 0.887,
+266/300) reuses the held-out fixtures a second time, so it is
+a prompt-regression measurement, not a fresh held-out gate
+verdict.
 
 ### Household smartphone set (protocol only, no data yet)
 
@@ -101,4 +105,18 @@ not a result. Never compare two providers/thresholds on point
 estimates whose intervals overlap heavily and call one better.
 
 
-Checker: `node eval/check-thresholds.mjs [metrics.json]` warn-only; `--enforce` only after owner adoption recorded here with date.
+Checker: `node eval/check-thresholds.mjs <metrics.json>` warn-only;
+`--enforce` only after owner adoption recorded here with date.
+The artifact is validated before any gate is evaluated (exit 2
+on rejection, no verdict): counts must be integers with
+correct ≤ valid ≤ attempted; every rate must agree with its
+own counts; `completeness` must show labelledFixtures =
+attempted with missing/duplicateRows/unknownRows all 0 (a
+partial file is never gate-scored); `perClass` must be exactly
+the six TrashNet classes with supports summing to attempted
+and trashRecall matching perClass.trash.recall; provenance
+must carry provider, model, dataset, datasetIndependent,
+promptVersion, date, fixtures/predictions SHA-256, and a
+deployedCommit that is a 40-hex SHA or explicit null with a
+note. Schema example is in the header of
+`eval/check-thresholds.mjs`.

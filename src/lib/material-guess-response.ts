@@ -11,7 +11,7 @@ export function materialGuessResponse(input: {
     material: input.material,
     packaging: input.packaging,
     condition: input.condition,
-    ...assessDisposal(input.material, input.condition),
+    ...assessDisposal(input.material, input.condition, { packagingType: input.packaging }),
     uncertain: input.uncertain,
     raw: input.raw,
     source: input.source,

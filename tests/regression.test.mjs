@@ -476,7 +476,7 @@ console.log(`\n${passed} passed`);
 // no factor / no weight basis earns the base 10 only.
 {
   const {
-    assumedWeightKg, equalShareBreakdown, factorSavingForScan,
+    assumedWeightKg, factorSavingForScan,
     diyPointsForFactorSaving, diyPointsForScan,
     DIY_POINTS_BASE, DIY_POINTS_MAX_SAVING_KG,
   } = await import('../src/lib/emission-factors.ts');
@@ -502,15 +502,19 @@ console.log(`\n${passed} passed`);
     && assumedWeightKg('') === null
     && assumedWeightKg(undefined) === null);
 
-  check('equal share split sums to 100',
-    JSON.stringify(equalShareBreakdown(['a', 'b', 'c']).map((m) => m.percentage)) === '[34,33,33]');
+  // One shared composition (primary-material.ts): dominant
+  // shares, the same basis research/points/recycling price.
+  const { materialComposition } = await import('../src/lib/primary-material.ts');
+  check('shared composition dominant shares sum to 100',
+    JSON.stringify(materialComposition(['a', 'b', 'c']).breakdown.map((m) => m.percentage)) === '[70,15,15]'
+    && materialComposition(['a', 'b', 'c']).basis === 'estimated');
   check('sole mixed plastic default is unknown material',
-    equalShareBreakdown(['mixed plastic']).length === 0
-    && equalShareBreakdown(['Mixed Plastic']).length === 0);
+    materialComposition(['mixed plastic']).breakdown.length === 0
+    && materialComposition(['Mixed Plastic']).basis === 'unknown');
   check('mixed plastic among known materials kept',
-    equalShareBreakdown(['mixed plastic', 'glass']).length === 2);
-  check('no materials, no breakdown', equalShareBreakdown([]).length === 0
-    && equalShareBreakdown(null).length === 0);
+    materialComposition(['mixed plastic', 'glass']).breakdown.length === 2);
+  check('no materials, no breakdown', materialComposition([]).breakdown.length === 0
+    && materialComposition(null).breakdown.length === 0);
 
   // Upcycle basis (separate from recycling, avoided
   // production only) on the material-aware weight: a PET
@@ -690,8 +694,10 @@ console.log(`\n${passed} passed`);
     && coarseMaterial('contaminated') === 'contaminated'
     && coarseMaterial('bioplastic') === 'bioplastic');
 
-  // Scorer: outcome categories stay separate, duplicates keep
-  // last, zero classes count in macro F1, Wilson interval present.
+  // Scorer: outcome categories stay separate, zero classes
+  // count in macro F1, Wilson interval present. Strict by
+  // default: duplicate/missing rows are rejected (below), so
+  // this partial set is scored with --allow-partial.
   {
     const dir = mkdtempSync(join(tmpdir(), 'ecovate-score-'));
     const fixtures = join(dir, 'fixtures.jsonl');
@@ -709,8 +715,7 @@ console.log(`\n${passed} passed`);
       id, packaging_type: null, materials, provider: 'gemini', model: 'm', ...extra,
     });
     writeFileSync(preds, [
-      pr('a', ['paper']),            // duplicate: superseded below
-      pr('a', ['glass']),            // keep last -> correct
+      pr('a', ['glass']),            // correct
       pr('b', []),                   // missing material, NOT trash TP
       pr('c', ['unknown']),          // uncertain, NOT trash TP
       pr('d', [], { error: 'HTTP 503' }), // provider failure
@@ -719,11 +724,28 @@ console.log(`\n${passed} passed`);
       // g: no row -> missing
     ].join('\n'));
     const out = JSON.parse(execFileSync(
-      'node', ['eval/score.mjs', '--coarse', fixtures, preds], { encoding: 'utf8' },
+      'node', ['eval/score.mjs', '--coarse', '--allow-partial', fixtures, preds],
+      { encoding: 'utf8' },
     ));
-    check('scorer dedupes id+provider keeping last',
-      out.duplicate_rows_dropped === 1 && out.attempted === 6
-      && out.material_confusion.glass.glass === 1);
+    check('scorer flags partial file, no duplicates dropped',
+      out.completeness.partial === true && out.duplicate_rows_dropped === 0
+      && out.attempted === 6 && out.material_confusion.glass.glass === 1);
+    // Strict mode rejects the missing row, and duplicates are
+    // rejected even with --allow-partial.
+    const rejects = (extra, rows) => {
+      writeFileSync(preds, rows.join('\n'));
+      try {
+        execFileSync('node', ['eval/score.mjs', '--coarse', ...extra, fixtures, preds],
+          { encoding: 'utf8', stdio: 'pipe' });
+        return false;
+      } catch (e) { return e.status === 2; }
+    };
+    check('scorer strict mode rejects missing predictions',
+      rejects([], [pr('a', ['glass'])]));
+    check('scorer rejects duplicate id+provider even when partial allowed',
+      rejects(['--allow-partial'], [pr('a', ['paper']), pr('a', ['glass'])]));
+    check('scorer rejects unknown prediction ids',
+      rejects(['--allow-partial'], [pr('zzz', ['glass'])]));
     check('scorer separates valid/incorrect/uncertain/missing/failure',
       out.outcomes.valid === 3 && out.outcomes.correct === 2
       && out.outcomes.incorrect === 1 && out.outcomes.uncertain === 1

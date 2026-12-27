@@ -66,11 +66,18 @@ guess from the UI.
 - Accuracy numbers come from the evaluation scaffold in
   `eval/` (results in `eval/RESULTS.md`, coarse material
   only): Gemini held-out TrashNet exact 0.913 (274/300,
-  2026-12-25) and Garbage Dataset v2 indoor-filtered exact
-  0.767 (184/240, 2026-12-26); Groq has no completed 300
-  run (resumed after the 2026-12-25 quota stop, 130 non-error
-  rows and still in progress 2026-12-27), so no provider
-  comparison is quoted. Assumed packaging weights are unvalidated
+  2026-12-25), the disposal-prompt re-run on the same held-out
+  fixtures exact 0.887 (266/300, 2026-12-26/27; paired
+  difference not significant, McNemar p = 0.134), Garbage
+  Dataset v2 indoor-filtered exact 0.767 (184/240,
+  2026-12-26), and disposal routes on 117 rule-derived
+  oracle-material cases route exact 0.581 before the
+  jurisdiction-aware routing change and 1.000 after it — a
+  consistency check against the same sourced guides, not
+  independent or photo accuracy.
+  Groq has no completed 300 run (137 recorded / 132 non-error,
+  exact 0.818 partial, still in progress 2026-12-27), so no
+  provider comparison is quoted. Assumed packaging weights are unvalidated
   (`docs/weights-validation.md`), verification
   false-accept/reject rates are unknown
   (`docs/verify-real-photo-protocol.md`), and no household

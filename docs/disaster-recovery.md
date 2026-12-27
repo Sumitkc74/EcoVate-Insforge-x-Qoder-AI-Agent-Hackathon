@@ -29,14 +29,16 @@ during an incident.
 
 ## What a backup contains — and what it does not
 
-In: `users`, `scans`, `user_actions`, `usage_attempts` rows
-(with photo `storage_key`s) + the `user-uploads` bucket files.
-Out: Supabase Auth identities, and `project_checklists`,
-`user_supplies`, `diy_idea_cache`, `alert_events`,
-`ai_metrics`, `rate_limit_buckets`. Checklists/supplies are
-user data with no backup coverage today — accepted loss on a
-full project loss unless the export grows; cache/metrics/
-rate-limit tables regenerate or are disposable by design.
+In: `users`, `scans`, `user_actions`, `usage_attempts`,
+`project_checklists`, `user_supplies`, and `diy_idea_cache`
+rows (with photo `storage_key`s) + the `user-uploads` bucket
+files. The JSON export is paginated with the exact row count
+verified per page, so a truncated export fails instead of
+looking complete (local/unpushed at writing; older backups
+may lack the last three tables). Out: Supabase Auth
+identities and the operational tables `alert_events`,
+`ai_metrics`, `rate_limit_buckets` — telemetry that
+regenerates or is disposable by design.
 
 ## How identity works today (why relink is a real step)
 
@@ -97,6 +99,53 @@ rate-limit tables regenerate or are disposable by design.
      verified anyway.
    - Leaderboard score is recomputed from `user_actions`, not
      trusted from the cached `sustainability_score`.
+   - Tooling for this option exists (local, unpushed at writing):
+     `scripts/auth-relink-plan.mjs`, tested by
+     `tests/auth-relink-plan.test.mjs` (synthetic data only;
+     standalone until wired into the `npm test` chain). It is
+     offline — no network, env, or secrets — and never executes
+     SQL. Exact usage:
+     1. Export restored `public.users` (`id`, `email`; optional
+        `name`, `avatar`, `sustainability_score`,
+        `leaderboard_opt_out`, `created_at`) and the new project's
+        `auth.users` (`id`, `email`, `email_confirmed_at`) as JSON
+        (array, `{users|data|rows:[...]}`, or backup
+        `{tables:{users:[...]}}`) or header-row CSV. Never put a
+        service-role key in either file — the tool refuses input
+        mentioning one.
+     2. Dry run (default; prints plan + SQL, writes nothing):
+        `node scripts/auth-relink-plan.mjs --old restored-users.json --new new-auth-users.csv --target <scratch label>`
+        Mapping is verified normalized email only (trim +
+        lowercase; no dot/plus-tag folding). Guest `@anon…`,
+        duplicate, unverified, invalid, and unmatched rows are
+        listed (`guests`/`duplicates`/`unmapped`/`extra_new_auth`)
+        and left untouched — resolve them by hand or accept the
+        loss; never edit the plan to guess a match.
+     3. After confirming the target project ref out loud, write
+        the review files:
+        `node scripts/auth-relink-plan.mjs --old restored-users.json --new new-auth-users.csv --confirm-scratch --out plan.json --sql-out relink.sql`
+        `--confirm-scratch` is required to write files, and also
+        to proceed at all if a filename/`--target`/export header
+        looks production-related (`prod`/`production`).
+     4. Review `relink.sql`, then run it yourself in the
+        new/scratch project's SQL editor. It is one transaction:
+        guards abort everything if a restored row or verified new
+        Auth row does not match the plan, or if `user_supplies` /
+        a checklist exists under both ids (merge manually first);
+        then new-id `public.users` rows are inserted/updated,
+        children (`scans`, `user_actions`, `usage_attempts`,
+        `project_checklists`, `user_supplies`) are moved, and
+        only then old-id user rows are deleted. Storage keys are
+        not touched. Read-only post-checks after `commit;` expect
+        `old_rows = 0` and cached = recomputed score. The SQL is
+        not idempotent: re-running after a successful commit
+        trips the guards by design.
+     - Still unproven: this tool has only synthetic tests. A real
+       scratch rehearsal (restore → fresh Google sign-in → dry
+       run → owner-run SQL → history/points/photo check through
+       the app) and an owner Google sign-in against the relinked
+       account have **not** happened. Until they do, option 3 is
+       a reviewed plan, not a proven recovery path.
 4. **No relink possible** (emails unavailable/duplicated):
    restored data stays owner-only readable via service-role
    export; users start fresh. Say so plainly rather than
@@ -137,8 +186,10 @@ staging; confirm the ref out loud before running anything.
    passes with two scratch accounts; alert test
    (`scripts/alert-delivery-test.mjs --send`) delivers once.
 5. Rehearse identity option 2 or 3 with one owner Google
-   account on scratch. Record which option worked — that
-   record is the strategy, everything above is the hypothesis
+   account on scratch (option 3 via
+   `scripts/auth-relink-plan.mjs`, usage above). Record which
+   option worked — that record is the strategy, everything
+   above is the hypothesis
    until then.
 6. Delete the scratch project and decrypted files. Record
    date, backup date, counts, and pass/fail per step in

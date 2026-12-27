@@ -1,6 +1,18 @@
 // Score packaging/material predictions against human labels.
 //
-// Usage: node eval/score.mjs [--coarse] fixtures.jsonl predictions.jsonl
+// Usage: node eval/score.mjs [--coarse] [--allow-partial]
+//          fixtures.jsonl predictions.jsonl
+//
+// Strict by default: duplicate prediction rows (same
+// id+provider), prediction ids with no labelled fixture, rows
+// without an id, duplicate fixture ids, and labelled fixtures
+// missing a prediction from any provider present are REJECTED
+// (exit 2, no score printed) — a benchmark file must be exactly
+// one row per fixture per provider before its numbers are
+// quotable. --allow-partial is the explicit escape hatch for a
+// run still in progress (e.g. the Groq 300 resume): missing
+// rows are then counted and the output is flagged partial, but
+// duplicates/unknown ids are still rejected.
 //
 // Prediction rows may carry provider fields — {"provider",
 // "model", "latency_ms"} — written by scripts/provider-compare.mjs
@@ -20,9 +32,7 @@
 // and failures count as a miss for the gold class (FN, no FP),
 // so they cannot earn trash true-positives. Exact match is
 // reported over attempted rows and over valid rows, each with a
-// Wilson 95% interval. Duplicate prediction rows for the same
-// id+provider keep the last row and are counted, not scored
-// twice. Materials are scored per material (precision/recall/F1
+// Wilson 95% interval. Materials are scored per material (precision/recall/F1
 // with support) plus micro/macro averages; macro F1 includes
 // zero classes (F1 = 0, never null/excluded) — with --coarse the
 // full TrashNet class list is always present. A material
@@ -35,13 +45,27 @@ import { coarseMaterialSet, TRASHNET_CLASSES, ABSTENTION_CLASSES } from './coars
 
 const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const coarse = process.argv.includes('--coarse');
+const allowPartial = process.argv.includes('--allow-partial');
+const unknownFlags = process.argv.slice(2).filter(
+  (a) => a.startsWith('--') && !['--coarse', '--allow-partial'].includes(a));
+if (unknownFlags.length) {
+  console.error(`unknown flags: ${unknownFlags.join(' ')}`);
+  process.exit(2);
+}
 const [fixturesPath, predictionsPath] = positional;
 if (!fixturesPath || !predictionsPath) {
-  console.error('usage: node eval/score.mjs [--coarse] fixtures.jsonl predictions.jsonl');
+  console.error('usage: node eval/score.mjs [--coarse] [--allow-partial] fixtures.jsonl predictions.jsonl');
   process.exit(2);
 }
 const rows = (p) =>
-  readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  readFileSync(p, 'utf8').split('\n')
+    .map((l, i) => [l, i + 1]).filter(([l]) => l.trim())
+    .map(([l, line]) => {
+      try { return JSON.parse(l); } catch {
+        console.error(`REJECTED: ${p}:${line} is not valid JSON`);
+        process.exit(2);
+      }
+    });
 const fixtures = rows(fixturesPath);
 
 const norm = (s) => String(s ?? '').trim().toLowerCase();
@@ -73,22 +97,75 @@ export function wilsonInterval(successes, n, z = 1.96) {
   };
 }
 
-// Dedupe: same id+provider keeps the LAST row (a re-run that
-// appended to the file supersedes the earlier attempt); the
-// dropped rows are counted per provider and overall.
+// Completeness validation. Duplicates and unknown ids are
+// always rejected; missing rows are rejected unless
+// --allow-partial was passed explicitly for an in-progress run.
 const predRows = rows(predictionsPath);
-const deduped = new Map();
-let duplicateRows = 0;
-const duplicatesByProvider = {};
-for (const r of predRows) {
-  const key = `${r.id}\u0000${norm(r.provider)}`;
-  if (deduped.has(key)) {
-    duplicateRows += 1;
-    const provider = norm(r.provider) || '(none)';
-    duplicatesByProvider[provider] = (duplicatesByProvider[provider] || 0) + 1;
-  }
-  deduped.set(key, r);
+const labelledForCheck = fixtures.filter(
+  (f) => !f.needs_labelling && (f.label?.packaging_type || f.label?.materials?.length),
+);
+const reject = (problems) => {
+  console.error('REJECTED: predictions are not a complete, unambiguous benchmark file:');
+  for (const problem of problems) console.error(`  - ${problem}`);
+  console.error('Fix the file (one row per labelled fixture per provider); ' +
+    'use --allow-partial only to score a run still in progress.');
+  process.exit(2);
+};
+const problems = [];
+const fixtureIds = new Set();
+for (const f of fixtures) {
+  if (!f || typeof f.id !== 'string' || !f.id) problems.push('fixture row without a string id');
+  else if (fixtureIds.has(f.id)) problems.push(`duplicate fixture id: ${f.id}`);
+  else fixtureIds.add(f.id);
 }
+const labelledIds = new Set(labelledForCheck.map((f) => f.id));
+const seenPredKeys = new Map();
+const duplicateIds = [];
+const unknownIds = [];
+const providersPresent = new Set();
+for (const [i, r] of predRows.entries()) {
+  if (!r || typeof r.id !== 'string' || !r.id) {
+    problems.push(`prediction row ${i + 1} without a string id`);
+    continue;
+  }
+  const provider = norm(r.provider) || '(none)';
+  providersPresent.add(provider);
+  const key = `${r.id}\u0000${provider}`;
+  if (seenPredKeys.has(key)) duplicateIds.push(`${r.id} (${provider})`);
+  else seenPredKeys.set(key, r);
+  if (!labelledIds.has(r.id)) unknownIds.push(r.id);
+}
+if (duplicateIds.length) {
+  problems.push(`${duplicateIds.length} duplicate prediction row(s) for the same id+provider: ` +
+    `${[...new Set(duplicateIds)].slice(0, 10).join(', ')}${duplicateIds.length > 10 ? ', …' : ''}`);
+}
+if (unknownIds.length) {
+  problems.push(`${unknownIds.length} prediction row(s) with no labelled fixture: ` +
+    `${[...new Set(unknownIds)].slice(0, 10).join(', ')}${unknownIds.length > 10 ? ', …' : ''}`);
+}
+// Missing = labelled fixture with no row from a provider that
+// is present in the file (each provider must cover the set).
+const missingByProvider = {};
+for (const provider of providersPresent) {
+  const covered = new Set(predRows
+    .filter((r) => (norm(r.provider) || '(none)') === provider)
+    .map((r) => r.id));
+  const missing = [...labelledIds].filter((id) => !covered.has(id));
+  if (missing.length) missingByProvider[provider] = missing;
+}
+if (!providersPresent.size && labelledIds.size) {
+  missingByProvider['(none)'] = [...labelledIds];
+}
+const missingTotal = Object.values(missingByProvider).reduce((n, ids) => n + ids.length, 0);
+if (missingTotal && !allowPartial) {
+  for (const [provider, ids] of Object.entries(missingByProvider)) {
+    problems.push(`${ids.length} labelled fixture(s) missing a prediction from ${provider}: ` +
+      `${ids.slice(0, 10).join(', ')}${ids.length > 10 ? ', …' : ''}`);
+  }
+}
+if (problems.length) reject(problems);
+const deduped = seenPredKeys;
+const duplicateRows = 0;
 const preds = new Map();
 for (const r of deduped.values()) {
   if (!preds.has(r.id)) preds.set(r.id, []);
@@ -341,7 +418,16 @@ console.log(JSON.stringify({
   coarse_materials: coarse,
   prediction_rows: predRows.length,
   duplicate_rows_dropped: duplicateRows,
-  ...(duplicateRows ? { duplicate_rows_by_provider: duplicatesByProvider } : {}),
+  completeness: {
+    strict: !allowPartial,
+    partial: missingTotal > 0,
+    labelled_fixtures: labelledIds.size,
+    providers: [...providersPresent].sort(),
+    missing_by_provider: Object.fromEntries(
+      Object.entries(missingByProvider).map(([k, ids]) => [k, ids.length])),
+    duplicate_rows: duplicateIds.length,
+    unknown_rows: unknownIds.length,
+  },
   ...summarize(overall, labelledFixtures.length),
   skipped_needs_labelling: skipped,
   // Back-compat name; missing predictions are now reported

@@ -122,8 +122,9 @@ Implemented: `scripts/eval-run-record.mjs` writes a sidecar
 `<predictions>.run.json` beside the predictions file (e.g.
 `eval/predictions-gemini-heldout.jsonl.run.json`) with the
 deployed commit (40-hex, operator-supplied, never guessed —
-or the explicit word `null`), fixtures and predictions
-SHA-256/byte size/row counts, provider/model, cap
+or the explicit word `null`), prompt version (a version string
+or explicit `null` for a past run — never invented), fixtures
+and predictions SHA-256/byte size/row counts, provider/model, cap
 limit/used (null when not supplied), and run date. It
 refuses to overwrite an existing record without `--force`,
 and the record contains no prediction/fixture rows, so it
@@ -136,6 +137,7 @@ node scripts/eval-run-record.mjs \
   --fixtures eval/fixtures-<set>.jsonl \
   --provider <provider> --model <model> \
   --deployed-commit <40-hex | null> \
+  --prompt-version <version | null> \
   --date YYYY-MM-DD --cap-limit <n> --cap-used <n>
 ```
 
@@ -146,11 +148,38 @@ unambiguous in `eval/RESULTS.md`: held-out 300 (exact
 0.767), and the development-sample 300 (exact 0.777,
 corrected). Their deployed commit and cap were not
 recorded at run time and are `null` in the sidecars — not
-backfilled by inference. No sidecar yet for the Groq 300
-or Gemini disposal runs: both were still in progress on
-2026-12-27 (Groq 130 non-error rows so far), and their
-sidecars are written when they finish, with the deployed
-commit recorded then. Benchmark cap is still raised to
+backfilled by inference. The Gemini disposal-prompt re-run
+(exact 0.887, 266/300) has a sidecar
+(`eval/predictions-gemini-disposal-20261226.run.json`, deployed
+commit null — not verifiable at run time). No sidecar yet for
+the Groq 300: still in progress on 2026-12-27 (137 recorded /
+132 non-error, exact 0.818 partial); its sidecar is written
+when it finishes, with deployed commit and prompt version
+recorded then. Benchmark cap is still raised to
 1000/day for those runs; restore the default 40/day only
 after they complete (release gate 3,
 `docs/release-notes-v1.0.0.md`).
+
+## Strict scoring and prompt-version comparison (2026-12-27)
+
+`eval/score.mjs` and `eval/disposal-eval.mjs` reject missing,
+duplicate, and unknown prediction rows by default (exit 2, no
+score); `--allow-partial` is the explicit escape hatch for a
+run in progress and flags the output partial.
+`eval/check-thresholds.mjs` likewise rejects partial or
+internally inconsistent metrics artifacts and requires full
+provenance (including prompt version and file SHA-256s)
+before evaluating any proposed gate.
+
+`eval/compare-prompt-versions.mjs` is the paired regression
+check for a prompt change: both files complete on the same
+fixtures (no partial mode), exact + Wilson CI per version,
+2x2 paired table, exact McNemar p-value, per-class exact
+recall, regression/improvement ids, and sidecar provenance
+warnings (`--require-provenance` to enforce). First use,
+pre-disposal vs disposal prompt on the held-out 300: exact
+0.913 → 0.887, discordant pairs 15 vs 7, McNemar p = 0.134
+(not significant); trash exact recall 0.920 → 0.780 is the
+movement to watch. Neither run recorded a prompt version, so
+the comparison identifies the prompts by file/label only —
+record `--prompt-version` on future runs.

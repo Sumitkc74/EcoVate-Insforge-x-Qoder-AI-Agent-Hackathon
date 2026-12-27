@@ -1,4 +1,4 @@
-import { derivePrimaryMaterial, dominantShareBreakdown } from './primary-material';
+import { derivePrimaryMaterial, materialComposition } from './primary-material';
 /**
  * Emission factors for the Impact tab's CO2e figures.
  *
@@ -234,7 +234,8 @@ export interface AvoidedEstimate extends Co2eRange {
  * Potential saving from recycling this item instead of
  * landfilling it: sum over materials of
  * weight x share x avoided factor. Shares are the scan's
- * estimated material split (equal weight per material today).
+ * estimated material split (shared dominant-share estimate,
+ * lib/primary-material.ts; labelled estimated, not measured).
  * Returns null when there is no weight or no material with a
  * factor — no figure is shown rather than a fabricated one.
  */
@@ -715,30 +716,6 @@ export function formatWeightEstimate(w: WeightEstimate): string {
 }
 
 /**
- * Equal-weight material split, as the research agent builds it
- * (floor shares, remainder to the first material). A scan
- * whose only material is the generic 'mixed plastic' default
- * means the material was never determined — the research agent
- * drops that breakdown rather than present the default as the
- * item, and so does this: no breakdown, no factor saving.
- */
-export function equalShareBreakdown(
-  materials: string[] | null | undefined,
-): { material: string; percentage: number }[] {
-  const cleaned = (materials ?? []).filter(
-    (m): m is string => typeof m === 'string' && m.trim() !== '',
-  );
-  if (cleaned.length === 0) return [];
-  if (cleaned.length === 1 && cleaned[0].trim().toLowerCase() === 'mixed plastic') return [];
-  const shareBase = Math.floor(100 / cleaned.length);
-  const shareRemainder = 100 - shareBase * cleaned.length;
-  return cleaned.map((material, index) => ({
-    material,
-    percentage: shareBase + (index === 0 ? shareRemainder : 0),
-  }));
-}
-
-/**
  * Factor-based potential saving for a scan, from its stored
  * materials and packaging type. Null when there is no weight
  * to assume or no material with a published factor — callers
@@ -754,7 +731,8 @@ export interface CorrectedBasis {
  * Upcycle-basis saving for a scan (the DIY route — see
  * estimateUpcycleCo2e; this is NOT the recycling figure).
  * With a validated user correction, that weight/split is the
- * basis; otherwise the assumed weight + equal split. The
+ * basis; otherwise the assumed weight + the shared estimated
+ * split (materialComposition, the Impact tab's basis too). The
  * name is kept for existing callers (/api/verify, /api/actions).
  */
 export function factorSavingForScan(
@@ -766,7 +744,7 @@ export function factorSavingForScan(
   if (corrected) return estimateUpcycleCo2e(corrected.breakdown, corrected.weightKg);
   const weight = estimatePackagingWeight(packagingType, materials, sizeBand);
   if (!weight) return null;
-  return estimateUpcycleCo2e(dominantShareBreakdown(materials, packagingType), weight.centralKg, {
+  return estimateUpcycleCo2e(materialComposition(materials, packagingType).breakdown, weight.centralKg, {
     low: weight.lowKg, central: weight.centralKg, high: weight.highKg,
   });
 }
@@ -781,7 +759,7 @@ export function recyclingPotentialForScan(
   if (corrected) return estimateRecyclingCo2e(corrected.breakdown, corrected.weightKg);
   const weight = estimatePackagingWeight(packagingType, materials, sizeBand);
   if (!weight) return null;
-  return estimateRecyclingCo2e(dominantShareBreakdown(materials, packagingType), weight.centralKg, {
+  return estimateRecyclingCo2e(materialComposition(materials, packagingType).breakdown, weight.centralKg, {
     low: weight.lowKg, central: weight.centralKg, high: weight.highKg,
   });
 }

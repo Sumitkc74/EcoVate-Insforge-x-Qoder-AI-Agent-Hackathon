@@ -190,7 +190,9 @@ for (const provider of providers) {
   if (rows.length) {
     const scored = spawnSync(
       process.execPath,
-      ['eval/score.mjs', '--coarse', fixturesPath, out],
+      // A capped/stopped run is partial: score it flagged as
+      // such; a quotable final file must pass strict scoring.
+      ['eval/score.mjs', '--coarse', '--allow-partial', fixturesPath, out],
       { encoding: 'utf8' },
     );
     console.log(`--- score ${provider} ---\n${scored.stdout || scored.stderr}`);

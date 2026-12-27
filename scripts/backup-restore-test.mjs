@@ -23,9 +23,23 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Core tables every backup must carry (older backups predate
+// the extra tables below and must still validate).
 export const BACKUP_TABLES = ['users', 'scans', 'user_actions', 'usage_attempts'];
+// Also exported by GET /api/backup since review-24; validated
+// (declared counts + primary-key duplicates) whenever present,
+// and listed after their parents in the restore order.
+export const BACKUP_EXTRA_TABLES = ['project_checklists', 'user_supplies', 'diy_idea_cache'];
+// Primary-key columns per table (diy_idea_cache and the
+// checklist/supply tables have no `id` column).
+export const BACKUP_PRIMARY_KEYS = {
+  users: ['id'], scans: ['id'], user_actions: ['id'], usage_attempts: ['id'],
+  project_checklists: ['user_id', 'scan_id', 'project_title'],
+  user_supplies: ['user_id'], diy_idea_cache: ['cache_key'],
+};
 // Parents before children, so foreign keys resolve on insert.
-export const RESTORE_ORDER = ['users', 'scans', 'user_actions', 'usage_attempts'];
+export const RESTORE_ORDER = ['users', 'scans', 'user_actions', 'usage_attempts',
+  'project_checklists', 'user_supplies', 'diy_idea_cache'];
 
 export const SAMPLE_BACKUP = {
   exported_at: '2026-01-01T00:00:00.000Z',
@@ -54,21 +68,46 @@ export function validateBackup(backup) {
     fail('exported_at missing or not a date');
   }
   const tables = backup.tables ?? {};
-  for (const table of BACKUP_TABLES) {
-    if (!Array.isArray(tables[table])) { fail(`tables.${table} missing or not an array`); continue; }
+  // A table present in the file but unknown to the validator
+  // means the export grew a table the restore plan ignores —
+  // flag it instead of silently dropping those rows.
+  for (const table of Object.keys(tables)) {
+    if (!(table in BACKUP_PRIMARY_KEYS)) {
+      fail(`tables.${table} is not a known backup table; validator/restore plan must be updated`);
+    }
+  }
+  for (const table of [...BACKUP_TABLES, ...BACKUP_EXTRA_TABLES]) {
+    if (!Array.isArray(tables[table])) {
+      // Extra tables may be absent in older backups; core may not.
+      if (BACKUP_TABLES.includes(table)) fail(`tables.${table} missing or not an array`);
+      continue;
+    }
     const declared = backup.counts?.[table];
     if (declared !== tables[table].length) {
       fail(`counts.${table}=${declared} but ${tables[table].length} rows present`);
     }
+    const keyColumns = BACKUP_PRIMARY_KEYS[table];
     const seen = new Set();
     for (const row of tables[table]) {
-      if (!row || typeof row !== 'object' || !('id' in row)) {
-        fail(`tables.${table} has a row without an id`);
+      if (!row || typeof row !== 'object' ||
+          keyColumns.some((col) => row[col] === undefined || row[col] === null)) {
+        fail(`tables.${table} has a row without its primary key (${keyColumns.join('+')})`);
         break;
       }
-      if (seen.has(row.id)) fail(`tables.${table} has duplicate id ${row.id}`);
-      seen.add(row.id);
+      const key = keyColumns.map((col) => String(row[col])).join('\u0000');
+      if (seen.has(key)) {
+        fail(keyColumns.length === 1 && keyColumns[0] === 'id'
+          ? `tables.${table} has duplicate id ${key}`
+          : `tables.${table} has duplicate primary key ${key.replaceAll('\u0000', '+')}`);
+      }
+      seen.add(key);
     }
+  }
+  // Newer exports record that counts were verified against the
+  // exact database count per page; if the marker is present it
+  // must say so (an explicit false is a truncated export).
+  if (backup.pagination && backup.pagination.counts_verified !== true) {
+    fail('pagination.counts_verified is not true; export was not count-verified');
   }
   // Referential sanity a restore would depend on.
   const userIds = new Set((tables.users ?? []).map((r) => r.id));
@@ -113,7 +152,11 @@ function main() {
   }
   console.log(`backup-restore-test (dry run${file ? `, ${file}` : ', built-in sample'}): OK`);
   console.log(`  exported_at: ${backup.exported_at}`);
-  for (const table of RESTORE_ORDER) console.log(`  would insert ${backup.tables[table].length} rows into ${table}`);
+  for (const table of RESTORE_ORDER) {
+    if (Array.isArray(backup.tables[table])) {
+      console.log(`  would insert ${backup.tables[table].length} rows into ${table}`);
+    }
+  }
   console.log(`  ${photos} row(s) carry a storage_key (photos restore separately from the ZIP export)`);
   console.log('  Nothing was written. Real restore: scratch project first, see docs/ops-monitoring.md.');
 }

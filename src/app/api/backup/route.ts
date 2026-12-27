@@ -12,6 +12,11 @@
  * is off and every request is refused. The weekly unattended
  * download uses this token; there is no browser UI for it.
  *
+ * Every table is exported paginated with an exact count
+ * verified per page (src/lib/backup/paginated-export.ts): a
+ * bare select('*') would silently truncate at the PostgREST
+ * row cap, and a truncated backup must fail loudly instead.
+ *
  * The dump covers the database rows only. The photo files
  * themselves live in the private user-uploads bucket and are
  * exported by the companion route GET /api/backup/photos.
@@ -22,14 +27,30 @@ import { serverDb } from '@/lib/data/supabase';
 import { assertServiceKey, handleRouteError } from '@/lib/auth/server-auth';
 import { backupTokenMatches } from '@/lib/backup/backup-auth';
 import { storageKeyFromUrl } from '@/lib/data/storage';
+import {
+  BACKUP_PAGE_SIZE,
+  fetchAllRowsVerified,
+} from '@/lib/backup/paginated-export';
 
 export const runtime = 'edge';
 
-// All user-owned tables. Supabase auth identities are NOT in
-// here (auth schema is not exportable via PostgREST) — account
-// recovery is re-signup + email relink, docs/backup-restore.md.
-const TABLES = ['users', 'scans', 'user_actions', 'usage_attempts',
-  'project_checklists', 'user_supplies', 'diy_idea_cache'] as const;
+// All user-owned tables, each with the stable primary-key
+// columns pages are ordered by (ordering by a non-unique or
+// absent key would let pages overlap/skip rows). Supabase auth
+// identities are NOT in here (auth schema is not exportable via
+// PostgREST) — account recovery is re-signup + email relink,
+// docs/backup-restore.md. Operational tables (alert_events,
+// ai_metrics, rate_limit_buckets) are deliberately excluded:
+// they are prunable telemetry, not user data to restore.
+const TABLES = [
+  { name: 'users', orderBy: ['id'] },
+  { name: 'scans', orderBy: ['id'] },
+  { name: 'user_actions', orderBy: ['id'] },
+  { name: 'usage_attempts', orderBy: ['id'] },
+  { name: 'project_checklists', orderBy: ['user_id', 'scan_id', 'project_title'] },
+  { name: 'user_supplies', orderBy: ['user_id'] },
+  { name: 'diy_idea_cache', orderBy: ['cache_key'] },
+] as const;
 
 export async function GET(request: NextRequest) {
   try {
@@ -39,10 +60,22 @@ export async function GET(request: NextRequest) {
     }
 
     const tables: Record<string, unknown[]> = {};
-    for (const table of TABLES) {
-      const { data, error } = await serverDb.from(table).select('*');
-      if (error) throw error;
-      tables[table] = (data ?? []).map((row) => {
+    for (const { name: table, orderBy } of TABLES) {
+      const exported = await fetchAllRowsVerified<Record<string, unknown>>(
+        table,
+        async (from, to) => {
+          let query = serverDb.from(table).select('*', { count: 'exact' });
+          for (const column of orderBy) query = query.order(column, { ascending: true });
+          const { data, count, error } = await query.range(from, to);
+          return {
+            data: (data ?? null) as Record<string, unknown>[] | null,
+            count,
+            error,
+          };
+        },
+        (row) => orderBy.map((column) => String(row[column] ?? '')).join('\u0000'),
+      );
+      tables[table] = exported.map((row) => {
         const r = row as Record<string, unknown>;
         if (typeof r.image_url === 'string') {
           r.storage_key = storageKeyFromUrl(r.image_url);
@@ -60,6 +93,10 @@ export async function GET(request: NextRequest) {
       counts: Object.fromEntries(
         Object.entries(tables).map(([name, rows]) => [name, rows.length]),
       ),
+      // Counts above were verified against the exact PostgREST
+      // count on every page; a mismatch fails the export (500)
+      // instead of producing a silently truncated backup.
+      pagination: { page_size: BACKUP_PAGE_SIZE, counts_verified: true },
       tables,
     };
     return new NextResponse(JSON.stringify(body, null, 2), {

@@ -2,7 +2,7 @@
  * User-corrected weight / material proportions for a scan.
  *
  * The scan assumes a weight from the packaging type and an
- * equal material split. The user may know better (a weighed
+ * estimated material split (lib/primary-material.ts). The user may know better (a weighed
  * item, one dominant material); a validated correction is
  * stored on the scan row (corrected_weight_kg +
  * corrected_material_breakdown, docs/analytics.sql) and then
@@ -26,6 +26,7 @@ import {
   type AvoidedEstimate,
   type CorrectedBasis,
 } from './emission-factors';
+import { normalizeMaterialShares } from './primary-material';
 
 export const CORRECTION_MIN_WEIGHT_G = 1;
 export const CORRECTION_MAX_WEIGHT_G = 5000;
@@ -104,11 +105,12 @@ export function validateScanCorrection(
     ok: true,
     basis: {
       weightKg: Math.round(weightG) / 1000,
-      breakdown: materials.map((material) => ({
+      // Shared normalizer: the results-page preview scales the
+      // same way, so preview and saved basis cannot drift.
+      breakdown: normalizeMaterialShares(materials.map((material) => ({
         material,
-        percentage:
-          Math.round(((byMaterial.get(material.trim().toLowerCase()) ?? 0) / sum) * 10000) / 100,
-      })),
+        percentage: byMaterial.get(material.trim().toLowerCase()) ?? 0,
+      }))),
     },
   };
 }

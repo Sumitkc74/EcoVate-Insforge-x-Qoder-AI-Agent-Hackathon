@@ -84,7 +84,7 @@ export function decideScanDedupe(
   // Always recalculate from material + effective condition: a
   // stored disposal_recommendation written under an older rule
   // (or missing, pre-0016 rows) must not be served as current.
-  const disposal = assessDisposal(derivePrimaryMaterial(materials, storedPackagingType), materialCondition);
+  const disposal = assessDisposal(derivePrimaryMaterial(materials, storedPackagingType), materialCondition, { item: typeof stored.product_name === 'string' ? stored.product_name : null, packagingType: storedPackagingType });
 
   const storedScore =
     typeof stored.recyclability_score === 'number' &&

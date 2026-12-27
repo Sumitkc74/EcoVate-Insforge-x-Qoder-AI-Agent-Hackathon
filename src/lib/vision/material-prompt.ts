@@ -48,6 +48,18 @@ Contamination and mixed materials: if food, liquid, or grease visibly soaks pape
 Look-alikes: corrugated or thick rigid board is cardboard, thin flexible sheets are paper; a rigid bottle with a moulded seam and thick base may be glass while a thin-walled squeezable one is PET — if nothing visible separates glass from clear plastic, answer "unknown"; crinkly thin metallised film is a wrapper ("trash"), not aluminum foil or metal.`;
 
 /**
+ * Disposal judgement, kept second to material identification.
+ * The failure mode this guards against is naming the material
+ * to match a disposal answer ("not accepted here, so trash",
+ * "dirty, so trash", "shiny, so metal") — that trades material
+ * accuracy for a disposal guess, and local acceptance is not
+ * visible in a photo anyway. Material first, from visible
+ * evidence; condition/recyclable second, from contamination
+ * and separability only.
+ */
+export const DISPOSAL_GUIDANCE = `Judge disposal second, after the material, and never rename the material to match a disposal answer: local acceptance, deposit schemes, and curbside rules are not visible in the photo, so do not use them to choose a material, and do not call an identifiable material "trash" only because it is small, black/dark, a cap or lid, or a type some programs reject. Residue that could be rinsed or emptied from a rigid glass, metal, or plastic container does not make it trash — keep the body material and use condition "contaminated"; only paper/cardboard soaked through with food or grease loses recycling on contamination. Caps, lids, labels, and sleeves are separate parts: name the packaging body material, and use "mixed_materials" only when layers cannot be separated (lined carton, laminated pouch, metallised wrapper), not for a removable label or cap. Shiny does not mean metal: foil is dull, holds a crumpled shape, and tears; metallised film is glossy, printed, springs back, and is a wrapper ("trash"). If the material is identifiable but its condition is not, keep the material with condition "unknown" rather than guessing clean or contaminated.`;
+
+/**
  * Single-material guess prompt (Gemini material-guess route,
  * benchmark route, Groq guess). `materials` must include "trash"
  * for the trash branch above to be answerable; "unknown" is
@@ -58,7 +70,7 @@ export function buildMaterialGuessPrompt(
   packagingTypes: readonly string[],
   shapeNote = '',
 ): string {
-  return `${UNTRUSTED_TEXT_RULE} Look at this product packaging photo. ${MATERIAL_GUIDANCE} Guess the single most likely material of the main packaging, choosing only from: ${materials.join(', ')}, or "unknown". Also guess the packaging type, choosing only from: ${packagingTypes.join(', ')}, or "unknown".${shapeNote} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "condition": "clean", "recyclable": true, "reason": "clear thin-walled bottle"}. Set "condition" to one of "clean", "contaminated", "mixed_materials", "unknown", and "recyclable" to true only if it can go in recycling as-is, false for "trash" or contaminated paper/cardboard, and null when the material is "unknown".`;
+  return `${UNTRUSTED_TEXT_RULE} Look at this product packaging photo. ${MATERIAL_GUIDANCE} ${DISPOSAL_GUIDANCE} Guess the single most likely material of the main packaging, choosing only from: ${materials.join(', ')}, or "unknown". Also guess the packaging type, choosing only from: ${packagingTypes.join(', ')}, or "unknown".${shapeNote} Reply with a JSON object only, for example {"material": "PET plastic", "packaging_type": "bottle", "condition": "clean", "recyclable": true, "reason": "clear thin-walled bottle"}. Set "condition" to one of "clean", "contaminated", "mixed_materials", "unknown", and "recyclable" to true only if it can go in recycling as-is, false for "trash" or contaminated paper/cardboard, and null when the material is "unknown".`;
 }
 
 /**
@@ -79,6 +91,7 @@ Analyze this product packaging image and extract the following information:
 5. Condition: "clean", "contaminated", "mixed_materials", or "unknown".
 
 ${MATERIAL_GUIDANCE}
+${DISPOSAL_GUIDANCE}
 For detected_materials, a clearly non-recyclable item is ["trash"]; an item whose material cannot be told is [] (unknown), not ["trash"].
 
 Respond ONLY with a JSON object in this exact format:

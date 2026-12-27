@@ -234,9 +234,32 @@ export async function runCoordinatorAgent(
         percentage: m.percentage,
         carbon_intensity: m.carbon_intensity,
       }));
+      partialData.material_breakdown_basis = researchResult.result.material_breakdown_basis;
+      partialData.material_breakdown_estimated = researchResult.result.material_breakdown_estimated;
+      partialData.material_breakdown_note = researchResult.result.material_breakdown_note;
     }
 
-    partialData.disposal = assessDisposal(derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type), partialData.material_condition ?? null);
+    // Disposal is deterministic, but a throw here used to fail
+    // the whole scan as a generic error with no signal naming
+    // disposal. Record it as its own monitored error and answer
+    // 'unknown / check local rules' instead of inventing a route.
+    try {
+      partialData.disposal = assessDisposal(derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type), partialData.material_condition ?? null, { item: partialData.product_name, packagingType: partialData.packaging_type });
+    } catch (disposalError) {
+      console.error('Disposal assessment failed:', disposalError);
+      errors.push('Disposal assessment failed; disposal is unknown for this scan.');
+      void import('../alerts')
+        .then((alerts) => alerts.recordDisposalErrorAlert('coordinator'))
+        .catch(() => { /* monitoring must never fail the scan */ });
+      partialData.disposal = {
+        physical_material: derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type),
+        contamination: partialData.material_condition ?? null,
+        recyclable: null,
+        disposal_recommendation: 'unknown',
+        local_acceptance: 'not_applicable',
+        disposal_note: 'Disposal could not be worked out for this scan. Check your local rules.',
+      };
+    }
     if (partialData.disposal.recyclable === false) partialData.recyclability_score = 0;
     // No DIY ideas here by design: they load separately on the
     // results page via /api/diy-ideas, so this scan succeeds with

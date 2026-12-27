@@ -11,7 +11,7 @@
  * to verify against) may render from `data`: the URL is the only
  * copy, and it contains nothing the holder does not already have.
  */
-import { derivePrimaryMaterial } from './primary-material';
+import { derivePrimaryMaterial, materialCompositionNote } from './primary-material';
 import type { DIYIdea, ScanResult } from '@/lib/data/supabase';
 import { assessDisposal, parseMaterialConditionValue } from './disposal';
 
@@ -39,6 +39,9 @@ interface StoredResearch {
   carbon_footprint_kg?: number | null;
   recyclability_score?: number | null;
   material_breakdown?: { material: string; percentage: number; carbon_intensity?: number }[] | null;
+  material_breakdown_basis?: ScanResult['material_breakdown_basis'];
+  material_breakdown_estimated?: boolean;
+  material_breakdown_note?: string;
   estimated_weight_kg?: number | null;
   corrected_weight_kg?: number | null;
   corrected_material_breakdown?: { material: string; percentage: number }[] | null;
@@ -79,8 +82,32 @@ export function scanResultFromStored(result: {
       percentage: m.percentage,
       carbon_intensity: m.carbon_intensity,
     })),
+    // Older responses carry no basis: a stored correction means
+    // user_corrected, a bare breakdown is the estimated split —
+    // never silently presented as measured.
+    material_breakdown_basis:
+      research?.material_breakdown_basis ??
+      ((research?.material_breakdown || []).length === 0
+        ? 'unknown'
+        : research?.corrected_material_breakdown
+          ? 'user_corrected'
+          : 'estimated'),
+    material_breakdown_estimated:
+      research?.material_breakdown_estimated ??
+      ((research?.material_breakdown || []).length > 0 &&
+        !research?.corrected_material_breakdown),
+    material_breakdown_note:
+      research?.material_breakdown_note ??
+      materialCompositionNote(
+        (research?.material_breakdown || []).length === 0
+          ? 'unknown'
+          : research?.corrected_material_breakdown
+            ? 'user_corrected'
+            : 'estimated',
+        (research?.material_breakdown || []).length,
+      ),
     material_condition: parseMaterialConditionValue(scan.material_condition),
-    disposal: assessDisposal(derivePrimaryMaterial(Array.isArray(scan.materials) ? scan.materials : null, result.packagingType), parseMaterialConditionValue(scan.material_condition)),
+    disposal: assessDisposal(derivePrimaryMaterial(Array.isArray(scan.materials) ? scan.materials : null, result.packagingType), parseMaterialConditionValue(scan.material_condition), { item: scan.product_name, packagingType: result.packagingType }),
     diy_ideas: Array.isArray(result.diyIdeas) ? result.diyIdeas : [],
   };
 }

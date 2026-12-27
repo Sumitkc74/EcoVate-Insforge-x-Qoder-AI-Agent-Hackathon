@@ -224,6 +224,10 @@ function percentile(sorted: number[], p: number): number | null {
 
 export interface AiMetricBucket {
   total: number;
+  /** outcome 'error' or unavailable; guest-limit hits are not failures. */
+  failures: number;
+  /** failures / total, null only for an empty bucket. */
+  failureRate: number | null;
   cacheHits: number;
   cacheMisses: number;
   /** Rows whose cache status was never recorded (legacy). */
@@ -260,10 +264,26 @@ export interface AiMetricSummary {
     byStatus: Record<string, number>;
   };
   tokens: { input: number; output: number; rowsWithTokens: number };
+  // Failure monitoring in one place: overall, per provider
+  // (only rows that named a provider — scan/diy rows do not, so
+  // a provider outage there still shows as route failures, not
+  // invented provider attribution), and disposal-assessment
+  // errors (route 'disposal'), which are local-logic bugs.
+  failures: {
+    total: number;
+    rate: number | null;
+    byProvider: Record<string, { total: number; failures: number; failureRate: number | null }>;
+    disposalErrors: number;
+  };
+}
+
+/** One failure definition for the summary (mirrors alert-rules). */
+export function isAiMetricFailure(row: Pick<AiMetricRow, 'outcome' | 'unavailable'>): boolean {
+  return row.outcome === 'error' || row.unavailable === true;
 }
 
 function emptyBucket(): AiMetricBucket {
-  return { total: 0, cacheHits: 0, cacheMisses: 0, cacheUnknown: 0, costUsdTotal: 0, costed: 0, uncosted: 0 };
+  return { total: 0, failures: 0, failureRate: null, cacheHits: 0, cacheMisses: 0, cacheUnknown: 0, costUsdTotal: 0, costed: 0, uncosted: 0 };
 }
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -281,6 +301,8 @@ export function summarizeAiMetrics(rows: AiMetricRow[]): AiMetricSummary {
   const costByProvider: Record<string, number> = {};
   const costByRoute: Record<string, number> = {};
   const costByStatus: Record<string, number> = {};
+  let failureTotal = 0;
+  let disposalErrors = 0;
   let inputTokens = 0;
   let outputTokens = 0;
   let rowsWithTokens = 0;
@@ -295,6 +317,12 @@ export function summarizeAiMetrics(rows: AiMetricRow[]): AiMetricSummary {
     const providerBucket = providerSummary[providerKey] ?? emptyBucket();
     providerBucket.total += 1;
     providerSummary[providerKey] = providerBucket;
+    if (isAiMetricFailure(row)) {
+      failureTotal += 1;
+      route.failures += 1;
+      providerBucket.failures += 1;
+      if (row.route === 'disposal') disposalErrors += 1;
+    }
     if (typeof row.latency_ms === 'number' && Number.isFinite(row.latency_ms)) {
       latencies.push(row.latency_ms);
     }
@@ -332,6 +360,11 @@ export function summarizeAiMetrics(rows: AiMetricRow[]): AiMetricSummary {
       if (typeof row.output_tokens === 'number' && Number.isFinite(row.output_tokens)) outputTokens += row.output_tokens;
     }
   }
+  for (const bucket of [...Object.values(byRoute), ...Object.values(providerSummary)]) {
+    bucket.failureRate = bucket.total
+      ? Math.round((bucket.failures / bucket.total) * 1000) / 1000
+      : null;
+  }
   latencies.sort((a, b) => a - b);
   const knownCache = cacheHits + cacheMisses;
   return {
@@ -363,6 +396,20 @@ export function summarizeAiMetrics(rows: AiMetricRow[]): AiMetricSummary {
       byStatus: costByStatus,
     },
     tokens: { input: inputTokens, output: outputTokens, rowsWithTokens },
+    failures: {
+      total: failureTotal,
+      rate: rows.length ? Math.round((failureTotal / rows.length) * 1000) / 1000 : null,
+      byProvider: Object.fromEntries(
+        Object.entries(providerSummary)
+          .filter(([provider]) => provider !== 'unknown')
+          .map(([provider, bucket]) => [provider, {
+            total: bucket.total,
+            failures: bucket.failures,
+            failureRate: bucket.failureRate,
+          }]),
+      ),
+      disposalErrors,
+    },
   };
 }
 
