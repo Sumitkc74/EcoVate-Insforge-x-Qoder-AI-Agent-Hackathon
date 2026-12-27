@@ -148,7 +148,7 @@ corrected). Their deployed commit and cap were not
 recorded at run time and are `null` in the sidecars — not
 backfilled by inference. No sidecar yet for the Groq 300
 or Gemini disposal runs: both were still in progress on
-2026-12-27 (Groq ~106 valid rows so far), and their
+2026-12-27 (Groq 130 non-error rows so far), and their
 sidecars are written when they finish, with the deployed
 commit recorded then. Benchmark cap is still raised to
 1000/day for those runs; restore the default 40/day only

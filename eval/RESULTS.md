@@ -35,7 +35,8 @@ for every run — never blended into one number:
 | Gemini 300 (development sample, old prompt) | 2026-12-24/25 | `gemini-3.5-flash-lite` | 300 | 0.777 (233/300) | 0.823 (233/283) | 0.737 | 283/300 (0.943) | 4 |
 | Gemini held-out 300 (fixed prompt) | 2026-12-25 | `gemini-3.5-flash-lite` | 300 | 0.913 (274/300) | 0.942 (274/291) | 0.928 | 291/300 (0.970) | 0 in final file |
 | Gemini disposal-prompt held-out 300 (full re-run, held-out fixtures reused) | 2026-12-26/27 | `gemini-3.5-flash-lite` | 300 | 0.887 (266/300) | 0.917 (266/290) | 0.902 | 290/300 (0.967) | 0 in final file (2 first-attempt 503s, retried) |
-| Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 115 of 300 attempted (106 valid rows incl. missing-material) | 0.783 (90/115) | 0.909 (90/99) | see section | 99/115 | 9 |
+| Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 139 of 300 attempted (130 non-error rows incl. missing-material) | 0.791 (110/139) | 0.894 (110/123) | 0.840 | 123/139 | 9 |
+| Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) | recyclable exact 0.632 (74/117) | — | false-recyclable 37 | — |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
 
@@ -345,71 +346,96 @@ is the measurement of the fixed prompt.
 
 **Not a completed run. Do not quote these as Groq accuracy
 or as a provider comparison.** Cumulative recorded:
-115 attempted rows in `eval/predictions-groq-300.jsonl`
+139 attempted rows in `eval/predictions-groq-300.jsonl`
 (gitignored, resumable; all 9 error rows preserved and
-retried on resume), 106 non-error, against seed-42 fixtures in
-stratified order — so the partial set is roughly class-
-balanced but is the first part of the order, not a random
-sample of the 300. 185 fixtures were never attempted; 194 valid rows remain to finish.
+retried on resume), 130 non-error, against seed-42 fixtures
+in stratified order — roughly class-balanced, but the first
+part of the order, not a random sample of the 300.
+161 fixtures were never attempted; 170 non-error rows
+remain to finish (161 untouched + 9 error retries).
+Latest legs 2026-12-27: 106 → 130 non-error (+24 over
+50 calls, 26 HTTP 503s, stopped on consecutive failures
+despite backoff; benchmark cap ~691/1000, not the blocker).
 
-How it got there, in order: (1) cap temporarily 340 with
-301/340 already claimed by the Gemini run's rolling 24h
-window — 10 calls, 4 valid (all correct), 6 HTTP 503s, each
-still claiming cap (310/340); stopped rather than burn cap.
-(2) Slow-paced (25s) resume: 30/30 calls answered HTTP 200,
-then HTTP 429 — cap exhausted at 340/340. (3) Cap raised to
-1000, but Groq quota/backoff returned: 41 calls, 18 new
-valid, 23 HTTP 503s despite pacing 7s→30s and backoffs;
-final rate ~1 valid/10 min, stopped. Model
-`qwen/qwen3.8-27b` throughout. Finishing needs a day with
-Groq quota clear plus cap headroom, resuming the same file,
-then restoring the cap to 40 (see cap note at top).
+### Accuracy (partial, n=139 attempted, reconciled 2026-12-27)
 
-### Accuracy (partial, n=115 attempted, reconciled 2026-12-27)
-
-- Exact **0.783** (90/115); valid-only **0.909** (90/99);
-  9 incorrect, 7 missing-material, 9 provider failures
-  (all HTTP 503, preserved in the file). Availability-
+- Exact **0.791** [share of attempted rows matching the
+  label, failures count against] (110/139, Wilson 95% CI
+  0.716–0.851); valid-only **0.894** [accuracy among usable
+  concrete predictions] (110/123, CI 0.828–0.937);
+  macro F1 **0.840** [average per-class precision/recall
+  balance]; 13 incorrect, 7 missing-material, 9 provider
+  failures (all HTTP 503, preserved). Availability-
   confounded: not Groq accuracy, no provider comparison
   until the same 300 complete.
 - Per class (support = attempted rows in that class):
 
   | Class | Support | Precision | Recall | F1 | Predicted |
   | --- | ---: | ---: | ---: | ---: | ---: |
-  | cardboard | 10 | 0.889 | 0.800 | 0.842 | 9 |
-  | glass | 10 | 1.000 | 1.000 | 1.000 | 10 |
-  | metal | 9 | 1.000 | 0.889 | 0.941 | 8 |
-  | paper | 10 | 1.000 | 0.800 | 0.889 | 8 |
-  | plastic | 9 | 1.000 | 0.667 | 0.800 | 6 |
-  | trash | 9 | 0.875 | 0.778 | 0.824 | 8 |
+  | cardboard | 24 | 0.913 | 0.875 | 0.894 | 23 |
+  | glass | 23 | 0.955 | 0.913 | 0.933 | 22 |
+  | metal | 23 | 1.000 | 0.826 | 0.905 | 19 |
+  | paper | 23 | 0.900 | 0.783 | 0.837 | 20 |
+  | plastic | 23 | 1.000 | 0.652 | 0.789 | 15 |
+  | trash | 23 | 0.667 | 0.696 | 0.681 | 24 |
 
-  Trash is predicted under the fixed prompt (7/9 recall in
-  this partial set), unlike the old-prompt Gemini 300.
-- Confusion matrix (rows = gold, columns = predicted):
+- Confusion (rows = gold, columns = predicted):
 
   | Gold \ Pred | cardboard | glass | metal | paper | plastic | trash | missing | failure |
   | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-  | cardboard | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
-  | glass | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 0 |
-  | metal | 0 | 0 | 8 | 0 | 0 | 0 | 1 | 0 |
-  | paper | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 2 |
-  | plastic | 0 | 0 | 0 | 0 | 6 | 1 | 1 | 1 |
-  | trash | 1 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
+  | cardboard | 21 | 0 | 0 | 0 | 0 | 2 | 0 | 1 |
+  | glass | 0 | 21 | 0 | 0 | 0 | 0 | 0 | 2 |
+  | metal | 0 | 0 | 19 | 0 | 0 | 2 | 2 | 0 |
+  | paper | 1 | 0 | 0 | 18 | 0 | 3 | 1 | 0 |
+  | plastic | 0 | 1 | 0 | 0 | 15 | 1 | 2 | 4 |
+  | trash | 1 | 0 | 0 | 2 | 0 | 16 | 2 | 2 |
 
-  Only 2 valid answers were wrong (plastic→trash,
-  trash→cardboard); most non-correct rows are availability,
-  not misclassification.
+### Availability and latency (partial, reconciled 2026-12-27)
 
-### Availability (partial, reconciled 2026-12-27)
-
-- **99 valid** (90 correct, 9 incorrect), **7
+- **123 valid** (110 correct, 13 incorrect), **7
   missing-material**, **9 provider failures** (HTTP 503,
-  preserved) of 115 attempted. Many more 503s were retried
-  across resumes (2026-12-26/27 legs stopped on 5
-  consecutive failures despite backoffs). Honest statement:
-  Groq could not complete 300 calls across 2026-12-25–27;
-  cause (quota vs capacity) unconfirmed. Resume:
+  preserved) of 139 attempted. Many more 503s were retried
+  across resumes. Honest statement: Groq could not complete
+  300 calls across 2026-12-25–27; cause (quota vs capacity)
+  unconfirmed. Resume:
   `PACE=10 python3 ~/workspace/run-groq100.py 300`.
+- Latency valid-only (n=123): avg 780 ms, p50 755 ms,
+  p95 1025 ms. Not comparable to Gemini until complete.
+
+## Disposal routes — rule-derived gold, oracle-material, 2026-12-27
+
+117 item+condition cases in `eval/disposal/labels.jsonl`,
+gold labels transcribed/derived from official guidance
+fetched live 2026-12-27 (Seattle 36, Bellevue 30, Portland
+32, King County 19; every row cites source URL + evidence).
+**Not human-labelled photos and not model output**; no label
+comes from EcoVate's own rules. Predictions
+(`eval/disposal/predictions-assessdisposal-oracle.jsonl`)
+feed each row's stated material+condition into
+`assessDisposal` logic — perfect recognition, jurisdiction-
+blind — isolating disposal logic from vision errors.
+Reproduce: `node eval/disposal-eval.mjs
+eval/disposal/labels.jsonl
+eval/disposal/predictions-assessdisposal-oracle.jsonl`.
+
+- Route exact **0.581** [share of cases with the exact gold
+  disposal route] (68/117); recyclable exact **0.632**
+  [share with correct curbside-recyclable yes/no] (74/117);
+  **false-recyclable 37** [predicted recyclable where gold
+  says not curbside-accepted].
+- By gold route: recycle 53/54, compost/general 11/13,
+  check-local 4/10, general waste 0/21, specialist 0/19.
+  By jurisdiction: Bellevue 26/30, Seattle 19/36,
+  Portland 16/32, King County 7/19.
+- Structural finding: `assessDisposal` never emits
+  specialist collection, emits general waste only for
+  material `trash`, and calls every clean item recyclable —
+  material+condition alone cannot express official routes;
+  item type + jurisdiction are needed. Route-balanced set,
+  so 0.581 is **not** real-world disposal accuracy and must
+  not be quoted as such. Full method/caveats:
+  `eval/disposal/README.md`. A human-labelled photo set is
+  still needed for end-to-end disposal accuracy.
 
 ## Earlier smoke runs — 2026-12-24, n=20/provider (superseded)
 

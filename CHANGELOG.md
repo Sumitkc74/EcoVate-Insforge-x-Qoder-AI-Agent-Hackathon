@@ -19,9 +19,10 @@ Dates are when the change landed on `main`.
   user_supplies, diy_idea_cache (auth identities still not
   exportable); DB validator accepts an explicit scratch
   host for DR drills; `/api/version` exposes deployed commit
-  for eval provenance; disposal-eval scorer added (needs
-  independently labelled rows — none yet); Groq reconciled
-  115 attempted / 106 non-error, exact 0.783 partial.
+  for eval provenance; disposal-eval scorer plus 117-case rule-derived gold set
+  recorded (`eval/disposal/`, oracle-material route exact
+  0.581, not photo accuracy); Groq reconciled
+  139 attempted / 130 non-error, exact 0.791 partial.
   Gemini disposal-prompt 300 complete: exact 0.887 (266/300).
   Still blocked: Groq finish (503s), cap restore after Groq,
   real verify photos, physical weighings, household photos,
