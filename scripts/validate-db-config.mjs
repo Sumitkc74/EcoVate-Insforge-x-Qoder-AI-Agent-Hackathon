@@ -204,12 +204,22 @@ async function main() {
   }
   assertStagingTarget(url, 'staging Supabase URL');
 
+  // Redirects are never followed (same rule as the other
+  // staging scripts): the apikey must only ever go to the
+  // allowlisted staging host, and a 3xx is reported as itself
+  // instead of being masked by wherever it points. A network
+  // error becomes status 0 so every probe fails cleanly with a
+  // summary instead of an unhandled stack trace.
   const get = async (pathSuffix, headers) => {
-    const res = await fetch(`${url}/rest/v1/${pathSuffix}`, {
-      headers, signal: AbortSignal.timeout(15000),
-    });
-    const body = await res.json().catch(() => null);
-    return { status: res.status, body };
+    try {
+      const res = await fetch(`${url}/rest/v1/${pathSuffix}`, {
+        headers, redirect: 'manual', signal: AbortSignal.timeout(15000),
+      });
+      const body = await res.json().catch(() => null);
+      return { status: res.status, body };
+    } catch {
+      return { status: 0, body: null };
+    }
   };
 
   const noKey = await get('', {});

@@ -159,8 +159,9 @@ function printPlan() {
   console.log('  1. History: A sees the seeded scan; B history/actions exclude it');
   console.log('  2. Dashboard: A and B are different accounts; B recent lists exclude A scan');
   if (rlsConfigured) {
-    console.log('  3. Direct Supabase RLS: as B, users returns at most B own row and scans');
-    console.log('     excludes A scan; anon key only, users/scans return empty or 401');
+    console.log('  3. Direct Supabase RLS: as B, users returns at most B own row, scans and');
+    console.log('     user_actions exclude A scan; anon key only, users/scans/user_actions');
+    console.log('     return empty or 401/403 and rate_limit_buckets is empty/denied/hidden');
   } else if (rlsPartial) {
     console.log('  3. Direct Supabase RLS: MISCONFIGURED - set both ECOVATE_STAGING_SUPABASE_URL');
     console.log('     and ECOVATE_STAGING_SUPABASE_ANON_KEY, or neither (live mode fails)');
@@ -351,12 +352,32 @@ if (rlsPartial) {
     scanAsB.status === 200 && Array.isArray(scanAsB.body) && scanAsB.body.length === 0,
   );
 
+  // B must not reach A's saved-scan actions either: targeted
+  // lookup by A's scan id (list queries are row-limited).
+  const actionsAsB = await restGet(
+    `/user_actions?select=id,scan_id&scan_id=eq.${encodeURIComponent(scanId)}`, restAsB);
+  expect(
+    'RLS: B cannot fetch A user_actions by scan id',
+    actionsAsB.status === 200 && Array.isArray(actionsAsB.body) && actionsAsB.body.length === 0,
+  );
+
   const emptyOr401 = ({ status, body }) =>
-    status === 401 || (status === 200 && Array.isArray(body) && body.length === 0);
+    status === 401 || status === 403
+    || (status === 200 && Array.isArray(body) && body.length === 0);
   const usersAnon = await restGet('/users?select=id,email', restAsAnon);
-  expect('RLS: anon users query is empty or 401', emptyOr401(usersAnon));
+  expect('RLS: anon users query is empty or 401/403', emptyOr401(usersAnon));
   const scansAnon = await restGet('/scans?select=id,user_id', restAsAnon);
-  expect('RLS: anon scans query is empty or 401', emptyOr401(scansAnon));
+  expect('RLS: anon scans query is empty or 401/403', emptyOr401(scansAnon));
+  const actionsAnon = await restGet('/user_actions?select=id,scan_id', restAsAnon);
+  expect('RLS: anon user_actions query is empty or 401/403', emptyOr401(actionsAnon));
+  // Rate-limit buckets are server-only (0009 revokes anon), so
+  // PostgREST may hide the table entirely (404). Any row at all
+  // is a leak: bucket keys must never be anon-readable.
+  const bucketsAnon = await restGet('/rate_limit_buckets?select=bucket_key', restAsAnon);
+  expect(
+    'RLS: anon rate_limit_buckets is empty, 401/403, or hidden (404)',
+    bucketsAnon.status === 404 || emptyOr401(bucketsAnon),
+  );
 }
 
 // --- Image: A's signed photo URL must not open for B or anon.

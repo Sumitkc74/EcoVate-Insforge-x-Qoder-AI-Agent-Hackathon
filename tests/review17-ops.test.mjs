@@ -75,13 +75,15 @@ const { alertConfigStatus, parseArgs, DRIFT_CHECKS } =
     ops.includes('--alert-check') && ops.includes('takes precedence'));
 }
 
-// --- Item 17: municipality registry, existing panels only ----
-const { KING_COUNTY_RULES, PORTLAND_RULES, municipalRulesForPlace } =
+// --- Item 17: municipality registry, official panels only ----
+// Bellevue added 2026-12-26 from its official city page
+// (bellevuewa.gov); see docs/location-guidance-plan.md.
+const { KING_COUNTY_RULES, PORTLAND_RULES, BELLEVUE_RULES, municipalRulesForPlace } =
   await import('../src/lib/municipal-recycling.ts');
 const { SEATTLE_RULES_SOURCE, SEATTLE_GENERAL_RULES, isSeattlePlace, getSeattleRules } =
   await import('../src/lib/seattle-recycling.ts');
 {
-  // Exactly the three existing panels; adding a city requires
+  // Exactly the four curated panels; adding a city requires
   // updating this registry + official-domain allowlist together.
   const registry = [
     { id: 'seattle', publisher: SEATTLE_RULES_SOURCE.publisher,
@@ -98,10 +100,15 @@ const { SEATTLE_RULES_SOURCE, SEATTLE_GENERAL_RULES, isSeattlePlace, getSeattleR
       source_url: PORTLAND_RULES.source.source_url,
       checked_date: PORTLAND_RULES.source.checked_date,
       rules: PORTLAND_RULES.generalRules, scopeNote: PORTLAND_RULES.scopeNote },
+    { id: BELLEVUE_RULES.id, publisher: BELLEVUE_RULES.source.publisher,
+      title: BELLEVUE_RULES.source.title,
+      source_url: BELLEVUE_RULES.source.source_url,
+      checked_date: BELLEVUE_RULES.source.checked_date,
+      rules: BELLEVUE_RULES.generalRules, scopeNote: BELLEVUE_RULES.scopeNote },
   ];
-  check('registry is exactly Seattle + King County + Portland (no invented city)',
-    registry.map((r) => r.id).join(',') === 'seattle,king-county,portland');
-  const OFFICIAL_DOMAINS = ['seattle.gov', 'kingcounty.gov', 'portland.gov'];
+  check('registry is exactly Seattle + King County + Portland + Bellevue (no invented city)',
+    registry.map((r) => r.id).join(',') === 'seattle,king-county,portland,bellevue');
+  const OFFICIAL_DOMAINS = ['seattle.gov', 'kingcounty.gov', 'portland.gov', 'bellevuewa.gov'];
   for (const panel of registry) {
     const url = new URL(panel.source_url);
     check(`${panel.id}: official https source, publisher, rules present`,
@@ -115,7 +122,7 @@ const { SEATTLE_RULES_SOURCE, SEATTLE_GENERAL_RULES, isSeattlePlace, getSeattleR
       Number.isFinite(checked) && checked <= Date.now());
   }
   check('municipal panels carry title + scope note (hauler wins)',
-    [KING_COUNTY_RULES, PORTLAND_RULES].every((p) =>
+    [KING_COUNTY_RULES, PORTLAND_RULES, BELLEVUE_RULES].every((p) =>
       p.source.title.length > 0 && /hauler/i.test(p.scopeNote)));
   // Conservative matching guards.
   check('matching: Portland OR yes, Portland Maine/ME no',
@@ -129,15 +136,29 @@ const { SEATTLE_RULES_SOURCE, SEATTLE_GENERAL_RULES, isSeattlePlace, getSeattleR
   check('matching: Seattle name + in-city ZIP, nearby ZIP excluded',
     isSeattlePlace('Seattle') && isSeattlePlace('98101') &&
     !isSeattlePlace('98168') && !isSeattlePlace('Tukwila'));
+  check('matching: Bellevue WA yes, Bellevue Nebraska/NE no, no ZIP guessing',
+    municipalRulesForPlace('Bellevue')?.id === 'bellevue' &&
+    municipalRulesForPlace('Bellevue, WA')?.id === 'bellevue' &&
+    municipalRulesForPlace('Bellevue, Nebraska') === null &&
+    municipalRulesForPlace('Bellevue, NE') === null &&
+    municipalRulesForPlace('98004') === null);
+  check('matching: Bellevue (own collection) beats King County guide',
+    municipalRulesForPlace('Bellevue, King County')?.id === 'bellevue' &&
+    municipalRulesForPlace('King County')?.id === 'king-county');
+  check('Bellevue rules traceable to official page (cartons yes, bags not stated)',
+    BELLEVUE_RULES.generalRules.some((r) => r.includes('poly-coated cartons')) &&
+    BELLEVUE_RULES.generalRules.some((r) => r.includes('lids removed')) &&
+    !BELLEVUE_RULES.generalRules.some((r) => /plastic bags/i.test(r)));
   check('matching: uncurated city gets no panel (generic guidance instead)',
     municipalRulesForPlace('Tacoma') === null && !isSeattlePlace('Tacoma'));
   check('Seattle silence = no rule (lined cartons not stated)',
     getSeattleRules(['tetra pak'], 'carton').length === 0);
   const plan = read('docs/location-guidance-plan.md');
-  check('plan doc: registry framework + re-check due dates, no new city',
-    plan.includes('Registry framework (machine-checked, existing panels only)') &&
+  check('plan doc: registry framework + Bellevue source + re-check due dates',
+    plan.includes('Registry framework (machine-checked, curated panels only)') &&
+    plan.includes('bellevuewa.gov') && plan.includes('2026-12-26') &&
     plan.includes('2027-06-21') && plan.includes('2027-06-22') &&
-    plan.includes('no new city added'));
+    plan.includes('2027-06-24'));
 }
 
 console.log(`\nreview17-ops tests: ${passed} passed`);

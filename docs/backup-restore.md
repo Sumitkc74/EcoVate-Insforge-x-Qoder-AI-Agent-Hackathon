@@ -120,7 +120,21 @@ Check the plan before trusting it:
 - `photo_storage_keys` is every key the rows need back
   (scan/action `storage_key` plus avatar keys).
 
-Cross-check the photos ZIP against that list:
+Cross-check the photos ZIP against that list with the dry-run
+verifier (manifest/count/CRC32/per-file SHA-256, missing-key
+check, exact upload plan for the private `user-uploads` bucket;
+nothing is uploaded and there is no `--apply`):
+
+```sh
+node scripts/backup-photos-restore.mjs ecovate-photos.zip \
+  --plan restore-plan.json --out photo-restore-plan.json
+```
+
+Pointed at a still-encrypted `.zip.age` it only reports size +
+SHA-256 and exits 2: the manifest inside cannot be verified
+without decrypting, and no script here handles the private key.
+The `--out` plan contains storage keys (user ids) — keep it
+local, never commit it. Manual equivalent:
 
 ```powershell
 Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
@@ -135,7 +149,12 @@ Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
   files (orphans) are fine.
 - The JSON and ZIP `exported_at` values should be from the
   same backup run. A mismatched pair can still restore, but
-  expect missing/extra photos at the seam.
+  expect missing/extra photos at the seam. If the newest JSON
+  has no same-date photos ZIP (or the ZIP predates a key
+  rotation the JSON postdates), the pair is incomplete: take a
+  fresh photos backup under the current public recipient
+  before relying on it — rows restored without their photos
+  point at files that do not exist.
 
 ## Restore into a scratch project
 

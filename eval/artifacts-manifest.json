@@ -4,7 +4,7 @@
   "regenerate": "node scripts/eval-manifest.mjs",
   "check": "node scripts/eval-manifest.mjs --check",
   "repository": {
-    "head_at_generation": "abcfdd8860a80072a8c7a32766cfb25e7b55c469",
+    "head_at_generation": "faea7b55bc4643e08715f16a4f0ed534845f1fb5",
     "results_last_commit": "abcfdd8860a80072a8c7a32766cfb25e7b55c469",
     "results_last_commit_subject": "Review fixes: CI fixtures, fail-closed trigger, opt-out pagination, disposal fields"
   },
@@ -27,6 +27,7 @@
     ],
     "prediction_files_mentioned": [
       "predictions-gemini-300.jsonl",
+      "predictions-gemini-disposal-20261226.jsonl",
       "predictions-gemini-heldout.jsonl",
       "predictions-gemini.jsonl",
       "predictions-groq-300.jsonl",
@@ -142,8 +143,8 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 15799,
-      "sha256": "71d2ab5bb5487fc538f24d18028edc6ac02fb348cfbe7bae9ad2a7d491dd1d62"
+      "bytes": 20113,
+      "sha256": "72494e2ae712d5534d97ecb5e1d87d4bd0e473805046222c2249b4228818834d"
     },
     {
       "path": "eval/coarse.mjs",
@@ -244,6 +245,25 @@
       }
     },
     {
+      "path": "eval/predictions-gemini-disposal-20261226.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 23760,
+      "sha256": "e6e29591b27a2d83c922b054f3c539f644553e9af13463941121cbb0962acd69",
+      "jsonl": {
+        "rows": 96,
+        "unparseable_rows": 0,
+        "unique_ids": 96,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "gemini/gemini-3.5-flash-lite": 96
+        },
+        "error_rows": 0,
+        "empty_materials_rows": 3
+      }
+    },
+    {
       "path": "eval/predictions-gemini-heldout.jsonl",
       "tracked_by_git": false,
       "gitignored": true,
@@ -331,7 +351,7 @@
     },
     {
       "path": "eval/thresholds.mjs",
-      "tracked_by_git": false,
+      "tracked_by_git": true,
       "gitignored": false,
       "present": true,
       "bytes": 5273,
@@ -369,7 +389,7 @@
     },
     {
       "path": "scripts/eval-manifest.mjs",
-      "tracked_by_git": false,
+      "tracked_by_git": true,
       "gitignored": false,
       "present": true,
       "bytes": 11610,

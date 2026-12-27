@@ -10,8 +10,8 @@ in this folder turns a protocol into a result.
 | --- | --- | --- |
 | [artifacts-manifest.md](artifacts-manifest.md) | Hashes/counts identifying fixtures + predictions without committing them | Tooling live: `scripts/eval-manifest.mjs`, `eval/artifacts-manifest.json` |
 | [acceptance-thresholds.md](acceptance-thresholds.md) | Shipped lib constants (mirror) + proposed pass/fail gates | Constants measured from `src/lib` 2026-12-26; gates **proposed, not owner-approved** |
-| [household-smartphone-protocol.md](household-smartphone-protocol.md) | Real phone-photo dataset: quotas, labelling, splits, gates | **Protocol only — dataset does not exist** |
-| [weights-validation-protocol.md](weights-validation-protocol.md) | Measuring assumed packaging weights | **Protocol only — no measured weights exist** |
+| [household-smartphone-protocol.md](household-smartphone-protocol.md) | Real phone-photo dataset: quotas, labelling, splits, gates | **Protocol only — dataset does not exist**; collection kit in `eval/collection-kit/` (templates/checklist/validator, synthetic dry run only) |
+| [weights-validation-protocol.md](weights-validation-protocol.md) | Measuring assumed packaging weights | **Protocol only — no measured weights exist**; entry template + weigh list + validator in `eval/collection-kit/weights/` |
 
 Existing docs this builds on (not duplicated here):
 `eval/RESULTS.md` (published TrashNet numbers),

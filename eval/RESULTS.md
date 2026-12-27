@@ -34,6 +34,7 @@ for every run — never blended into one number:
 | --- | --- | --- | ---: | --- | --- | ---: | ---: | ---: |
 | Gemini 300 (development sample, old prompt) | 2026-12-24/25 | `gemini-3.5-flash-lite` | 300 | 0.777 (233/300) | 0.823 (233/283) | 0.737 | 283/300 (0.943) | 4 |
 | Gemini held-out 300 (fixed prompt) | 2026-12-25 | `gemini-3.5-flash-lite` | 300 | 0.913 (274/300) | 0.942 (274/291) | 0.928 | 291/300 (0.970) | 0 in final file |
+| Gemini disposal-prompt sample (**96 of held-out 300, not a full re-run**) | 2026-12-26 | `gemini-3.5-flash-lite` | 96 | 0.917 (88/96) | 0.946 (88/93) | 0.930 | 93/96 (0.969) | 0 |
 | Groq 300 (**partial, do not quote as final**) | 2026-12-25 | `qwen/qwen3.8-27b` | 57 of 300 | 0.825 (47/57) | 0.959 (47/49) | 0.883 | 49/57 (0.860) | 5 |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
@@ -43,8 +44,9 @@ before/after: the first run's prompt had no "trash" option
 (see below), the held-out run used the fixed prompt, and the
 image sets differ. The held-out set is disjoint from the
 seed-42 fixtures that informed the fix, so 0.913 is the
-number to quote for the current prompt on TrashNet — with
-the prompt-change confound stated.
+full-300 number to quote on TrashNet — with the
+prompt-change confound stated, and noting it predates the
+disposal prompt (96-image sample below).
 
 **Scoring correction (2026-12-25):** the first scoring of the
 Gemini 300 reported exact 0.797 (239/300), macro F1 0.767,
@@ -53,18 +55,24 @@ answers were rewritten to "trash", handing the model 6 trash
 true-positives for abstaining. Quote only the corrected
 numbers below, never 0.797/0.767.
 
-**Prompt note 2026-12-25 (post-review, unmeasured):**
-contaminated paper/cardboard now keeps its physical material
-with recyclable=false instead of "trash" (material vs disposal
-separation, `src/lib/disposal.ts`). Held-out numbers below
-were measured before this change; re-run before quoting them
-for the current prompt.
+**Prompt note 2026-12-25 (post-review):** contaminated
+paper/cardboard now keeps its physical material with
+recyclable=false instead of "trash" (material vs disposal
+separation, `src/lib/disposal.ts`). Held-out 300 numbers below
+were measured before this change. A 96-image sample of the
+disposal prompt was measured 2026-12-26 (next section); a full
+300 re-run is still needed before quoting a disposal-prompt
+number in place of 0.913.
 
-**Cap restored 2026-12-25:** `BENCHMARK_DAILY_CAP` deleted
-from Vercel Production and redeployed (Ready/Production);
-default 40/day applies again.
+**Cap history:** `BENCHMARK_DAILY_CAP` was deleted from
+Vercel Production 2026-12-25 (default 40/day restored), then
+temporarily raised to 1000 again for the 2026-12-26
+disposal-prompt sample (166/1000 claimed in the window at
+the end of that run). Restore 40/day (delete the env var and
+redeploy) once benchmark work is done — do not leave 1000
+in place.
 
-## Gemini held-out 300 — 2026-12-25 (current prompt)
+## Gemini held-out 300 — 2026-12-25 (pre-disposal prompt)
 
 New TrashNet images not in the first 300: 50/class,
 `eval/fixtures-trashnet-heldout.jsonl` (seed 20261225, zero
@@ -125,6 +133,85 @@ unlike the first 300.
 - All 300 attempts: avg 1977 ms, p50 1410 ms, p95 4467 ms.
 - Valid answers only (n=291): avg 1948 ms, p50 1383 ms,
   p95 4467 ms.
+
+## Gemini disposal-prompt sample — 2026-12-26 (96 of held-out 300)
+
+Re-evaluation after the material-vs-disposal prompt change
+(contaminated paper/cardboard keeps its physical material,
+recyclable=false). Sample, not a full re-run: the first
+16/class (96 total) of `eval/fixtures-trashnet-heldout.jsonl`
+in the same stratified round-robin order as the 300 runs,
+predictions `eval/predictions-gemini-disposal-20261226.jsonl`
+(gitignored, resumable — extending `--limit` toward 300
+continues the same file). Model `gemini-3.5-flash-lite`,
+paced 7s, staged 30 first (exact 0.900, 27/30; 0 failures)
+then extended to 96. Benchmark cap was temporarily 1000;
+this run claimed 96 calls (71→166/1000 in the rolling window)
+with **0 provider failures and 0 HTTP 503s**. Responses
+carried `condition`/`recyclable`/`disposal_recommendation`,
+confirming the disposal prompt was the deployed one.
+
+### Accuracy (n=96 attempted, 16/class)
+
+- Exact **0.917** (88/96 attempted; Wilson 95% CI
+  0.844–0.957); valid-only **0.946** (88/93; CI 0.880–0.977).
+- Micro precision/recall/F1 0.946 / 0.917 / 0.931;
+  macro F1 **0.930** over 6 classes.
+- Per class (support 16 each):
+
+  | Class | Precision | Recall | F1 | Predicted |
+  | --- | ---: | ---: | ---: | ---: |
+  | cardboard | 1.000 | 0.938 | 0.968 | 15 |
+  | glass | 1.000 | 1.000 | 1.000 | 16 |
+  | metal | 1.000 | 0.875 | 0.933 | 14 |
+  | paper | 0.941 | 1.000 | 0.970 | 17 |
+  | plastic | 0.882 | 0.938 | 0.909 | 17 |
+  | trash | 0.857 | 0.750 | 0.800 | 14 |
+
+- Misses: trash→plastic 2, trash→paper 1, trash→unknown 1,
+  plastic→trash 1, metal→trash 1, metal→missing-material 1,
+  cardboard→unknown 1. Trash recall (0.750, 12/16) is the
+  weak class in this sample, below the held-out 300's 0.920 —
+  with n=16 the interval is wide; do not read a regression
+  into it without the full run.
+
+### Availability and latency
+
+- **93 valid** (88 correct, 5 incorrect), **2 uncertain**,
+  **1 missing-material**, **0 provider failures** of 96
+  attempted (valid rate 93/96 = 0.969). No retries were
+  needed, so this is first-attempt availability.
+- Latency: all 96 avg 1254 ms, p50 1183 ms, p95 1861 ms;
+  valid only (n=93) avg 1244 ms, p50 1176 ms, p95 1861 ms.
+
+### Comparison with the pre-disposal prompt (caveats)
+
+Paired on the same 96 fixture ids, the 2026-12-25 held-out
+predictions scored exact 0.917 (88/96), valid-only 0.957
+(88/92), macro F1 0.936. Correct-count is identical;
+discordant pairs split 4 old-only / 4 new-only. On this
+sample there is **no measurable material-classification
+change** from the disposal prompt — and n=96 cannot resolve
+small changes either way (exact-match CI spans ~0.84–0.96).
+Caveats: this reuses held-out fixtures (the prompt was not
+tuned on them, but repeated measurement erodes held-out
+purity), the 96 are the first 16/class in file order rather
+than a fresh random draw, and the published 0.913 remains
+the full-300 number for the pre-disposal prompt. Quote this
+sample only as "96-image disposal-prompt sample, exact
+0.917 (88/96)", never as a replacement held-out result.
+
+Condition/disposal behaviour (no TrashNet ground truth for
+condition, so this is observation, not accuracy): condition
+clean 80, mixed_materials 7, contaminated 5, unknown 4;
+disposal recycle 75, general_waste 14,
+compost_or_general_waste 2, check_local_rules 2, unknown 3.
+The intended separation was observed: a contaminated
+cardboard item kept material=cardboard with
+recyclable=false / compost_or_general_waste instead of
+becoming "trash". One gold-trash item was called
+contaminated paper — material wrong, disposal still
+non-recycling.
 
 ## Gemini 300 — 2026-12-24/25 (development sample, old prompt)
 
@@ -326,6 +413,7 @@ only. Predictions (all gitignored):
 
 ```
 node eval/score.mjs --coarse eval/fixtures-trashnet-heldout.jsonl eval/predictions-gemini-heldout.jsonl
+node eval/score.mjs --coarse eval/fixtures-trashnet-heldout.jsonl eval/predictions-gemini-disposal-20261226.jsonl
 node eval/score.mjs --coarse eval/fixtures-trashnet.jsonl eval/predictions-gemini-300.jsonl
 node eval/score.mjs --coarse eval/fixtures-trashnet.jsonl eval/predictions-groq-300.jsonl
 node eval/score.mjs --coarse eval/fixtures-trashnet.jsonl eval/predictions-gemini.jsonl

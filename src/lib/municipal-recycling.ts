@@ -1,13 +1,16 @@
-// King County and Portland recycling rules, hand-curated ONLY
-// from the official guides fetched 2026-12-24 (URLs below).
-// Every rule is stated in its guide; anything a guide does not
-// clearly state gets no rule here. Seattle has its own module
-// (seattle-recycling.ts) — Seattle is inside King County but
-// runs its own collection, so the results page checks Seattle
-// first and shows at most one municipal panel.
+// King County, Portland and Bellevue recycling rules,
+// hand-curated ONLY from the official guides fetched on the
+// checked_dates below (URLs below). Every rule is stated in
+// its guide; anything a guide does not clearly state gets no
+// rule here. Seattle has its own module (seattle-recycling.ts)
+// — Seattle is inside King County but runs its own collection,
+// so the results page checks Seattle first and shows at most
+// one municipal panel. Bellevue is likewise inside King County
+// but contracts its own collection (Republic Services), so it
+// is matched before the King County panel below.
 
 export interface MunicipalRules {
-  id: 'king-county' | 'portland';
+  id: 'king-county' | 'portland' | 'bellevue';
   label: string;
   scopeNote: string;
   generalRules: string[];
@@ -57,6 +60,36 @@ export const PORTLAND_RULES: MunicipalRules = {
   },
 };
 
+// Bellevue rules, curated 2026-12-26 from the City of
+// Bellevue's own "Solid Waste For Residents" page (official
+// domain bellevuewa.gov). Only categories that page lists for
+// curbside recycling containers are stated; anything it is
+// silent on (e.g. plastic bags/film) gets no Bellevue rule
+// here, even if another city page discusses it.
+export const BELLEVUE_RULES: MunicipalRules = {
+  id: 'bellevue',
+  label: 'Bellevue rules',
+  scopeNote:
+    'City of Bellevue residential guide only — Bellevue contracts Republic Services for collection, and nearby-city or business rules can differ. Check your hauler.',
+  generalRules: [
+    'All materials must be clean, empty and dry.',
+    'Aluminum: cans, clean foil, trays, pie tins and aluminum food containers.',
+    'Cardboard: all corrugated cardboard, 3x3 pieces or smaller. Flatten all boxes.',
+    'Glass: all colored or clear glass jars and bottles that are rinsed and have lids removed.',
+    'Paper: colored paper, newsprint, magazines, phone books, catalogues and advertising supplements in newspapers.',
+    'Paper containers and poly-coated cartons/boxes: empty paper cups used for soda or coffee, and empty paper food cartons used for milk, juice, soy or soup; plastic-coated cartons, beverage cups and boxes.',
+    'Plastic containers: cups, tubs, bottles and jugs, and plastic lids 3 inches or larger. Empty and rinse containers.',
+    'Tin cans: food and beverage tin cans and tin lids 3 inches or bigger.',
+  ],
+  source: {
+    publisher: 'City of Bellevue (bellevuewa.gov)',
+    title: 'Solid Waste For Residents — Recycling, Composting, and Garbage Guide',
+    source_url:
+      'https://bellevuewa.gov/city-government/departments/utilities/manage-your-utility-services/solid-waste/for-residents',
+    checked_date: '2026-12-26',
+  },
+};
+
 /**
  * Match a typed place to a municipal panel by name only. ZIP
  * codes are deliberately not matched: King County and Portland
@@ -70,6 +103,13 @@ export function municipalRulesForPlace(place?: string): MunicipalRules | null {
   // must not get Oregon's rules. A bare "Portland" still
   // matches, and the panel's scope note says whose guide it is.
   if (/\bportland\b/.test(value) && !/\b(maine|me)\b/.test(value)) return PORTLAND_RULES;
+  // Bellevue, Washington only: "Bellevue, Nebraska" / "Bellevue,
+  // NE" must not get Washington's rules. A bare "Bellevue" still
+  // matches, and the panel's scope note says whose guide it is.
+  // Checked before King County: Bellevue is inside the county
+  // but contracts its own collection, so "Bellevue, King County"
+  // gets Bellevue's rules, not the county guide.
+  if (/\bbellevue\b/.test(value) && !/\b(nebraska|ne)\b/.test(value)) return BELLEVUE_RULES;
   if (/\bking county\b/.test(value)) return KING_COUNTY_RULES;
   return null;
 }

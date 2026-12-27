@@ -1,9 +1,23 @@
 # Maintenance: retention, orphan images, drift detection
 
 One script, dry-run by default: `scripts/maintenance.mjs`.
-Nothing here runs on a schedule inside the app — EcoVate has
-no always-on server (Vercel + Supabase) — so this is an
-owner-run chore with the in-app sweeps as the daily backstop.
+Nothing runs on a schedule inside the app — EcoVate has no
+always-on server (Vercel + Supabase). The in-app sweeps are the
+daily backstop; `.github/workflows/maintenance.yml` adds a
+weekly scheduled run of the read-only modes only (`--check`,
+`--alert-check`, `--report`). Deletes (`--apply`) are manual
+`workflow_dispatch` only, behind a typed `apply` confirmation —
+a schedule can never delete. The workflow needs repository
+secrets `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
+`ECOVATE_MAINTENANCE_TARGET` (the URL host, exactly), and the
+alert secrets mirroring the hosting env (`ALERT_EMAIL` +
+`RESEND_API_KEY` and/or `ALERT_WEBHOOK_URL`, thresholds
+optional); unset alert secrets fail `--alert-check` on purpose.
+That proves config shape in the Actions environment only —
+end-to-end delivery is still `POST /api/alerts/test` against
+the deployed app. Workflow files cannot be pushed through
+push-files (no Workflows permission); upload via the GitHub
+web UI.
 
 ## Cadence
 

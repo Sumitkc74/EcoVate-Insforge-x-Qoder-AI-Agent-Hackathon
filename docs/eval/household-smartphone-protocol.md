@@ -103,3 +103,9 @@ provider-failure rate ≤ 0.02. Failing a gate is a finding about
 the system on household photos like the collectors' — worded that
 way, not as "waste in general" — and the slice breakdown, not the
 headline, decides what to fix first.
+
+Collection kit (2026-12-26): folder structure, labelling
+CSV template, capture checklist, manifest template and a
+validator/fixtures converter live in `eval/collection-kit/`
+(see its README). Its EXAMPLE/SYNTHETIC rows are a tooling
+dry run only — the dataset still does not exist.

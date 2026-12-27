@@ -141,12 +141,16 @@ node tests/cross-account-isolation.mjs --live
      returns at most B's own row — no other users' emails.
    - As B: `GET /rest/v1/scans?select=id,user_id` does not
      contain A's scan id (and every row belongs to B).
-   - As B, targeted lookups `users?id=eq.<A>` and
-     `scans?id=eq.<scan>` return empty — the list queries are
-     subject to PostgREST row limits, so A's exact rows are
-     asked for by id as well.
-   - Anon (anon key only, no user token): both queries return
-     an empty list or 401.
+   - As B, targeted lookups `users?id=eq.<A>`,
+     `scans?id=eq.<scan>`, and
+     `user_actions?scan_id=eq.<scan>` return empty — the list
+     queries are subject to PostgREST row limits, so A's exact
+     rows are asked for by id as well.
+   - Anon (anon key only, no user token): `users`, `scans`,
+     and `user_actions` return an empty list or 401/403, and
+     `rate_limit_buckets` is empty, 401/403, or hidden (404 —
+     0009 revokes anon, so PostgREST may not expose it at all).
+     Any anon-readable bucket row fails.
    The Supabase host must be in `ECOVATE_STAGING_HOSTS`, same as
    the app host. Row contents and emails are never printed.
 4. **Photo** — A's signed photo URL returns 404 for B and for

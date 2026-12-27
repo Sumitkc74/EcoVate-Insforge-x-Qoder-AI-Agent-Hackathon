@@ -100,3 +100,9 @@ date beats silently stale validation.
 | Packaging type | Band | n | Median (g) | IQR (g) | Min–max (g) | Assumed (g) | Assumed vs median | Decision |
 | --- | --- | ---: | ---: | --- | --- | ---: | --- | --- |
 | _(no measured rows yet)_ | | | | | | | | |
+
+Collection kit (2026-12-26): entry template, exact weigh
+list and an error-vs-estimate validator live in
+`eval/collection-kit/weights/` (see `eval/collection-kit/README.md`).
+Its EXAMPLE/SYNTHETIC rows are a tooling dry run only —
+no measured weights exist yet.

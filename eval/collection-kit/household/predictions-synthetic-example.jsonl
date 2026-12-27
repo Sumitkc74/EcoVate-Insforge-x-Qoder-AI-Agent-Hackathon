@@ -1,0 +1,8 @@
+{"id": "SYNTHETIC-001", "packaging_type": "bottle", "materials": ["PET plastic", "HDPE plastic"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
+{"id": "SYNTHETIC-002", "packaging_type": "box", "materials": ["cardboard"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
+{"id": "SYNTHETIC-003", "packaging_type": "wrapper", "materials": ["mixed plastic"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
+{"id": "SYNTHETIC-004", "packaging_type": "jar", "materials": ["glass"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
+{"id": "SYNTHETIC-005", "packaging_type": "can", "materials": ["steel"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
+{"id": "SYNTHETIC-006", "packaging_type": "wrapper", "materials": ["unknown"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
+{"id": "SYNTHETIC-007", "packaging_type": "container", "materials": ["HDPE plastic"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
+{"id": "SYNTHETIC-008", "packaging_type": "carton", "materials": ["paper", "mixed plastic"], "provider": "synthetic-dry-run", "model": "none - hand-written for scorer dry run only"}
