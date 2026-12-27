@@ -1,3 +1,4 @@
+import { derivePrimaryMaterial, dominantShareBreakdown } from './primary-material';
 /**
  * Emission factors for the Impact tab's CO2e figures.
  *
@@ -643,9 +644,8 @@ export function estimatePackagingWeight(
 ): WeightEstimate | null {
   const type = (packagingType ?? '').trim().toLowerCase();
   if (!type) return null;
-  const material = (materials ?? []).find(
-    (m) => typeof m === 'string' && m.trim() !== '',
-  )?.trim() ?? null;
+  // Order-independent: array order is not dominance evidence.
+  const material = derivePrimaryMaterial(materials, type);
   const family = materialFamily(material);
   const published = PUBLISHED_WEIGHTS[`${type}:${family}`];
   const sizeNote = sizeBand === 'unknown'
@@ -766,7 +766,7 @@ export function factorSavingForScan(
   if (corrected) return estimateUpcycleCo2e(corrected.breakdown, corrected.weightKg);
   const weight = estimatePackagingWeight(packagingType, materials, sizeBand);
   if (!weight) return null;
-  return estimateUpcycleCo2e(equalShareBreakdown(materials), weight.centralKg, {
+  return estimateUpcycleCo2e(dominantShareBreakdown(materials, packagingType), weight.centralKg, {
     low: weight.lowKg, central: weight.centralKg, high: weight.highKg,
   });
 }
@@ -781,7 +781,7 @@ export function recyclingPotentialForScan(
   if (corrected) return estimateRecyclingCo2e(corrected.breakdown, corrected.weightKg);
   const weight = estimatePackagingWeight(packagingType, materials, sizeBand);
   if (!weight) return null;
-  return estimateRecyclingCo2e(equalShareBreakdown(materials), weight.centralKg, {
+  return estimateRecyclingCo2e(dominantShareBreakdown(materials, packagingType), weight.centralKg, {
     low: weight.lowKg, central: weight.centralKg, high: weight.highKg,
   });
 }
@@ -819,8 +819,15 @@ export function diyPointsForScan(
   sizeBand: PackagingSizeBand = 'unknown',
 ): { saving: AvoidedEstimate | null; points: number; weight: WeightEstimate | null } {
   const saving = factorSavingForScan(materials, packagingType, corrected, sizeBand);
-  const weight = corrected
-    ? null
-    : estimatePackagingWeight(packagingType, materials, sizeBand);
-  return { saving, points: diyPointsForFactorSaving(saving?.central), weight };
+  const weight = estimatePackagingWeight(packagingType, materials, sizeBand);
+  // Reward integrity: a user-reported weight is unverified, so
+  // points price at most the assumed range's high end; the
+  // displayed saving still uses the corrected basis. Verified
+  // completion earns the base points regardless.
+  let pointsSaving = saving?.central;
+  if (corrected && weight && corrected.weightKg > weight.highKg) {
+    const capped = estimateUpcycleCo2e(corrected.breakdown, weight.highKg);
+    pointsSaving = capped?.central;
+  }
+  return { saving, points: diyPointsForFactorSaving(pointsSaving), weight: corrected ? null : weight };
 }

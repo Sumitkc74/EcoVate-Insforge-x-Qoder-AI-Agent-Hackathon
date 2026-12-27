@@ -167,7 +167,7 @@ assert.equal(diyPointsForScan(['cardboard'], 'box', null, 'large').points, 15);
 const corrected = diyPointsForScan(['PET plastic'], 'bottle', {
   weightKg: 0.05, breakdown: [{ material: 'PET plastic', percentage: 100 }],
 });
-assert.equal(corrected.points, 12); // user correction overrides
+assert.equal(corrected.points, 11); // correction shown, points capped at assumed high (review 24)
 assert.equal(corrected.weight, null);
 const rec = recyclingPotentialForScan(['cardboard'], 'box');
 assert.ok(rec.high > rec.central * 3, 'unknown-size box range widens CO2e');

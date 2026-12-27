@@ -21,7 +21,7 @@ as an owner decision — this document does not invent one.
 | # | Gate | Measurable criterion | Evidence | Status 2026-12-27 |
 | --- | --- | --- | --- | --- |
 | 1 | Material accuracy measured on held-out images | 300/300 attempted on fixtures disjoint from any tuning set; exact + Wilson 95% CI, per-class P/R/F1, confusion, availability and latency reported separately in `eval/RESULTS.md` | Held-out run 2026-12-25: exact 0.913 (274/300, CI 0.876–0.940), macro F1 0.928, trash P/R/F1 0.836/0.920/0.876, `gemini-3.5-flash-lite`; second dataset 2026-12-26: Garbage Dataset v2 indoor-filtered exact 0.767 (184/240) | **Met** (measurement gate; no accuracy pass mark has been set — owner decision if one is wanted) |
-| 2 | Fallback provider measured | Groq completes 300/300 attempted rows on the same fixtures; provider failures counted separately from accuracy; no provider comparison quoted before then | Stopped on quota 2026-12-25 at 57/300 attempted (52 non-error); resumed, ~106 valid rows and still in progress 2026-12-27 — no completed run, nothing quotable yet | **Not met** — finish the 300, then score |
+| 2 | Fallback provider measured | Groq completes 300/300 attempted rows on the same fixtures; provider failures counted separately from accuracy; no provider comparison quoted before then | Reconciled 2026-12-27: 115/300 attempted, 106 non-error, exact 0.783 partial (availability-confounded) — no completed run, nothing quotable yet | **Not met** — finish the 300, then score |
 | 3 | Benchmark cap restored | `BENCHMARK_DAILY_CAP` removed from Vercel Production (default 40/day) and redeployed after any benchmark run | Still raised to 1000 on 2026-12-27 while the Groq and Gemini disposal runs finish; restore to 40 only after completion | **Not met** |
 | 4 | Verification error rates measured on real photos | Reporting set collected per `docs/verify-real-photo-protocol.md` (≥50 legit, ≥65 illegit verdict rows across the named scenarios, plus duplicate-check attempts); FAR / legit-not-approved / inconclusive reported with counts, Wilson CIs, scenario mix, provider/model, dataset version; `APPROVAL_CONFIDENCE` confirmed or changed with that evidence recorded | 0 real labelled rows; `eval/verify/` is a 600-case synthetic scaffold that must not be used to pick or justify the threshold | **Not met** — needs staged real attempts with consenting participants |
 | 5 | Environmental claims match evidence | Either assumed weights validated (n ≥ 30 measured items per packaging type, `docs/weights-validation.md`) or every doc/UI surface keeps calling weights assumed and figures estimates with ranges (`docs/environmental-methodology.md` uncertainty budget) | Weights still unvalidated (0 physical weighings — blocked); online-sourced weights check (`docs/weights-online-sourced-check.md`, not measured data) and material-aware weights shipped in `469485d`; methodology, limitations and UI labelling state assumed/estimated | **Met via the labelling route** — re-check at release; do not upgrade wording without the data |
@@ -34,8 +34,7 @@ as an owner decision — this document does not invent one.
 
 Summary: gates 1, 5, 6, 10 met (6 and 10 need a re-check at
 release time); gates 2, 3, 4, 7, 8, 9, 11 not met. The
-blocking work is Groq completion (in progress, ~106 valid
-rows), restoring the benchmark cap from 1000 to 40 after
+blocking work is Groq completion (115 attempted, 106 non-error), restoring the benchmark cap from 1000 to 40 after
 the Groq/Gemini runs finish, real verify photos and
 physical weighings (both blocked on real-world collection),
 and the remaining live checks (saved-scan on staging,

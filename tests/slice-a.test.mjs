@@ -130,7 +130,7 @@ const read = (p) => readFileSync(p, 'utf8');
 {
   const leaderboard = read('src/app/api/leaderboard/route.ts');
   check('leaderboard opt-out re-check: non-missing error throws (board not served)',
-    leaderboard.includes('if (!isMissingObjectError(optOutError)) throw optOutError;'));
+    leaderboard.includes('throw optOutError;') && leaderboard.includes('Privacy fails closed'));
   const verify = read('src/app/api/verify/route.ts');
   check('verify duplicate check: non-missing error fails closed 503',
     verify.includes('isMissingObjectError(awardedError)') &&

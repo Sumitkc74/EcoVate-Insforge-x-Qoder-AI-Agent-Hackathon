@@ -9,6 +9,7 @@
  * error handling.
  */
 
+import { derivePrimaryMaterial } from '../primary-material';
 import { runVisionAgent } from './vision-agent';
 import { runResearchAgent } from './research-agent';
 import { downgradeLowConfidenceVision, mergeVisionWithHints, selectVisionHints, withPackagingBodyMaterial, type VisionHints } from '../vision/vision-merge';
@@ -235,7 +236,7 @@ export async function runCoordinatorAgent(
       }));
     }
 
-    partialData.disposal = assessDisposal(partialData.detected_materials?.[0] ?? null, partialData.material_condition ?? null);
+    partialData.disposal = assessDisposal(derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type), partialData.material_condition ?? null);
     if (partialData.disposal.recyclable === false) partialData.recyclability_score = 0;
     // No DIY ideas here by design: they load separately on the
     // results page via /api/diy-ideas, so this scan succeeds with

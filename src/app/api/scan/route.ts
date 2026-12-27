@@ -268,6 +268,15 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
           materialUnknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
           sizeBand: effectiveSize,
         });
+        // Re-decide with the recomputed research score so a
+        // condition correction back to clean never serves the
+        // stale 0 the contaminated state persisted.
+        const finalDecision = decideScanDedupe(row, packagingType, {
+          productName: submittedProduct,
+          packagingType: submittedPackaging,
+          materials: submittedMaterials,
+          materialCondition: submittedCondition,
+        }, research.result?.recyclability_score ?? null);
         // Persist a condition/size change so History, the
         // results page and points pricing (which re-read the
         // scan row) see the same figures this answer carries.
@@ -277,14 +286,23 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
           const update: Record<string, unknown> = {
             material_condition: decision.materialCondition,
             disposal_recommendation: decision.disposal.disposal_recommendation,
-            recyclability_score: decision.recyclabilityScore,
+            recyclability_score: finalDecision.recyclabilityScore,
             carbon_footprint: research.result?.carbon_footprint_kg ?? row.carbon_footprint,
           };
           if (effectiveSize !== 'unknown') update.packaging_size_band = effectiveSize;
           const { error: updateError } = await serverDb
             .from('scans').update(update).eq('id', row.id as string).eq('user_id', userId);
           if (updateError) {
+            // Never report a correction as saved when it was not:
+            // History/points re-read the row, so serving the new
+            // figures would split the answer from stored state.
             console.warn('Deduped scan condition/size update not stored:', updateError.message);
+            return NextResponse.json({
+              success: false,
+              error: 'Your change could not be saved. Please try again.',
+              scanSaved: true,
+              correctionSaved: false,
+            }, { status: 503 });
           }
         }
         return NextResponse.json({
@@ -297,7 +315,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
             detected_materials: materials,
             label_text: '',
             carbon_footprint_kg: research.result?.carbon_footprint_kg ?? row.carbon_footprint,
-            recyclability_score: decision.recyclabilityScore,
+            recyclability_score: finalDecision.recyclabilityScore,
             estimated_weight_kg: research.result?.estimated_weight_kg ?? null,
             weight_estimate: research.result?.weight_estimate ?? null,
             packaging_size_band: effectiveSize,
@@ -310,6 +328,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
           },
           version: SCAN_API_VERSION,
           scanSaved: true,
+          correctionSaved: true,
           imageUrl: await imageUrlForDisplay(typeof row.image_url === 'string' ? row.image_url : null),
         });
       }

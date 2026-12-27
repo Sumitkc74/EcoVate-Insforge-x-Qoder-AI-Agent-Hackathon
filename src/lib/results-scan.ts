@@ -11,6 +11,7 @@
  * to verify against) may render from `data`: the URL is the only
  * copy, and it contains nothing the holder does not already have.
  */
+import { derivePrimaryMaterial } from './primary-material';
 import type { DIYIdea, ScanResult } from '@/lib/data/supabase';
 import { assessDisposal, parseMaterialConditionValue } from './disposal';
 
@@ -79,7 +80,7 @@ export function scanResultFromStored(result: {
       carbon_intensity: m.carbon_intensity,
     })),
     material_condition: parseMaterialConditionValue(scan.material_condition),
-    disposal: assessDisposal(Array.isArray(scan.materials) ? scan.materials[0] ?? null : null, parseMaterialConditionValue(scan.material_condition)),
+    disposal: assessDisposal(derivePrimaryMaterial(Array.isArray(scan.materials) ? scan.materials : null, result.packagingType), parseMaterialConditionValue(scan.material_condition)),
     diy_ideas: Array.isArray(result.diyIdeas) ? result.diyIdeas : [],
   };
 }

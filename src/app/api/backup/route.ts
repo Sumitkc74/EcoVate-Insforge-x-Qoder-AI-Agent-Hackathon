@@ -25,7 +25,11 @@ import { storageKeyFromUrl } from '@/lib/data/storage';
 
 export const runtime = 'edge';
 
-const TABLES = ['users', 'scans', 'user_actions', 'usage_attempts'] as const;
+// All user-owned tables. Supabase auth identities are NOT in
+// here (auth schema is not exportable via PostgREST) — account
+// recovery is re-signup + email relink, docs/backup-restore.md.
+const TABLES = ['users', 'scans', 'user_actions', 'usage_attempts',
+  'project_checklists', 'user_supplies', 'diy_idea_cache'] as const;
 
 export async function GET(request: NextRequest) {
   try {

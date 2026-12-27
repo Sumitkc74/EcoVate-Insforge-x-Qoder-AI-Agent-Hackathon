@@ -109,26 +109,15 @@ async function targetedOptedOut(ids: string[], emails: string[]) {
   if (rpc.error && !isMissingObjectError(rpc.error)) {
     return { data: null, error: rpc.error };
   }
+  // Privacy fails closed: without the normalized-email RPC
+  // (migration 0017) opt-outs for merged/case-variant rows
+  // cannot be verified, so refuse rather than degrade to
+  // ilike matching that can miss them.
   warnMissingMigration(
     'leaderboard_opted_out',
-    `opt-out lookup fell back to ilike matching (${rpc.error?.message ?? 'malformed RPC result'}); run supabase/migrations/0017_normalized_email_opt_out.sql`,
+    `opt-out lookup unavailable (${rpc.error?.message ?? 'malformed RPC result'}); leaderboard withheld until supabase/migrations/0017_normalized_email_opt_out.sql runs`,
   );
-  const cleanEmails = args.p_emails;
-  const queries: PromiseLike<{data:unknown;error:{message:string}|null}>[]=[];
-  if(ids.length) queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true).in('id',ids) as never);
-  if(cleanEmails.length && cleanEmails.every(e=>!/[,()"\\%_]/.test(e))) {
-    queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true)
-      .or(cleanEmails.map(e=>`email.ilike.${e}`).join(',')) as never);
-  } else if(cleanEmails.length) {
-    // Unsafe characters for PostgREST or-filter: exact match fallback.
-    queries.push(serverDb.from('users').select('id,email').eq('leaderboard_opt_out',true).in('email',cleanEmails) as never);
-  }
-  const results=await Promise.all(queries);
-  const err=results.find(r=>r.error)?.error;
-  if(err) return {data:null,error:err};
-  const rows=new Map<string,{id:string;email:string|null}>();
-  for(const r of results) for(const row of (r.data as {id:string;email:string|null}[]|null)??[]) rows.set(row.id,row);
-  return {data:[...rows.values()],error:null};
+  return { data: null, error: rpc.error ?? new Error('leaderboard_opted_out RPC unavailable') };
 }
 
 async function cachedBoardStillCurrent(cached: CachedBoard): Promise<boolean> {
@@ -162,7 +151,7 @@ async function cachedBoardStillCurrent(cached: CachedBoard): Promise<boolean> {
     );
     if (ids.some((id) => outIds.has(id))) return false;
     if (cached.memberEmails.some((email) => outEmails.has(email))) return false;
-  } else if (optedOut.error && !isMissingObjectError(optedOut.error)) {
+  } else if (optedOut.error) {
     throw optedOut.error;
   }
   const byId = new Map((identityRows ?? []).map((row) => [row.id, row]));
@@ -314,11 +303,9 @@ export async function GET(request: NextRequest) {
       );
       const { data: optedOut, error: optOutError } = optedOutResult;
       if (optOutError) {
-        if (!isMissingObjectError(optOutError)) throw optOutError;
-        warnMissingMigration(
-          'users.leaderboard_opt_out',
-          `opt-out re-check skipped (${optOutError.message}); run docs/leaderboard.sql`,
-        );
+        // Fail closed even when migration 0017 is missing:
+        // serving unverified could publish an opted-out user.
+        throw optOutError;
       } else if (Array.isArray(optedOut) && optedOut.length > 0) {
         rankedUsers = filterOptedOut(rankedUsers, optedOut);
       }

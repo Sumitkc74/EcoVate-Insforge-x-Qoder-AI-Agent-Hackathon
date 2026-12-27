@@ -207,8 +207,14 @@ async function main() {
     console.error('FAIL refusing production live check: this validator is staging-only (no override).');
     process.exit(1);
   }
-  if (host !== `${STAGING_REF}.supabase.co`) {
-    console.error(`FAIL refusing live check: host must be the staging project ${STAGING_REF}.supabase.co`);
+  // Staging, or an explicit scratch project for DR drills:
+  // DB_VALIDATE_SCRATCH_HOST=<ref>.supabase.co + confirm word.
+  // Production is refused above with no override either way.
+  const scratch = (process.env.DB_VALIDATE_SCRATCH_HOST || '').toLowerCase();
+  const isScratch = scratch && host === scratch &&
+    process.env.DB_VALIDATE_SCRATCH_CONFIRM === 'scratch';
+  if (host !== `${STAGING_REF}.supabase.co` && !isScratch) {
+    console.error(`FAIL refusing live check: host must be staging ${STAGING_REF}.supabase.co or DB_VALIDATE_SCRATCH_HOST with DB_VALIDATE_SCRATCH_CONFIRM=scratch`);
     process.exit(1);
   }
   assertStagingTarget(url, 'staging Supabase URL');

@@ -14,6 +14,7 @@
  * box re-scanned as contaminated came back with no disposal
  * route and the old score.
  */
+import { derivePrimaryMaterial } from './primary-material';
 import { assessDisposal, parseMaterialConditionValue, type DisposalAssessment } from './disposal';
 import type { MaterialCondition } from './vision/material-prompt';
 
@@ -43,12 +44,11 @@ export interface DedupeDecision {
   /** Disposal recalculated for materialCondition (never stale). */
   disposal: DisposalAssessment;
   /**
-   * Recyclability score for the deduped answer: 0 when the
-   * recalculated disposal says not recyclable (same rule the
-   * coordinator applies), otherwise the stored score — except
-   * a stored 0 that only came from the old condition, which
-   * cannot be un-zeroed without the research inputs, so it
-   * stays 0 and `scoreStale` says a fresh scan would recompute.
+   * Recyclability score: 0 when disposal says not recyclable;
+   * when the condition changed, the route's recomputed research
+   * score (never a stale stored 0 left by the old condition);
+   * otherwise the stored score. `scoreStale` only when a
+   * condition change could not be recomputed.
    */
   recyclabilityScore: number | null;
   scoreStale: boolean;
@@ -60,6 +60,7 @@ export function decideScanDedupe(
   stored: StoredScanForDedupe,
   storedPackagingType: string,
   submitted: SubmittedScanDetails,
+  recomputedScore?: number | null,
 ): DedupeDecision {
   const materials = Array.isArray(stored.materials)
     ? stored.materials.filter((m): m is string => typeof m === 'string')
@@ -83,17 +84,23 @@ export function decideScanDedupe(
   // Always recalculate from material + effective condition: a
   // stored disposal_recommendation written under an older rule
   // (or missing, pre-0016 rows) must not be served as current.
-  const disposal = assessDisposal(materials[0] ?? null, materialCondition);
+  const disposal = assessDisposal(derivePrimaryMaterial(materials, storedPackagingType), materialCondition);
 
   const storedScore =
     typeof stored.recyclability_score === 'number' &&
     Number.isFinite(stored.recyclability_score)
       ? stored.recyclability_score
       : null;
+  const recomputed =
+    typeof recomputedScore === 'number' && Number.isFinite(recomputedScore)
+      ? recomputedScore : null;
   const recyclabilityScore =
-    disposal.recyclable === false ? 0 : storedScore;
+    disposal.recyclable === false ? 0
+    : conditionChanged && recomputed !== null ? recomputed
+    : storedScore;
   const scoreStale =
-    conditionChanged && disposal.recyclable !== false && storedScore === 0;
+    conditionChanged && disposal.recyclable !== false &&
+    storedScore === 0 && recomputed === null;
 
   return {
     invalidate,

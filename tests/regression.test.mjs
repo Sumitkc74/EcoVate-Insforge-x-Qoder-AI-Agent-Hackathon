@@ -541,13 +541,13 @@ console.log(`\n${passed} passed`);
   check('no packaging type, base points only', noType.saving === null && noType.points === 10);
   check('factor saving null without weight basis',
     factorSavingForScan(['glass'], '') === null);
-  // Partial coverage: half glass jar (0.205 kg material-aware
-  // central) counts, bioplastic share excluded:
-  // 0.205 x 0.5 x 0.5 x 1.4 = 0.07175 -> 11.
+  // Partial coverage: dominant-share glass jar (85% assumed,
+  // review 24) counts, bioplastic share excluded:
+  // 0.205 x 0.85 x 0.5 x 1.4 = 0.121975 -> 12.
   const partial = diyPointsForScan(['glass', 'bioplastic'], 'jar');
   check('partial factor coverage priced on known share', partial.saving !== null
-    && partial.saving.knownSharePercent === 50
-    && Math.abs(partial.saving.central - 0.07175) < 1e-9 && partial.points === 11);
+    && partial.saving.knownSharePercent === 85
+    && Math.abs(partial.saving.central - 0.121975) < 1e-9 && partial.points === 12);
   console.log(`\n${passed} passed total`);
 }
 

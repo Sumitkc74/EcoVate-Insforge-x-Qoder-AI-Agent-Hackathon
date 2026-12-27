@@ -35,7 +35,7 @@ for every run — never blended into one number:
 | Gemini 300 (development sample, old prompt) | 2026-12-24/25 | `gemini-3.5-flash-lite` | 300 | 0.777 (233/300) | 0.823 (233/283) | 0.737 | 283/300 (0.943) | 4 |
 | Gemini held-out 300 (fixed prompt) | 2026-12-25 | `gemini-3.5-flash-lite` | 300 | 0.913 (274/300) | 0.942 (274/291) | 0.928 | 291/300 (0.970) | 0 in final file |
 | Gemini disposal-prompt held-out 300 (full re-run, held-out fixtures reused) | 2026-12-26/27 | `gemini-3.5-flash-lite` | 300 | 0.887 (266/300) | 0.917 (266/290) | 0.902 | 290/300 (0.967) | 0 in final file (2 first-attempt 503s, retried) |
-| Groq 300 (**partial, do not quote as final**) | 2026-12-25 | `qwen/qwen3.8-27b` | 57 of 300 | 0.825 (47/57) | 0.959 (47/49) | 0.883 | 49/57 (0.860) | 5 |
+| Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 115 of 300 attempted (106 valid rows incl. missing-material) | 0.783 (90/115) | 0.909 (90/99) | see section | 99/115 | 9 |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
 
@@ -341,16 +341,16 @@ is the measurement of the fixed prompt.
 - Valid answers only (n=283): avg 2107 ms, p50 1548 ms,
   p95 5173 ms.
 
-## Groq 300 — partial, 2026-12-25 (stopped on quota)
+## Groq 300 — partial, reconciled 2026-12-27 (provider 503s)
 
 **Not a completed run. Do not quote these as Groq accuracy
 or as a provider comparison.** Cumulative recorded:
-57 attempted rows in `eval/predictions-groq-300.jsonl`
-(gitignored, resumable; error rows are retried on resume),
-52 of them non-error, against the seed-42 fixtures in
+115 attempted rows in `eval/predictions-groq-300.jsonl`
+(gitignored, resumable; all 9 error rows preserved and
+retried on resume), 106 non-error, against seed-42 fixtures in
 stratified order — so the partial set is roughly class-
 balanced but is the first part of the order, not a random
-sample of the 300. 243 fixtures were never attempted.
+sample of the 300. 185 fixtures were never attempted; 194 valid rows remain to finish.
 
 How it got there, in order: (1) cap temporarily 340 with
 301/340 already claimed by the Gemini run's rolling 24h
@@ -365,14 +365,13 @@ final rate ~1 valid/10 min, stopped. Model
 Groq quota clear plus cap headroom, resuming the same file,
 then restoring the cap to 40 (see cap note at top).
 
-### Accuracy (partial, n=57 attempted)
+### Accuracy (partial, n=115 attempted, reconciled 2026-12-27)
 
-- Exact **0.825** (47/57; Wilson 95% CI 0.706–0.902);
-  valid-only **0.959** (47/49; CI 0.863–0.989). The wide
-  intervals are the point: n=49 valid cannot support a
-  provider comparison against n=291.
-- Micro precision/recall/F1 0.959 / 0.825 / 0.887;
-  macro F1 **0.883** over 6 classes.
+- Exact **0.783** (90/115); valid-only **0.909** (90/99);
+  9 incorrect, 7 missing-material, 9 provider failures
+  (all HTTP 503, preserved in the file). Availability-
+  confounded: not Groq accuracy, no provider comparison
+  until the same 300 complete.
 - Per class (support = attempted rows in that class):
 
   | Class | Support | Precision | Recall | F1 | Predicted |
@@ -401,26 +400,16 @@ then restoring the cap to 40 (see cap note at top).
   trash→cardboard); most non-correct rows are availability,
   not misclassification.
 
-### Availability (partial)
+### Availability (partial, reconciled 2026-12-27)
 
-- **49 valid** (47 correct, 2 incorrect), **3
-  missing-material**, **5 provider failures** in the final
-  file, of 57 attempted rows: valid rate 49/57 = 0.860
-  (Wilson 95% CI 0.747–0.927), failure rate 5/57 = 0.088
-  (CI 0.038–0.189). This understates the quota problem:
-  many 503s during the attempts were retried or never
-  recorded as rows (23 in the last resume alone), and the
-  run stopped because of quota. The honest availability
-  statement is "Groq could not complete 300 calls on
-  2026-12-25", not the final-file rate.
-
-### Latency (partial)
-
-- All 57 attempted rows: avg 723 ms, p50 728 ms, p95 1092 ms.
-- Valid answers only (n=49): avg 781 ms, p50 766 ms,
-  p95 1051 ms. Faster than Gemini's valid-only latency in
-  these runs, on a much smaller, quota-selected sample —
-  not a like-for-like latency comparison.
+- **99 valid** (90 correct, 9 incorrect), **7
+  missing-material**, **9 provider failures** (HTTP 503,
+  preserved) of 115 attempted. Many more 503s were retried
+  across resumes (2026-12-26/27 legs stopped on 5
+  consecutive failures despite backoffs). Honest statement:
+  Groq could not complete 300 calls across 2026-12-25–27;
+  cause (quota vs capacity) unconfirmed. Resume:
+  `PACE=10 python3 ~/workspace/run-groq100.py 300`.
 
 ## Earlier smoke runs — 2026-12-24, n=20/provider (superseded)
 

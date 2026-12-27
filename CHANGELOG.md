@@ -5,6 +5,29 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-27 review-24 fixes (local, unpushed at writing):
+  stale recyclability score after condition correction fixed
+  (recomputed research score); failed correction persistence
+  returns 503 `correctionSaved:false`; order-independent
+  primary material + dominant-share composition assumption
+  (85/15 etc., not measured); points price unverified
+  corrected weight at most at the assumed range high;
+  threshold checker requires a complete metrics artifact
+  (no hardcoded results, all gates incl. per-class/latency/
+  provenance); leaderboard privacy fails closed without
+  migration 0017 RPC; backup includes project_checklists,
+  user_supplies, diy_idea_cache (auth identities still not
+  exportable); DB validator accepts an explicit scratch
+  host for DR drills; `/api/version` exposes deployed commit
+  for eval provenance; disposal-eval scorer added (needs
+  independently labelled rows — none yet); Groq reconciled
+  115 attempted / 106 non-error, exact 0.783 partial.
+  Gemini disposal-prompt 300 complete: exact 0.887 (266/300).
+  Still blocked: Groq finish (503s), cap restore after Groq,
+  real verify photos, physical weighings, household photos,
+  live staging saved-scan/concurrency, maintenance first run
+  (0 runs at check), webhook alert (email proven).
+
 - 2026-12-26/27: migrations through 0017 run in production;
   staging restore completed (counts/leaderboard 64/35/35,
   anonymous RLS 2/2, guest A/B isolation passed, saved-scan
