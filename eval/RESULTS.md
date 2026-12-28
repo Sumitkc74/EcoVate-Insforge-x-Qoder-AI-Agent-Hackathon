@@ -37,8 +37,10 @@ for every run — never blended into one number:
 | Gemini 300 (development sample, old prompt) | 2026-12-24/25 | `gemini-3.5-flash-lite` | 300 | 0.777 (233/300) | 0.823 (233/283) | 0.737 | 283/300 (0.943) | 4 |
 | Gemini held-out 300 (fixed prompt) | 2026-12-25 | `gemini-3.5-flash-lite` | 300 | 0.913 (274/300) | 0.942 (274/291) | 0.928 | 291/300 (0.970) | 0 in final file |
 | Gemini disposal-prompt held-out 300 (full re-run, held-out fixtures reused) | 2026-12-26/27 | `gemini-3.5-flash-lite` | 300 | 0.887 (266/300) | 0.917 (266/290) | 0.902 | 290/300 (0.967) | 0 in final file (2 first-attempt 503s, retried) |
-| Gemini disposal-guidance prompt paired sample | 2026-12-27 | `gemini-3.5-flash-lite` | 96 (same ids as disposal sample) | 0.927 (89/96) | 0.947 (89/94) | — | 94/96 | 0 |
-| Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 137 of 300 recorded (132 non-error rows incl. missing-material) | 0.818 (112/137) | 0.896 (112/125) | 0.855 | 125/137 | 5 |
+| Gemini disposal-guidance prompt paired sample | 2026-12-27 | `gemini-3.5-flash-lite` | 96 (same ids as disposal sample) | 0.927 (89/96) | 0.947 (89/94) | 0.936 | 94/96 | 0 |
+| Gemini Garbage Dataset v2 indoor-filtered 240 (external, not household) | 2026-12-26 | `gemini-3.5-flash-lite` | 240 | 0.767 (184/240) | 0.786 (184/234) | 0.777 | 234/240 (0.975) | 0 |
+| Gemini RealWaste residential-waste 60 (external online, not household) | 2026-12-27 | `gemini-3.5-flash-lite` | 60 | 0.833 (50/60) | 0.877 (50/57) | 0.856 | 57/60 (0.950) | 3 |
+| Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 142 of 300 recorded (135 non-error rows incl. missing-material) | 0.803 (114/142) | 0.891 (114/128) | 0.845 | 128/142 | 7 |
 | Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) before → 1.000 (117/117) after jurisdiction-aware routing (consistency check) | recyclable exact 0.632 → 1.000 | — | false-recyclable 37 → 0 | — |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
@@ -78,6 +80,20 @@ disposal-prompt re-run (641/1000 claimed in the shared
 window at that run's last call). Restore 40/day (delete
 the env var and redeploy) once benchmark work is done — do not leave 1000
 in place.
+
+**Prompt `physical-observation-v1` (2026-12-27, local, not
+yet measured):** the vision prompt now asks only for physical
+facts (primary/secondary materials, item, construction,
+condition, separability) and never for "trash"/"recyclable";
+disposal is derived by the engine, and the TrashNet "trash"
+class is reached through the explicit
+`benchmarkMaterialForObservation` mapping (inseparable
+composite / film / foam / soiled fibre → trash). Every number
+in this file predates that prompt. Do not quote any of them
+as the current prompt's accuracy; a fresh run recording
+`prompt_version` is required, and release certification
+(`eval/check-thresholds.mjs --release-cert`) rejects
+artifacts whose prompt version is not the shipped one.
 
 ## Gemini held-out 300 — 2026-12-25 (pre-disposal prompt)
 
@@ -142,6 +158,14 @@ unlike the first 300.
   p95 4467 ms.
 
 ## Gemini disposal-prompt held-out 300 — 2026-12-26/27 (full re-run)
+
+Taxonomy note (2026-12-27): this run's disposal output used the
+retired combined compost/general route value. The predictions
+file and the counts below have been migrated to the split
+taxonomy (`compost` for its 7 contaminated paper/cardboard
+rows; `general_waste` and `retail_drop_off` are now separate
+routes). Material scores are unchanged; the route name in this
+section is the migrated name, not the string the run emitted.
 
 Re-evaluation after the material-vs-disposal prompt change
 (contaminated paper/cardboard keeps its physical material,
@@ -209,14 +233,14 @@ paper 7, plastic 2, unknown 1, missing-material 1. The
 mechanism is mostly the intended material/disposal
 separation colliding with TrashNet's label definition: 5 of
 the 7 trash→paper misses were called contaminated paper
-with recyclable=false and compost_or_general_waste — the
+with recyclable=false and compost — the
 physical material is plausibly paper and the disposal advice
 is still non-recycling, but TrashNet's gold label is "trash",
 so coarse scoring counts them wrong (and they drag paper
 precision to 0.863). The pre-disposal prompt called 6 of
 those 7 "trash". Overall, gold-trash rows got a
 non-recycling disposal recommendation in 44/50 cases
-(general_waste 39, compost_or_general_waste 5; recycle 4,
+(general_waste 39, compost 5; recycle 4,
 unknown 2) even though only 39/50 matched the material
 label — that is an observation about disposal output, not a
 scored accuracy, since TrashNet has no disposal ground
@@ -290,11 +314,11 @@ condition, so this is observation, not accuracy): condition
 clean 239, mixed_materials 34, contaminated 20, unknown 7;
 recyclable true 226, false 56, null 18; disposal recycle
 226, general_waste 49, unknown 10, check_local_rules 8,
-compost_or_general_waste 7. Gold-trash rows were mostly
+compost 7. Gold-trash rows were mostly
 mixed_materials (23) or contaminated (11) by condition. The
 intended separation was observed on gold paper/cardboard:
 2 contaminated rows kept their physical material with
-recyclable=false / compost_or_general_waste instead of
+recyclable=false / compost instead of
 becoming "trash".
 
 ## Gemini 300 — 2026-12-24/25 (development sample, old prompt)
@@ -385,27 +409,26 @@ p95 6460.
 
 **Not a completed run. Do not quote these as Groq accuracy
 or as a provider comparison.** Cumulative recorded:
-137 rows in `eval/predictions-groq-300.jsonl`
-(gitignored, resumable; 5 error rows preserved and
-retried on resume — the runner drops retried error rows,
-so recorded rows fell from 139 to 137 while non-error
-rose 130 → 132), 132 non-error, against seed-42 fixtures
+142 rows in `eval/predictions-groq-300.jsonl`
+(gitignored, resumable; 7 error rows preserved and
+retried on resume — the runner drops retried error rows),
+135 non-error, against seed-42 fixtures
 in stratified order — roughly class-balanced, but the first
 part of the order, not a random sample of the 300.
-163 fixtures were never attempted; 168 non-error rows
-remain to finish (163 untouched + 5 error retries).
-Latest legs 2026-12-27: 106 → 132 non-error (benchmark
+158 fixtures were never attempted; 165 non-error rows
+remain to finish (158 untouched + 7 error retries).
+Latest legs 2026-12-27: 106 → 135 non-error (benchmark
 cap 758/1000 at last check, not the blocker; Groq 503s
 stopped every leg despite backoff).
 
-### Accuracy (partial, n=137 recorded, reconciled 2026-12-27)
+### Accuracy (partial, n=142 recorded, reconciled 2026-12-27)
 
-- Exact **0.818** [share of recorded rows matching the
-  label, failures count against] (112/137, Wilson 95% CI
-  0.744–0.873); valid-only **0.896** [accuracy among usable
-  concrete predictions] (112/125, CI 0.830–0.938);
-  macro F1 **0.855** [average per-class precision/recall
-  balance]; 13 incorrect, 7 missing-material, 5 provider
+- Exact **0.803** [share of recorded rows matching the
+  label, failures count against] (114/142, Wilson 95% CI
+  0.730–0.860); valid-only **0.891** [accuracy among usable
+  concrete predictions] (114/128, CI 0.825–0.934);
+  macro F1 **0.845** [average per-class precision/recall
+  balance]; 14 incorrect, 7 missing-material, 7 provider
   failures (all HTTP 503, preserved). Availability-
   confounded: not Groq accuracy, no provider comparison
   until the same 300 complete.
@@ -414,33 +437,33 @@ stopped every leg despite backoff).
   | Class | Support | Precision | Recall | F1 | Predicted |
   | --- | ---: | ---: | ---: | ---: | ---: |
   | cardboard | 24 | 0.917 | 0.917 | 0.917 | 24 |
-  | glass | 22 | 0.955 | 0.955 | 0.955 | 22 |
+  | glass | 24 | 0.955 | 0.875 | 0.913 | 22 |
   | metal | 23 | 1.000 | 0.826 | 0.905 | 19 |
-  | paper | 23 | 0.900 | 0.783 | 0.837 | 20 |
-  | plastic | 22 | 1.000 | 0.682 | 0.811 | 15 |
-  | trash | 23 | 0.680 | 0.739 | 0.708 | 25 |
+  | paper | 24 | 0.900 | 0.750 | 0.818 | 20 |
+  | plastic | 24 | 1.000 | 0.667 | 0.800 | 16 |
+  | trash | 23 | 0.667 | 0.783 | 0.720 | 27 |
 
 - Confusion (rows = gold, columns = predicted):
 
   | Gold \ Pred | cardboard | glass | metal | paper | plastic | trash | missing | failure |
   | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
   | cardboard | 22 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
-  | glass | 0 | 21 | 0 | 0 | 0 | 0 | 0 | 1 |
+  | glass | 0 | 21 | 0 | 0 | 0 | 0 | 0 | 3 |
   | metal | 0 | 0 | 19 | 0 | 0 | 2 | 2 | 0 |
-  | paper | 1 | 0 | 0 | 18 | 0 | 3 | 1 | 0 |
-  | plastic | 0 | 1 | 0 | 0 | 15 | 1 | 2 | 3 |
-  | trash | 1 | 0 | 0 | 2 | 0 | 17 | 2 | 1 |
+  | paper | 1 | 0 | 0 | 18 | 0 | 3 | 1 | 1 |
+  | plastic | 0 | 1 | 0 | 0 | 16 | 2 | 2 | 3 |
+  | trash | 1 | 0 | 0 | 2 | 0 | 18 | 2 | 0 |
 
 ### Availability and latency (partial, reconciled 2026-12-27)
 
-- **125 valid** (112 correct, 13 incorrect), **7
-  missing-material**, **5 provider failures** (HTTP 503,
-  preserved) of 137 recorded. Many more 503s were retried
+- **128 valid** (114 correct, 14 incorrect), **7
+  missing-material**, **7 provider failures** (HTTP 503,
+  preserved) of 142 recorded. Many more 503s were retried
   across resumes. Honest statement: Groq could not complete
   300 calls across 2026-12-25–27; cause (quota vs capacity)
   unconfirmed. Resume:
   `PACE=10 python3 ~/workspace/run-groq100.py 300`.
-- Latency valid-only (n=125): avg 778 ms, p50 754 ms,
+- Latency valid-only (n=128): avg 779 ms, p50 754 ms,
   p95 1025 ms. Not comparable to Gemini until complete.
 
 ## Disposal routes — rule-derived gold, oracle-material, 2026-12-27
@@ -525,6 +548,38 @@ paced 6.5s apart; cap 40/40 used). Kept for history; the
 - Latency: valid calls only (n=3) avg 1172 ms, p50 1083 ms,
   p95 1873 ms. (All-rows latency includes 0 ms failure rows
   and means nothing.)
+
+## Disposal photo e2e — online proxy, 2026-12-27
+
+End-to-end chain (recorded deployed-vision predictions →
+current production disposal engine, schema-validated per row)
+scored against a **coarse-label proxy** gold: `trash` class →
+general waste, other classes → recycle. This is **not**
+independent disposal accuracy and not household performance:
+the proxy assumes every non-trash photo is a clean accepted
+form, so the engine's fail-safe `check_local_rules` counts as
+wrong by construction, and it has no jurisdiction. Protocol
+and the independent-labelling path:
+`docs/eval/disposal-photo-protocol.md`. Harness:
+`npx tsx eval/disposal-photo-e2e.mjs --fixtures <fixtures>
+--predictions <predictions>`.
+
+| Set | Completed/expected | Route exact (completed = all-expected; files complete) | Recyclable exact | False-recyclable | Provider failures | Abstentions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TrashNet held-out (disposal-prompt predictions, condition recorded) | 300/300 | 0.640 (192/300) | 0.657 (197/300) | 0 | 0 | 10 |
+| Garbage v2 indoor (legacy predictions, no condition) | 240/240 | 0.150 (36/240) | 0.163 (39/240) | 0 | 0 | 6 |
+| RealWaste 60 (legacy predictions, no condition) | 60/60 | 0.150 (9/60) | 0.150 (9/60) | 0 | 3 | 0 |
+
+Reading: false-recyclable is 0 on all three sets — the chain
+never claims recycling the proxy says is wrong. The low
+proxy route exact on the legacy sets is the condition
+fail-safe: without a recorded condition the engine routes
+`check_local_rules` instead of recycling (157/240 and 41/60
+proxy-recycle rows), which the proxy scores as misses. New
+prediction files carry the physical observation including
+condition, so this specific gap closes on the next run; the
+proxy's other limits (above) remain until an independently
+labelled disposal photo set exists.
 
 ## Reproduce
 

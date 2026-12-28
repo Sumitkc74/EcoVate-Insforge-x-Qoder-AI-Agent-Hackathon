@@ -23,7 +23,7 @@ import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/loc
 import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
 import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, formatWeightEstimate, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
-import { assessDisposal, disposalLabel, recyclingPotentialEligible } from '@/lib/disposal';
+import { assessDisposal, disposalLabel, localEligibilityLabel, materialRecyclabilityLabel, recyclingBenefitStatus } from '@/lib/disposal';
 import { materialCompositionNote, normalizeMaterialShares } from '@/lib/primary-material';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -272,17 +272,20 @@ function ResultsContent() {
         place: recycleCity,
       })
     : scanData?.disposal;
-  // Potential saving if this item is recycled instead of
-  // landfilled, from the published factor table (see
-  // lib/emission-factors.ts) and the scan's estimated weight
-  // and material split. Null when no material has a factor —
-  // the Impact tab then shows no figure instead of inventing one.
+  // Material recycling potential: a material-based hypothetical
+  // (published factor table, estimated weight/split) that does
+  // NOT change when the place changes. Whether it may count as
+  // a saving depends on the route here (recyclingBenefitStatus):
+  // only an accepted recycling route makes it countable, and
+  // only if the item is actually recycled. Null when no
+  // material has a factor — no figure is invented.
   const weightRange = scanData?.weight_estimate
     ? { low: scanData.weight_estimate.lowKg, central: scanData.weight_estimate.centralKg, high: scanData.weight_estimate.highKg }
     : null;
-  const recyclingPotential = scanData && recyclingPotentialEligible(effectiveDisposal)
+  const recyclingPotential = scanData
     ? estimateRecyclingCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
     : null;
+  const benefitStatus = recyclingBenefitStatus(effectiveDisposal);
   // Upcycle route, separate from recycling: landfill diversion
   // plus a disclosed half-displacement production scenario
   // (lib/emission-factors). The two potentials are alternatives
@@ -916,10 +919,10 @@ function ResultsContent() {
                     stays an estimate. */}
                 <div className="bg-gradient-to-br from-green-50 to-emerald-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
-                    <h2 className="font-semibold text-gray-900">Potential Saving if Recycled</h2>
+                    <h2 className="font-semibold text-gray-900">Material Recycling Potential</h2>
                     <span className="text-2xl font-bold text-green-700">{recyclingPotential ? formatCo2eRange(recyclingPotential) : 'Unavailable'}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{recyclingPotential ? `Compared with landfill, using published recycling factors for the detected materials and the estimated weight${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. Potential only, not saved yet: it counts only if the item is actually recycled.` : 'No published emission factor covers this material, so no saving figure is shown rather than a guessed one.'}</p>
+                  <p className="text-sm text-gray-600">{recyclingPotential ? `Hypothetical for the material, compared with landfill, using published recycling factors and the estimated weight${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. This figure does not change with your place. ${benefitStatus === 'countable_if_recycled' ? 'The route here is recycling, so it counts only if the item is actually recycled — not saved yet.' : `The route here is ${effectiveDisposal ? disposalLabel(effectiveDisposal.disposal_recommendation).toLowerCase() : 'not confirmed'}, so this is not a saving for this item here; it would only count if a program accepted and recycled it.`}` : 'No published emission factor covers this material, so no potential figure is shown rather than a guessed one.'}</p>
                 </div>
                 <div className="bg-gradient-to-br from-teal-50 to-green-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
@@ -942,7 +945,7 @@ function ResultsContent() {
 
                 {/* Recyclability Score */}
                 <div>
-                  <h2 className="font-semibold text-gray-900 mb-3">Recyclability Score</h2>
+                  <h2 className="font-semibold text-gray-900 mb-3">Recyclability Score (material estimate)</h2>
                   <div className="relative pt-1">
                     <div className="flex mb-2 items-center justify-between">
                       <div>
@@ -1514,15 +1517,46 @@ function ResultsContent() {
                   </form>
                 </div>
                 {effectiveDisposal && (
-                  <div className="bg-white border border-gray-200 rounded-xl p-4">
+                  <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+                    {/* Four separate questions, so changing the
+                        place above cannot contradict itself: the
+                        material and its recycling potential stay
+                        the same; only local eligibility and the
+                        route here change. */}
                     <h2 className="font-semibold text-gray-900">Disposal: {disposalLabel(effectiveDisposal.disposal_recommendation)}</h2>
-                    <p className="text-sm text-gray-600">{effectiveDisposal.disposal_note}</p>
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium text-gray-900">Material:</span>{' '}
+                      {effectiveDisposal.physical_material ?? 'unknown'} — {materialRecyclabilityLabel(effectiveDisposal.material_recyclability).toLowerCase()}.
+                      This does not change with your place.
+                    </p>
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium text-gray-900">Local eligibility:</span>{' '}
+                      {localEligibilityLabel(effectiveDisposal)}.
+                    </p>
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium text-gray-900">Route here:</span>{' '}
+                      {disposalLabel(effectiveDisposal.disposal_recommendation)}. {effectiveDisposal.disposal_note}
+                    </p>
+                    {effectiveDisposal.preparation_required.length > 0 && (
+                      <p className="text-sm text-gray-600">
+                        <span className="font-medium text-gray-900">Preparation:</span>{' '}
+                        {effectiveDisposal.preparation_required.join('; ')}.
+                      </p>
+                    )}
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium text-gray-900">Recycling benefit:</span>{' '}
+                      {benefitStatus === 'countable_if_recycled'
+                        ? 'the material potential on the Impact tab counts only if this item is actually recycled.'
+                        : benefitStatus === 'hypothetical_only'
+                          ? 'the material potential on the Impact tab is hypothetical for this item here — the route above is not recycling, so it is not a saving unless a program accepts and recycles it.'
+                          : 'no recycling saving applies to this material.'}
+                    </p>
                     {scanData.material_condition && <p className="text-sm text-gray-600">Condition seen: {scanData.material_condition.replace('_',' ')}.</p>}
                   </div>
                 )}
                 {scanData.recyclability_score != null ? (
                   <p className="text-sm text-gray-600">
-                    Estimated recyclability: {scanData.recyclability_score}%. {recyclabilityExplanation(scanData.packaging_type)}
+                    Material recyclability estimate: {scanData.recyclability_score}% (material only — local eligibility and the route above decide what to do here). {recyclabilityExplanation(scanData.packaging_type)}
                   </p>
                 ) : (
                   <p className="text-sm text-gray-600">Recyclability unknown.</p>

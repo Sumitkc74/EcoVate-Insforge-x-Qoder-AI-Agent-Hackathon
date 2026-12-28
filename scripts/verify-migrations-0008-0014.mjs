@@ -87,7 +87,7 @@ const EXPECTED = {
     /ADD COLUMN IF NOT EXISTS material_condition/i,
     /'clean','contaminated','mixed_materials','unknown'/,
     /ADD COLUMN IF NOT EXISTS disposal_recommendation/i,
-    /'recycle','compost_or_general_waste','specialist_collection','general_waste','check_local_rules','unknown'/,
+    /'recycle','compost','general_waste','retail_drop_off','specialist_collection','check_local_rules','unknown'/,
     /CREATE INDEX IF NOT EXISTS users_leaderboard_opt_out_idx/i,
     /CREATE INDEX IF NOT EXISTS users_email_lower_idx/i,
   ],

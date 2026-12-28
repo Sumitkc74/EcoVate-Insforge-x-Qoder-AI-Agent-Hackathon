@@ -157,9 +157,10 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
 {
   const { assessDisposal } = await import('../src/lib/disposal.ts');
   const soaked = assessDisposal('cardboard', 'contaminated');
-  check('contaminated cardboard: physical cardboard, disposal trash',
+  check('contaminated cardboard: physical cardboard, no jurisdiction -> check local (compost vs general undecided)',
     soaked.physical_material === 'cardboard' && soaked.recyclable === false
-    && soaked.disposal_recommendation === 'compost_or_general_waste');
+    && soaked.material_recyclability === 'commonly_recyclable'
+    && soaked.disposal_recommendation === 'check_local_rules');
   check('clean glass bottle recycles, generic glass checks local, unknown stays unknown',
     assessDisposal('glass','clean',{item:'glass bottle'}).disposal_recommendation === 'recycle'
     && assessDisposal('glass','clean').disposal_recommendation === 'check_local_rules'

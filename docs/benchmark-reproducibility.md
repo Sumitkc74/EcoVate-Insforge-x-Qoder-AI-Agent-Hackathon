@@ -152,8 +152,8 @@ backfilled by inference. The Gemini disposal-prompt re-run
 (exact 0.887, 266/300) has a sidecar
 (`eval/predictions-gemini-disposal-20261226.run.json`, deployed
 commit null — not verifiable at run time). No sidecar yet for
-the Groq 300: still in progress on 2026-12-27 (137 recorded /
-132 non-error, exact 0.818 partial); its sidecar is written
+the Groq 300: still in progress on 2026-12-27 (142 recorded /
+135 non-error, exact 0.803 partial); its sidecar is written
 when it finishes, with deployed commit and prompt version
 recorded then. Benchmark cap is still raised to
 1000/day for those runs; restore the default 40/day only
@@ -182,4 +182,14 @@ pre-disposal vs disposal prompt on the held-out 300: exact
 (not significant); trash exact recall 0.920 → 0.780 is the
 movement to watch. Neither run recorded a prompt version, so
 the comparison identifies the prompts by file/label only —
-record `--prompt-version` on future runs.
+record `--prompt-version` on future runs. The benchmark
+endpoint now returns `prompt_version`
+(`physical-observation-v1` since 2026-12-27, not yet
+measured) and the physical observation fields; prediction
+rows should keep both. `eval/check-thresholds.mjs` recomputes
+metrics and SHA-256s from `provenance.fixturesPath` /
+`predictionsPath` when present, and `--release-cert`
+additionally requires a non-null deployed commit and a
+prompt version matching the shipped prompt. Partial scores
+report completed and all-expected accuracy; disposal rows
+are schema-validated (route enum, recyclable boolean/null).

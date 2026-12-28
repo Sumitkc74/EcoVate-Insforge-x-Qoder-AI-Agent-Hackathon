@@ -70,14 +70,24 @@ guess from the UI.
   fixtures exact 0.887 (266/300, 2026-12-26/27; paired
   difference not significant, McNemar p = 0.134), Garbage
   Dataset v2 indoor-filtered exact 0.767 (184/240,
-  2026-12-26), and disposal routes on 117 rule-derived
+  2026-12-26), RealWaste residential-waste exact 0.833
+  (50/60, 2026-12-27, external online — not household),
+  disposal-guidance paired sample exact 0.927 (89/96,
+  2026-12-27, p = 1.0 vs previous prompt on the same ids),
+  end-to-end disposal on online photos scored only against a
+  coarse-label proxy (route exact 0.640 on TrashNet held-out
+  predictions, false-recyclable 0; not independent disposal
+  accuracy — `docs/eval/disposal-photo-protocol.md`), and
+  disposal routes on 117 rule-derived
   oracle-material cases route exact 0.581 before the
   jurisdiction-aware routing change and 1.000 after it — a
   consistency check against the same sourced guides, not
   independent or photo accuracy.
-  Groq has no completed 300 run (137 recorded / 132 non-error,
-  exact 0.818 partial, still in progress 2026-12-27), so no
-  provider comparison is quoted. Assumed packaging weights are unvalidated
+  Groq has no completed 300 run (142 recorded / 135 non-error,
+  exact 0.803 partial, still in progress 2026-12-27), so no
+  provider comparison is quoted. The current
+  `physical-observation-v1` prompt (2026-12-27) is not yet
+  measured; every number above predates it. Assumed packaging weights are unvalidated
   (`docs/weights-validation.md`), verification
   false-accept/reject rates are unknown
   (`docs/verify-real-photo-protocol.md`), and no household

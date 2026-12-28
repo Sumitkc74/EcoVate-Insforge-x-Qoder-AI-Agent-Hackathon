@@ -219,3 +219,17 @@ used.
   95% interval, provider/model, and dataset version. Gemini
   and Groq rows are reported side by side, not pooled,
   unless the pooling is stated in the same sentence.
+
+## Synthetic fraud-verdict tests (2026-12-27, not real-photo evidence)
+
+`tests/review18-ops.test.mjs` exercises the outcome classifier
+with invented verdicts: screen photo (confident non-physical),
+maybe-screen, wrong code, code claimed matched but not visible,
+and NaN/Infinity confidences never approve; approval now also
+requires `codeVisible && codeOk` and finite confidences in
+`src/lib/verify/verify-outcome.ts` (defense in depth — the route
+already coerces malformed provider payloads). These are
+logic tests only: whether the model actually flags a real
+screen/print/AI photo, reads a real handwritten code, or
+rejects a reused genuine photo remains **pending real photos**
+under this protocol. No FAR/FRR claim follows from them.

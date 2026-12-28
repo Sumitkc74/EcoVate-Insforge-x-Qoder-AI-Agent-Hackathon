@@ -7,7 +7,7 @@
 // vision score.
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-const { assessDisposal, disposalJurisdictionForPlace } = await import('../src/lib/disposal.ts');
+const { assessDisposal, disposalJurisdictionForPlace, DISPOSAL_ROUTES, DISPOSAL_RULES, recyclingBenefitStatus } = await import('../src/lib/disposal.ts');
 const route = (material, condition, context) =>
   assessDisposal(material, condition, context).disposal_recommendation;
 
@@ -29,9 +29,9 @@ assert.equal(falseRecyclable, 0);
 
 // --- Same item, different jurisdiction, different route ---
 assert.equal(route('cardboard', 'contaminated', { item: 'empty pizza delivery box, grease on cardboard, no food left', jurisdiction: 'portland' }), 'recycle');
-assert.equal(route('cardboard', 'contaminated', { item: 'pizza box, food-soiled', jurisdiction: 'seattle' }), 'compost_or_general_waste');
+assert.equal(route('cardboard', 'contaminated', { item: 'pizza box, food-soiled', jurisdiction: 'seattle' }), 'compost');
 assert.equal(route('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'seattle' }), 'general_waste');
-assert.equal(route('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'king-county' }), 'specialist_collection');
+assert.equal(route('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'king-county' }), 'retail_drop_off');
 assert.equal(route('poly-coated paper', 'clean', { item: 'empty paper coffee cup', jurisdiction: 'bellevue' }), 'recycle');
 assert.equal(route('poly-coated paper', 'clean', { item: 'empty paper coffee cup', jurisdiction: 'seattle' }), 'check_local_rules');
 assert.equal(route('steel', 'clean', { item: 'aerosol can, totally empty', jurisdiction: 'portland' }), 'recycle');
@@ -51,8 +51,15 @@ for (const [material, item] of [
 }
 assert.equal(route('steel', 'clean', { item: 'aerosol can' }), 'specialist_collection');
 
-// --- Separate compost / general / specialist routes ---
-assert.equal(route('paper', 'contaminated', { item: 'napkin, food-soiled', jurisdiction: 'seattle' }), 'compost_or_general_waste');
+// --- Separate compost / general / retail / specialist routes ---
+assert.equal(route('paper', 'contaminated', { item: 'napkin, food-soiled', jurisdiction: 'seattle' }), 'compost');
+assert.equal(route('paper', 'contaminated', { item: 'napkin, food-soiled' }), 'check_local_rules',
+  'no jurisdiction: compost vs general waste is undecided, never a combined route');
+assert.equal(route('plastic film', 'clean', { item: 'plastic wrap, clean', jurisdiction: 'king-county' }), 'retail_drop_off');
+assert.equal(route('plastic film', 'contaminated', { item: 'plastic bag, dirty', jurisdiction: 'king-county' }), 'check_local_rules',
+  'dirty film is not retail drop-off');
+assert.deepEqual([...DISPOSAL_ROUTES],
+  ['recycle', 'compost', 'general_waste', 'retail_drop_off', 'specialist_collection', 'check_local_rules', 'unknown']);
 assert.equal(route('polystyrene foam', 'clean', { item: 'foam tray', jurisdiction: 'seattle' }), 'general_waste');
 assert.equal(route('plastic', 'contaminated', { item: 'dirty plastic food container, food residue inside', jurisdiction: 'seattle' }), 'general_waste');
 assert.equal(route('plastic', 'contaminated', { item: 'plastic tub with food residue, not rinsed', jurisdiction: 'bellevue' }), 'check_local_rules');
@@ -93,15 +100,193 @@ assert.equal(disposalJurisdictionForPlace('Portland, OR'), 'portland');
 assert.equal(disposalJurisdictionForPlace('Portland, Maine'), null);
 assert.equal(disposalJurisdictionForPlace('Bellevue, Nebraska'), null);
 assert.equal(disposalJurisdictionForPlace('Austin, TX'), null);
-assert.equal(route('plastic film', 'clean', { item: 'plastic bag', place: 'King County' }), 'specialist_collection');
+assert.equal(route('plastic film', 'clean', { item: 'plastic bag', place: 'King County' }), 'retail_drop_off');
 
 // --- Production wiring: callers pass item/packaging; the
 // results page passes the browser-only place ---
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-assert.match(read('src/lib/agents/coordinator-agent.ts'), /item: partialData\.product_name, packagingType: partialData\.packaging_type/);
+assert.match(read('src/lib/agents/coordinator-agent.ts'), /item: \[partialData\.product_name, disposalItemContext\][\s\S]*?packagingType: partialData\.packaging_type/);
 assert.match(read('src/lib/results-scan.ts'), /item: scan\.product_name, packagingType: result\.packagingType/);
 assert.match(read('src/lib/scan-dedupe.ts'), /packagingType: storedPackagingType/);
 assert.match(read('src/app/results/page.tsx'), /place: recycleCity/);
 assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
+
+// --- Item 1: material vs local eligibility vs route vs benefit.
+// Changing place changes eligibility/route only; inherent
+// material recyclability and the benefit basis stay put.
+{
+  const seattle = assessDisposal('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'seattle' });
+  const king = assessDisposal('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'king-county' });
+  const nowhere = assessDisposal('plastic film', 'clean', { item: 'plastic bag, clean' });
+  assert.equal(seattle.material_recyclability, king.material_recyclability);
+  assert.equal(seattle.material_recyclability, nowhere.material_recyclability);
+  assert.equal(seattle.disposal_recommendation, 'general_waste');
+  assert.equal(king.disposal_recommendation, 'retail_drop_off');
+  assert.equal(nowhere.local_eligibility, 'unconfirmed');
+  assert.equal(seattle.local_eligibility, 'not_accepted_curbside');
+  assert.equal(recyclingBenefitStatus(seattle), 'hypothetical_only');
+  assert.equal(recyclingBenefitStatus(king), 'hypothetical_only');
+  const bottleHere = assessDisposal('glass', 'clean', { item: 'glass bottle', jurisdiction: 'seattle' });
+  const bottleNoPlace = assessDisposal('glass', 'clean', { item: 'glass bottle' });
+  assert.equal(bottleHere.material_recyclability, 'commonly_recyclable');
+  assert.equal(bottleHere.local_eligibility, 'accepted_curbside');
+  assert.equal(bottleNoPlace.local_eligibility, 'unconfirmed');
+  assert.equal(recyclingBenefitStatus(bottleHere), 'countable_if_recycled');
+  // Contaminated cardboard: recyclable material, ineligible item.
+  const soiled = assessDisposal('cardboard', 'contaminated', { item: 'pizza box, food-soiled', jurisdiction: 'seattle' });
+  assert.equal(soiled.material_recyclability, 'commonly_recyclable');
+  assert.equal(soiled.local_eligibility, 'not_accepted_curbside');
+  assert.equal(soiled.disposal_recommendation, 'compost');
+  assert.equal(recyclingBenefitStatus(soiled), 'hypothetical_only');
+  const battery = assessDisposal('battery', 'clean', { item: 'household batteries' });
+  assert.equal(battery.material_recyclability, 'specialist_only');
+  assert.equal(recyclingBenefitStatus(battery), 'not_applicable');
+  // Results page shows the four questions separately.
+  const page = read('src/app/results/page.tsx');
+  for (const label of ['Material:', 'Local eligibility:', 'Route here:', 'Recycling benefit:', 'Material Recycling Potential']) {
+    assert.ok(page.includes(label), `results page missing ${label}`);
+  }
+}
+
+// --- Item 3: structured rule registry ---
+{
+  const ids = DISPOSAL_RULES.map((r) => r.id);
+  assert.equal(new Set(ids).size, ids.length, 'rule ids unique');
+  assert.ok(DISPOSAL_RULES.every((r) => r.summary && typeof r.apply === 'function'));
+  assert.equal(ids[ids.length - 1], 'unsupported-clean-form', 'fail-safe rule last');
+  assert.ok(ids.indexOf('specialist-hazardous') < ids.indexOf('glass-bottles-jars'),
+    'safety rules precede clean-form recycling');
+  for (const row of labels) {
+    const pred = assessDisposal(row.physical_material, row.contamination,
+      { item: row.item, jurisdiction: row.jurisdiction });
+    assert.ok(ids.includes(pred.rule_id), `${row.id} rule_id ${pred.rule_id}`);
+  }
+}
+
+// --- Item 4: condition/uncertainty validation, all branches ---
+{
+  const cases = [
+    // [material, condition, context, expectedRoute, expectedRecyclable]
+    // Aerosol: negation/contradiction/missing prep never recycles.
+    ['steel', 'clean', { item: 'aerosol can, not empty', jurisdiction: 'portland' }, 'specialist_collection', false],
+    ['steel', 'clean', { item: 'aerosol can, not emptied', jurisdiction: 'portland' }, 'specialist_collection', false],
+    ['steel', 'clean', { item: 'aerosol can, totally empty but still pressurised', jurisdiction: 'portland' }, 'specialist_collection', false],
+    ['steel', 'clean', { item: 'aerosol can, empty', jurisdiction: 'portland' }, 'specialist_collection', false],
+    ['steel', 'contaminated', { item: 'aerosol can, totally empty, chemical residue', jurisdiction: 'portland' }, 'specialist_collection', false],
+    ['steel', 'unknown', { item: 'aerosol can, totally empty', jurisdiction: 'portland' }, 'recycle', true],
+    // Lids: missing size, numeric size, dirty big lid, contradictory size.
+    ['plastic', 'clean', { item: 'loose plastic lid', jurisdiction: 'bellevue' }, 'check_local_rules', null],
+    ['plastic', 'clean', { item: 'loose plastic lid, 4 inches', jurisdiction: 'bellevue' }, 'recycle', true],
+    ['plastic', 'clean', { item: 'loose plastic lid, 2 inches', jurisdiction: 'bellevue' }, 'check_local_rules', false],
+    ['plastic', 'contaminated', { item: 'loose plastic lid 3 inches or larger, dirty', jurisdiction: 'bellevue' }, 'check_local_rules', false],
+    ['plastic', 'unknown', { item: 'loose plastic lid 3 inches or larger', jurisdiction: 'king-county' }, 'check_local_rules', null],
+    ['plastic', 'clean', { item: 'loose lid under 3 inches, 4 inches wide', jurisdiction: 'bellevue' }, 'check_local_rules', null],
+    // Pizza: food left / unknown condition / missing empty evidence.
+    ['cardboard', 'contaminated', { item: 'pizza box, empty, food left', jurisdiction: 'portland' }, 'compost', false],
+    ['cardboard', 'unknown', { item: 'empty pizza delivery box, no food left', jurisdiction: 'portland' }, 'check_local_rules', null],
+    ['cardboard', 'contaminated', { item: 'pizza box, greasy', jurisdiction: 'portland' }, 'compost', false],
+    ['cardboard', 'clean', { item: 'pizza box, food-soiled', jurisdiction: 'seattle' }, 'compost', false],
+    // Missing preparation: lid-on glass/carton, paint can prep unknown.
+    ['glass', 'clean', { item: 'glass bottle with lid on', jurisdiction: 'portland' }, 'check_local_rules', false],
+    ['glass', 'clean', { item: 'glass jar, cap kept on', jurisdiction: 'bellevue' }, 'check_local_rules', false],
+    ['poly-coated paper', 'clean', { item: 'food/beverage carton, cap on', jurisdiction: 'portland' }, 'check_local_rules', false],
+    ['steel', 'clean', { item: 'metal paint can', jurisdiction: 'portland' }, 'check_local_rules', null],
+    ['steel', 'clean', { item: 'metal paint can, paint remaining', jurisdiction: 'portland' }, 'specialist_collection', false],
+    // Missing size: scrap metal / rigid plastic / bucket.
+    ['steel', 'clean', { item: 'scrap metal', jurisdiction: 'bellevue' }, 'check_local_rules', null],
+    ['plastic', 'clean', { item: 'rigid plastic item', jurisdiction: 'bellevue' }, 'check_local_rules', null],
+    ['plastic', 'clean', { item: 'plastic bucket', jurisdiction: 'portland' }, 'check_local_rules', null],
+    // Wrong material: item name vs physical material disagree.
+    ['glass', 'clean', { item: 'plastic bottle' }, 'check_local_rules', null],
+    ['plastic', 'clean', { item: 'glass jar' }, 'check_local_rules', null],
+    ['cardboard', 'clean', { item: 'metal can' }, 'check_local_rules', null],
+    // Uncertain specialist: hedged/unknown hazardous identification.
+    ['unknown', 'clean', { item: 'possible battery' }, 'specialist_collection', false],
+    [null, 'clean', { item: 'unknown chemical container' }, 'check_local_rules', false],
+    [null, 'clean', { item: 'light bulb' }, 'check_local_rules', false],
+    ['glass', 'clean', { item: 'fluorescent light bulb' }, 'specialist_collection', false],
+    // Contradictory condition on containers.
+    ['plastic', 'clean', { item: 'plastic tub, dirty, food residue', jurisdiction: 'seattle' }, 'check_local_rules', false],
+    ['plastic', 'contaminated', { item: 'plastic bottle, clean rinsed', jurisdiction: 'seattle' }, 'check_local_rules', null],
+    ['glass', 'clean', { item: 'glass bottle, wet and dirty' }, 'check_local_rules', false],
+    // Unknown/mixed condition on otherwise-recyclable forms.
+    ['aluminum', 'unknown', { item: 'aluminum can' }, 'check_local_rules', null],
+    ['cardboard', 'mixed_materials', { item: 'cardboard box' }, 'check_local_rules', false],
+    ['bioplastic', 'unknown', { item: "compostable packaging labelled 'Compostable'", jurisdiction: 'seattle' }, 'check_local_rules', false],
+    ['paper', 'mixed_materials', { item: 'shredded paper', jurisdiction: 'seattle' }, 'check_local_rules', false],
+  ];
+  for (const [material, condition, context, expectedRoute, expectedRec] of cases) {
+    const pred = assessDisposal(material, condition, context);
+    assert.equal(pred.disposal_recommendation, expectedRoute,
+      `${JSON.stringify([material, condition, context])} via ${pred.rule_id}`);
+    assert.equal(pred.recyclable, expectedRec,
+      `${JSON.stringify([material, condition, context])} recyclable`);
+  }
+  // Uncertainty codes are machine-readable.
+  assert.ok(assessDisposal('plastic', 'clean', { item: 'loose plastic lid' })
+    .uncertainties.includes('size_unknown'));
+  assert.ok(assessDisposal('glass', 'clean', { item: 'plastic bottle' })
+    .uncertainties.includes('material_item_mismatch'));
+  assert.ok(assessDisposal(null, null, { item: 'mystery object' })
+    .uncertainties.includes('material_unknown'));
+  assert.ok(assessDisposal('steel', 'clean', { item: 'metal paint can', jurisdiction: 'portland' })
+    .uncertainties.includes('preparation_unknown'));
+}
+
+// --- Item 12: contradictory / negation / ambiguous names ---
+{
+  const cases = [
+    // Negation: the negated noun is not evidence.
+    ['plastic', 'clean', { item: 'plastic bottle, not a battery' }, 'recycle'],
+    ['plastic', 'clean', { item: 'battery-free plastic toy container', jurisdiction: 'seattle' }, 'recycle'],
+    ['plastic', 'clean', { item: 'glass-free plastic container', jurisdiction: 'seattle' }, 'recycle'],
+    ['bioplastic', 'clean', { item: 'non-compostable packaging', jurisdiction: 'seattle' }, 'check_local_rules'],
+    ['bioplastic', 'clean', { item: 'compostable packaging, not compostable', jurisdiction: 'seattle' }, 'check_local_rules'],
+    // Look-alike / fake material claims are not material evidence.
+    ['plastic', 'clean', { item: 'glass-look plastic jar' }, 'check_local_rules'],
+    ['plastic', 'clean', { item: 'imitation cardboard box' }, 'check_local_rules'],
+    ['unknown', 'clean', { item: 'recyclable-looking container' }, 'check_local_rules'],
+    // Ambiguous bare names fail safe.
+    ['glass', 'clean', { item: 'glass' }, 'check_local_rules'],
+    [null, 'clean', { item: 'can' }, 'unknown'],
+    ['plastic', 'clean', { item: 'jar lid' }, 'check_local_rules'],
+    // Hedged recyclable claims do not recycle on the hedge alone
+    // when the form is otherwise unsupported.
+    ['plastic', 'clean', { item: 'possible plastic container' }, 'check_local_rules'],
+  ];
+  for (const [material, condition, context, expectedRoute] of cases) {
+    const pred = assessDisposal(material, condition, context);
+    assert.equal(pred.disposal_recommendation, expectedRoute,
+      `${JSON.stringify([material, condition, context])} via ${pred.rule_id}`);
+    if (expectedRoute !== 'recycle') assert.notEqual(pred.recyclable, true);
+  }
+}
+
+// --- Item 15: measurable disposal reliability thresholds ---
+{
+  const { evaluateDisposalThresholds } = await import('../eval/check-disposal-thresholds.mjs');
+  const oraclePreds = readFileSync(new URL('../eval/disposal/predictions-assessdisposal-oracle.jsonl', import.meta.url), 'utf8')
+    .split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const oracle = evaluateDisposalThresholds(labels, oraclePreds, 'oracle');
+  assert.equal(oracle.verdict, 'met');
+  assert.equal(oracle.metrics.routeExact, 1);
+  assert.equal(oracle.metrics.falseRecyclable, 0);
+  assert.equal(oracle.metrics.perRoute.compost.support, 13);
+  assert.equal(oracle.metrics.perRoute.retail_drop_off.support, 2);
+  // Same rows as "independent" are below the reporting floor:
+  // no reliability verdict may be drawn from the oracle set.
+  assert.equal(evaluateDisposalThresholds(labels, oraclePreds, 'independent').verdict,
+    'reporting_only');
+  // A retired combined route value is rejected, never scored.
+  const retired = oraclePreds.map((r) => r.id === 'seattle-015'
+    ? { ...r, disposal_recommendation: 'compost' + '_or_general_waste' } : r);
+  assert.equal(evaluateDisposalThresholds(labels, retired, 'oracle').verdict, 'rejected');
+  // One wrong route breaks the oracle regression bar.
+  const broken = oraclePreds.map((r) => r.id === 'seattle-015'
+    ? { ...r, disposal_recommendation: 'general_waste' } : r);
+  const brokenResult = evaluateDisposalThresholds(labels, broken, 'oracle');
+  assert.equal(brokenResult.verdict, 'not_met');
+  assert.equal(brokenResult.metrics.confusion['compost->general_waste'], 1);
+}
 
 console.log('disposal: all passed (oracle 117/117 route, 117/117 recyclable, 0 false-recyclable)');

@@ -6,12 +6,20 @@
 // labels:      {id, gold_recyclable: bool|null, gold_route, labeller, labelled_at}
 // predictions: {id, recyclable, disposal_recommendation}
 //
+// Schema (item 10): gold_route/disposal_recommendation must
+// be in the route enum and gold_recyclable/recyclable exactly
+// boolean|null (eval/disposal-schema.mjs); a malformed row is
+// REJECTED, never scored as a miss. Partial runs report
+// completed and all-expected accuracy, missing counted as
+// not correct in the all-expected figure (item 9).
+//
 // Strict by default, like eval/score.mjs: duplicate label or
 // prediction ids, predictions with no label, and labels with
 // no prediction are REJECTED (exit 2, no score). --allow-partial
 // scores an in-progress set with missing rows counted and the
 // output flagged partial; duplicates/unknown ids still reject.
 import { readFileSync } from "node:fs";
+import { disposalRowProblems } from "./disposal-schema.mjs";
 const allowPartial = process.argv.includes("--allow-partial");
 const [labelsPath, predsPath] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 if (!labelsPath || !predsPath) {
@@ -38,6 +46,9 @@ for (const l of labels) {
     console.error(`label ${l?.id} missing labeller/labelled_at/gold fields — independent labelling required`);
     process.exit(2);
   }
+  for (const problem of disposalRowProblems(l, "gold_route", "gold_recyclable")) {
+    problems.push(`label ${l.id}: ${problem}`);
+  }
 }
 const preds = new Map();
 const duplicateIds = [];
@@ -50,6 +61,9 @@ for (const [i, r] of predRows.entries()) {
   if (preds.has(r.id)) duplicateIds.push(r.id);
   else preds.set(r.id, r);
   if (!labelIds.has(r.id)) unknownIds.push(r.id);
+  for (const problem of disposalRowProblems(r, "disposal_recommendation", "recyclable")) {
+    problems.push(`prediction ${r.id}: ${problem}`);
+  }
 }
 if (duplicateIds.length) {
   problems.push(`${duplicateIds.length} duplicate prediction row(s): ${[...new Set(duplicateIds)].slice(0, 10).join(", ")}`);
@@ -68,19 +82,42 @@ if (problems.length) {
   process.exit(2);
 }
 let n = 0, routeOk = 0, recOk = 0, falseRecyclable = 0;
+// Per-route support/recall and gold->predicted confusion, so
+// compost vs general_waste vs retail_drop_off errors are
+// visible separately instead of hiding in one exact figure.
+const perRoute = {};
+const confusion = {};
 for (const l of labels) {
   const p = preds.get(l.id); if (!p) continue;
   n++;
   if (p.disposal_recommendation === l.gold_route) routeOk++;
   if (p.recyclable === l.gold_recyclable) recOk++;
   if (p.recyclable === true && l.gold_recyclable === false) falseRecyclable++;
+  perRoute[l.gold_route] ??= { support: 0, correct: 0 };
+  perRoute[l.gold_route].support++;
+  if (p.disposal_recommendation === l.gold_route) perRoute[l.gold_route].correct++;
+  if (p.disposal_recommendation !== l.gold_route) {
+    const key = `${l.gold_route}->${p.disposal_recommendation}`;
+    confusion[key] = (confusion[key] ?? 0) + 1;
+  }
+}
+for (const r of Object.values(perRoute)) {
+  r.recall = r.support ? r.correct / r.support : null;
 }
 console.log(JSON.stringify({
   n,
+  // Completed vs all-expected: missing rows count as not
+  // correct in the all-expected figures.
+  completed: n,
+  expected: labels.length,
   labels: labels.length,
   missing: missingIds.length,
   partial: missingIds.length > 0,
   routeExact: n ? routeOk / n : null,
+  routeExactAllExpected: labels.length ? routeOk / labels.length : null,
   recyclableExact: n ? recOk / n : null,
+  recyclableExactAllExpected: labels.length ? recOk / labels.length : null,
   falseRecyclable,
+  perRoute,
+  confusion,
 }, null, 2));

@@ -31,8 +31,29 @@ A weekly backup is a pair of files from the same date:
   exact database count verified on every page
   (`pagination.counts_verified: true` in the file): a count
   mismatch fails the export instead of silently truncating at
-  the PostgREST row cap. Local/unpushed at writing — verify
+  the PostgREST row cap. Newer exports also carry per-table
+  and overall SHA-256 checksums over canonical JSON
+  (`checksums.algorithm: sha256-canonical-json-v1`,
+  `src/lib/backup/checksums.ts`) and an `export_window`
+  {started_at, finished_at}; the validator recomputes the
+  checksums and refuses a mismatch, and flags their absence
+  on older backups as a weaker guarantee. Checksums detect
+  corruption/editing after export, not forgery — authenticity
+  is the age encryption. Local/unpushed at writing — verify
   against the deployed route before relying on it.
+
+  Snapshot limit: tables export sequentially, not in one
+  database transaction, so this is **not** a point-in-time
+  snapshot. A write landing mid-export can appear in a later
+  table but not an earlier one; per-page counts fail the
+  export if a table changes size mid-pagination, the
+  `export_window` shows the seam width, and validator
+  relationship checks (including cross-user action/checklist
+  mismatches and extra-table orphans) catch orphans at the
+  seam. For a transactional snapshot use a database-level
+  backup (Supabase PITR, or `pg_dump` inside a REPEATABLE
+  READ transaction) — the JSON export complements it (portable
+  rows + photo keys), it does not replace it.
 - `ecovate-photos-<date>.zip` (age-encrypted at rest) — every
   file in the private `user-uploads` bucket from
   `GET /api/backup/photos`. The first entry is `manifest.json`

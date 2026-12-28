@@ -127,7 +127,7 @@ accuracy from TrashNet, and do not pool it with human-labelled
 EcoVate fixtures. Verification false-accept/reject still needs
 real completed-project photos — no public dataset covers that.
 
-## Groq 300 (resumable, partial — 137 recorded / 132 non-error 2026-12-27)
+## Groq 300 (resumable, partial — 142 recorded / 135 non-error 2026-12-27)
 
 `scripts/run-groq-300.mjs` runs all 300 TrashNet fixtures
 through Groq on the deployed benchmark route, in the same
@@ -148,8 +148,8 @@ owner to temporarily raise it there (e.g. 340), redeploy, run,
 then remove it to restore 40 — the runner changes no env.
 Without that it stops at the 429 and resumes on later days
 (~8 days at 40/day); `--max-calls 40` chunks deliberately.
-Reconciled 2026-12-27: 137 recorded rows, 132 non-error,
-exact 0.818 partial (112/137, availability-confounded; 5
+Reconciled 2026-12-27: 142 recorded rows, 135 non-error,
+exact 0.803 partial (114/142, availability-confounded; 7
 provider failures) — still in progress, stopped on Groq 503s;
 see `eval/RESULTS.md`. Score the in-progress file only with
 `--allow-partial` (the runner does); strict scoring rejects it
@@ -192,3 +192,25 @@ with `scripts/eval-run-record.mjs --prompt-version <version|null>`
 when a run finishes. Example (pre-disposal vs disposal prompt,
 same held-out 300): exact 0.913 → 0.887, discordant 15 vs 7,
 McNemar p = 0.134 — see `eval/RESULTS.md`.
+
+## Disposal photo e2e (online proxy) and prompt mapping
+
+`npx tsx eval/disposal-photo-e2e.mjs --fixtures <fixtures>
+--predictions <predictions> [--labels <labels>]` runs recorded
+deployed-vision predictions through the current production
+disposal engine and scores route/recyclable. Without
+`--labels`, gold is the coarse-label proxy (trash → general
+waste, else recycle) — not independent disposal accuracy and
+not household performance. See
+`docs/eval/disposal-photo-protocol.md` and the recorded runs
+in `eval/RESULTS.md`.
+
+Since prompt `physical-observation-v1` (2026-12-27, not yet
+measured) the model reports physical facts only
+(primary/secondary/item/construction/condition/separability);
+the benchmark "trash" class comes from the explicit
+`benchmarkMaterialForObservation` mapping in
+`src/lib/vision/material-prompt.ts`, and disposal routes from
+the engine. Partial scores report completed and all-expected
+accuracy (missing counted); disposal rows are schema-validated
+(route enum, recyclable boolean/null) before scoring.

@@ -8,7 +8,7 @@ const { assessServerPhotoHashAsync } = await import('../src/lib/verify/server-ph
 for (const source of ['gemini','groq']) {
   const r = materialGuessResponse({material:'cardboard',packaging:'box',condition:'contaminated',uncertain:false,raw:'x',source,note:'n'});
   assert.deepEqual(Object.keys(r).sort(), [...MATERIAL_GUESS_KEYS].sort());
-  assert.equal(r.disposal_recommendation,'compost_or_general_waste'); assert.equal(r.recyclable,false);
+  assert.equal(r.disposal_recommendation,'check_local_rules'); assert.equal(r.recyclable,false);
 }
 const route = readFileSync(new URL('../src/app/api/material-guess/route.ts',import.meta.url),'utf8');
 assert.equal((route.match(/materialGuessResponse\(/g)||[]).length,2,'both providers use builder');

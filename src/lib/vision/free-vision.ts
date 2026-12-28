@@ -22,7 +22,7 @@ import { mergeVisionWithHints, isVagueVision } from './vision-merge';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from './gemini-backoff';
 import { GEMINI_MODEL } from '../gemini-model';
 import { RETRY_DELAY_MS, shouldRetryAfterFailure } from './retry-policy';
-import { buildPackagingVisionPrompt, parseMaterialCondition, type MaterialCondition } from './material-prompt';
+import { buildPackagingVisionPrompt, parsePhysicalObservation, EXTRA_PHYSICAL_MATERIALS, type Construction, type MaterialCondition, type Separability } from './material-prompt';
 
 export interface FreeVisionResult {
   product_name: string;
@@ -31,6 +31,13 @@ export interface FreeVisionResult {
   packaging_type: string;
   confidence: number;
   condition?: MaterialCondition | null;
+  // Physical observation (item 2): disposal is derived from
+  // these by the engine, never reported by the model.
+  primary_material?: string | null;
+  secondary_materials?: string[];
+  item?: string | null;
+  construction?: Construction;
+  separability?: Separability;
 }
 
 
@@ -69,10 +76,10 @@ const KNOWN_MATERIALS = [
   'cardboard',
   'mixed plastic',
   'bioplastic',
-  'tetra pak',
-  // A clearly non-recyclable item is a positive "trash" read,
-  // distinct from [] (material unknown).
-  'trash',
+  // Physical residual materials (film, foam, textile…): named
+  // as what they are; the disposal engine routes them. There
+  // is no "trash" material — [] means material unknown.
+  ...EXTRA_PHYSICAL_MATERIALS,
 ] as const;
 
 const VISION_PROMPT = buildPackagingVisionPrompt();
@@ -117,15 +124,36 @@ function normalizeVision(parsed: unknown): FreeVisionResult | null {
   // recyclability 50/50 and score a PET bottle at ~63% instead of
   // 85%. Keep only the specific one.
   const specificPlastic = materials.some((m) => m === 'PET plastic' || m === 'HDPE plastic');
-  const detected_materials = specificPlastic
+  const legacyDetected = specificPlastic
     ? materials.filter((m) => m !== 'mixed plastic')
     : materials;
+  // Physical observation is authoritative when present:
+  // detected_materials is [primary, ...secondary], so a
+  // laminated pouch reads paper + plastic film (inseparable),
+  // not "trash". Legacy replies without the new fields fall
+  // back to the detected list, primary = first entry.
+  const obs = parsePhysicalObservation(p, KNOWN_MATERIALS, KNOWN_PACKAGING_TYPES);
+  const hasObservation = typeof p['primary_material'] === 'string';
+  const detected_materials = hasObservation && obs?.primary_material
+    ? [obs.primary_material, ...obs.secondary_materials]
+    : hasObservation
+      ? []
+      : legacyDetected;
   return {
     product_name: product.slice(0, 100),
     detected_materials,
     label_text: typeof p['label_text'] === 'string' ? p['label_text'] : '',
     packaging_type: packaging,
-    condition: parseMaterialCondition(p['condition']),
+    condition: obs?.condition ?? null,
+    primary_material: hasObservation
+      ? obs?.primary_material ?? null
+      : detected_materials[0] ?? null,
+    secondary_materials: hasObservation
+      ? obs?.secondary_materials ?? []
+      : detected_materials.slice(1),
+    item: obs?.item ?? null,
+    construction: obs?.construction ?? 'unknown',
+    separability: obs?.separability ?? 'unknown',
     confidence: Math.min(1, Math.max(0, Number(p['confidence']) || 0)),
   };
 }

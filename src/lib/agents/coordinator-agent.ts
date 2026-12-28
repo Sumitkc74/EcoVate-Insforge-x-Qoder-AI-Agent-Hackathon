@@ -81,6 +81,7 @@ export async function runCoordinatorAgent(
   // results page says so instead of presenting the fallback as a
   // confident reading.
   let materialUnknown = false;
+  let disposalItemContext: string | null = null;
 
   try {
     const manualProduct = manual?.product_name?.trim();
@@ -181,6 +182,17 @@ export async function runCoordinatorAgent(
         );
         partialData.scan_source = 'ai_vision';
         partialData.material_condition = visionResult.condition ?? manual?.material_condition ?? null;
+        // Physical observation for the disposal engine: item +
+        // construction/separability, so an inseparable composite
+        // routes as one item instead of by its primary material
+        // alone. The model never reports disposal itself.
+        disposalItemContext = [
+          visionResult.item,
+          visionResult.construction === 'inseparable_composite'
+            ? 'inseparable composite' : null,
+          visionResult.secondary_materials?.length
+            ? `with ${visionResult.secondary_materials.join(', ')}` : null,
+        ].filter(Boolean).join(', ') || null;
         partialData.product_name = merged.product_name;
         partialData.detected_materials = merged.detected_materials;
         partialData.label_text = merged.label_text;
@@ -244,7 +256,7 @@ export async function runCoordinatorAgent(
     // disposal. Record it as its own monitored error and answer
     // 'unknown / check local rules' instead of inventing a route.
     try {
-      partialData.disposal = assessDisposal(derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type), partialData.material_condition ?? null, { item: partialData.product_name, packagingType: partialData.packaging_type });
+      partialData.disposal = assessDisposal(derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type), partialData.material_condition ?? null, { item: [partialData.product_name, disposalItemContext].filter(Boolean).join(', '), packagingType: partialData.packaging_type });
     } catch (disposalError) {
       console.error('Disposal assessment failed:', disposalError);
       errors.push('Disposal assessment failed; disposal is unknown for this scan.');
@@ -254,10 +266,16 @@ export async function runCoordinatorAgent(
       partialData.disposal = {
         physical_material: derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type),
         contamination: partialData.material_condition ?? null,
+        material_recyclability: 'unknown',
+        local_eligibility: 'unknown',
+        jurisdiction: null,
         recyclable: null,
         disposal_recommendation: 'unknown',
         local_acceptance: 'not_applicable',
         disposal_note: 'Disposal could not be worked out for this scan. Check your local rules.',
+        preparation_required: [],
+        uncertainties: ['material_unknown'],
+        rule_id: 'assessment-failed',
       };
     }
     if (partialData.disposal.recyclable === false) partialData.recyclability_score = 0;

@@ -95,6 +95,42 @@ export const PROPOSED_ACCEPTANCE_GATES = Object.freeze({
     maxLegitNotApprovedRate: 0.2,
     maxInconclusiveRateLegit: 0.2,
   }),
+  // Disposal-route reliability (docs/eval/acceptance-thresholds.md
+  // "Disposal routes"). Two dataset kinds, never pooled:
+  //  - oracle: rule-derived labels (eval/disposal/labels.jsonl).
+  //    The gate is a consistency/regression bar only — the
+  //    production rules encode the same guides, so 117/117 is
+  //    not independent accuracy and must never be quoted as such.
+  //  - independent: human-labelled items/photos with jurisdiction
+  //    stated, labelled without seeing EcoVate output. Only this
+  //    kind can support a reliability claim.
+  // Checker: eval/check-disposal-thresholds.mjs.
+  disposal: Object.freeze({
+    oracle: Object.freeze({
+      minRouteExact: 1, // 117/117 regression bar
+      minRecyclableExact: 1,
+      maxFalseRecyclable: 0,
+    }),
+    independent: Object.freeze({
+      // Reporting floor: below this, counts/intervals only.
+      minLabelled: 200,
+      minSupportPerRoute: 20, // for recycle/compost/general_waste/retail_drop_off/specialist_collection
+      minJurisdictions: 3,
+      minRouteExact: 0.9,
+      minRouteExactWilson95Lower: 0.85,
+      minRecyclableExact: 0.95,
+      // A false "recyclable" contaminates a load; it is the
+      // safety-critical error, gated as a count and a bound.
+      maxFalseRecyclable: 0,
+      maxFalseRecyclableWilson95Upper: 0.02,
+      minSpecialistRecall: 0.95,
+      minRouteRecallWhereSupportAtLeast20: 0.85,
+      // Abstaining (check_local_rules) on a definitive gold route
+      // is safe but unhelpful; cap it so reliability cannot be
+      // bought by refusing to route.
+      maxAbstentionRateOnDefinitiveGold: 0.15,
+    }),
+  }),
   // Assumed weights (docs/eval/weights-validation-protocol.md).
   weights: Object.freeze({
     minMeasuredPerPackagingType: 30,
@@ -123,4 +159,20 @@ export function wilson95Lower(successes, n) {
   const half =
     (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
   return Math.max(0, centre - half);
+}
+
+export function wilson95Upper(successes, n) {
+  if (!Number.isInteger(successes) || !Number.isInteger(n) || n <= 0) {
+    throw new TypeError("wilson95Upper needs integer successes and n > 0");
+  }
+  if (successes < 0 || successes > n) {
+    throw new RangeError("successes must be between 0 and n");
+  }
+  const z = 1.959963984540054;
+  const p = successes / n;
+  const denom = 1 + (z * z) / n;
+  const centre = (p + (z * z) / (2 * n)) / denom;
+  const half =
+    (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
+  return Math.min(1, centre + half);
 }

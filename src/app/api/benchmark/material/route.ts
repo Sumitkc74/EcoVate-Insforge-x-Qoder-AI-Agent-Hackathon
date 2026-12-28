@@ -25,20 +25,28 @@
  * EXIF-stripped before any provider sees it, fail closed.
  *
  * Returns { provider, model, material, materials,
- * packaging_type, condition, uncertain, latency_ms,
- * daily_cap: { limit, used } }.
- * material is null and uncertain true when the model answers
- * "unknown"; materials is then [] — an abstention, which the
- * coarse scorer counts separately, never as trash. "trash" is
- * a positive non-recyclable prediction like any other material.
+ * primary_material, secondary_materials, item, construction,
+ * separability, packaging_type, condition, prompt_version,
+ * uncertain, latency_ms, daily_cap: { limit, used }, plus the
+ * disposal engine's fields }.
+ * The model reports the physical observation only; material/
+ * materials is the benchmark vocabulary derived from it by
+ * benchmarkMaterialForObservation (inseparable composite /
+ * film / foam / soiled fibre -> "trash", the TrashNet gold
+ * class) — the mapping is explicit in code, the model is
+ * never asked to answer "trash". material is null and
+ * uncertain true when the primary material is "unknown";
+ * materials is then [] — an abstention, scored separately,
+ * never as trash.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { ownerTokenMatches } from '@/lib/backup/backup-auth';
 import { assessDisposal } from '@/lib/disposal';
+import { checkedDisposal } from '@/lib/disposal-output';
 import { serverDb } from '@/lib/data/supabase';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
-import { buildMaterialGuessPrompt, parseMaterialCondition, type MaterialCondition } from '@/lib/vision/material-prompt';
+import { buildMaterialGuessPrompt, parsePhysicalObservation, benchmarkMaterialForObservation, MATERIAL_PROMPT_VERSION, type PhysicalObservation } from '@/lib/vision/material-prompt';
 import { guessMaterialAndPackagingWithGroq } from '@/lib/vision/groq-vision';
 import {
   isGeminiBackedOff,
@@ -83,7 +91,7 @@ const PACKAGING_TYPES = [
 const MAX_IMAGE_CHARS = 3_000_000;
 
 type Provider = 'gemini' | 'groq';
-type Guess = { material: string | null; packaging: string | null; condition: MaterialCondition | null; uncertain: boolean };
+type Guess = { observation: PhysicalObservation };
 
 const groqModel = () => process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 
@@ -159,31 +167,14 @@ async function guessWithGemini(dataUrl: string): Promise<Guess | null> {
         .trim() || '';
     const objectMatch = raw.match(/\{[\s\S]*\}/);
     if (!objectMatch) return null;
-    const parsed = JSON.parse(objectMatch[0]) as {
-      material?: unknown;
-      packaging_type?: unknown;
-      condition?: unknown;
-    };
-    const material =
-      typeof parsed.material === 'string'
-        ? MATERIALS.find((m) => m.toLowerCase() === (parsed.material as string).toLowerCase()) || null
-        : null;
-    const packaging =
-      typeof parsed.packaging_type === 'string'
-        ? PACKAGING_TYPES.find(
-            (p) => p.toLowerCase() === (parsed.packaging_type as string).toLowerCase(),
-          ) || null
-        : null;
-    // A parsed answer with material "unknown" is still an
-    // answer (an abstention, scored separately), not a provider
-    // failure and never trash.
-    const rawMaterial = typeof parsed.material === 'string' ? parsed.material.trim().toLowerCase() : '';
-    return {
-      material,
-      packaging,
-      condition: parseMaterialCondition(parsed.condition),
-      uncertain: rawMaterial === 'unknown' || rawMaterial === 'uncertain',
-    };
+    const observation = parsePhysicalObservation(
+      JSON.parse(objectMatch[0]), MATERIALS, PACKAGING_TYPES);
+    // A parsed answer with primary "unknown" is still an
+    // answer (an abstention, scored separately), not a
+    // provider failure and never trash.
+    if (!observation) return null;
+    if (!observation.primary_material && !observation.uncertain) return null;
+    return { observation };
   } catch {
     return null;
   }
@@ -191,7 +182,7 @@ async function guessWithGemini(dataUrl: string): Promise<Guess | null> {
 
 async function guessWithGroq(dataUrl: string): Promise<Guess | null> {
   const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES);
-  return guess ? { material: guess.material, packaging: guess.packaging, condition: guess.condition, uncertain: guess.uncertain } : null;
+  return guess ? { observation: guess.observation } : null;
 }
 
 export async function POST(request: NextRequest) {
@@ -257,16 +248,31 @@ export async function POST(request: NextRequest) {
   }
   // Provider known, but guess helpers discard token usage: uncosted_no_tokens.
   recordAiMetric('benchmark', 'ok', { latencyMs, provider, cacheHit: false });
+  const obs = guess.observation;
+  const benchmarkMaterial = benchmarkMaterialForObservation(obs);
   return NextResponse.json(
     {
       provider,
       model: provider === 'gemini' ? GEMINI_MODEL : groqModel(),
-      material: guess.material,
-      materials: guess.material ? [guess.material] : [],
-      packaging_type: guess.packaging,
-      condition: guess.condition,
-      ...assessDisposal(guess.material, guess.condition, { packagingType: guess.packaging }),
-      uncertain: guess.uncertain,
+      // Benchmark vocabulary (explicit mapping, see header).
+      material: benchmarkMaterial,
+      materials: benchmarkMaterial ? [benchmarkMaterial] : [],
+      // Physical observation, as reported by the model.
+      primary_material: obs.primary_material,
+      secondary_materials: obs.secondary_materials,
+      item: obs.item,
+      construction: obs.construction,
+      separability: obs.separability,
+      packaging_type: obs.packaging_type,
+      condition: obs.condition,
+      prompt_version: MATERIAL_PROMPT_VERSION,
+      ...checkedDisposal(assessDisposal(obs.primary_material, obs.condition, {
+        item: [obs.item,
+          obs.construction === 'inseparable_composite'
+            ? 'inseparable composite' : null].filter(Boolean).join(', ') || null,
+        packagingType: obs.packaging_type,
+      })),
+      uncertain: obs.uncertain,
       latency_ms: latencyMs,
       daily_cap: { limit: BENCHMARK_DAILY_CAP, used: used > 0 ? used : null },
     },

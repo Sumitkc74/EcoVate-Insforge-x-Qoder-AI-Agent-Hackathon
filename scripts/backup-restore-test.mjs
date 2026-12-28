@@ -20,6 +20,7 @@
  * scripts/backup-restore-isolated.mjs.
  */
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,6 +53,43 @@ export const SAMPLE_BACKUP = {
   },
 };
 
+
+// Canonical JSON + SHA-256, byte-identical to
+// src/lib/backup/checksums.ts (cross-checked hash-for-hash in
+// tests/review18-ops.test.mjs). Integrity against accidental
+// corruption/editing, not authenticity — age encryption and
+// local-only decrypted copies provide that.
+export function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value) ?? 'null';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+  }
+  const entries = Object.entries(value)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries
+    .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
+    .join(',')}}`;
+}
+
+export const sha256Canonical = (value) =>
+  createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+export function backupChecksums(tables) {
+  const perTable = {};
+  for (const name of Object.keys(tables).sort()) {
+    perTable[name] = sha256Canonical(tables[name]);
+  }
+  const overall = sha256Canonical(
+    Object.keys(perTable).sort().map((name) => ({
+      table: name, rows: tables[name].length, sha256: perTable[name],
+    })),
+  );
+  return { algorithm: 'sha256-canonical-json-v1', tables: perTable, overall };
+}
+
 /**
  * Pure validation of a parsed backup object.
  * Returns { failures: string[], photos: number }.
@@ -60,9 +98,10 @@ export const SAMPLE_BACKUP = {
  */
 export function validateBackup(backup) {
   const failures = [];
+  const warnings = [];
   const fail = (msg) => failures.push(msg);
   if (!backup || typeof backup !== 'object') {
-    return { failures: ['backup is not a JSON object'], photos: 0 };
+    return { failures: ['backup is not a JSON object'], warnings, photos: 0 };
   }
   if (!backup.exported_at || Number.isNaN(Date.parse(backup.exported_at))) {
     fail('exported_at missing or not a date');
@@ -109,6 +148,43 @@ export function validateBackup(backup) {
   if (backup.pagination && backup.pagination.counts_verified !== true) {
     fail('pagination.counts_verified is not true; export was not count-verified');
   }
+  // Content checksums (newer exports): recompute per table and
+  // overall; any mismatch means rows were edited/corrupted
+  // after export — refuse. Older backups without checksums
+  // still validate (counts/relationships only), which the CLI
+  // prints so the weaker guarantee is visible, not silent.
+  if (backup.checksums !== undefined) {
+    if (backup.checksums?.algorithm !== 'sha256-canonical-json-v1') {
+      fail(`checksums.algorithm=${backup.checksums?.algorithm} is not sha256-canonical-json-v1`);
+    } else {
+      const expected = backupChecksums(
+        Object.fromEntries(Object.entries(tables).filter(([, rows]) => Array.isArray(rows))),
+      );
+      for (const [table, hash] of Object.entries(expected.tables)) {
+        if (backup.checksums.tables?.[table] !== hash) {
+          fail(`checksums.tables.${table} mismatch; rows changed after export`);
+        }
+      }
+      for (const table of Object.keys(backup.checksums.tables ?? {})) {
+        if (!(table in expected.tables)) {
+          fail(`checksums.tables.${table} has no matching table in the backup`);
+        }
+      }
+      if (backup.checksums.overall !== expected.overall) {
+        fail('checksums.overall mismatch; backup changed after export');
+      }
+    }
+  }
+  // Export window, when present, must be a sane interval; a
+  // long window means a wider cross-table seam (sequential
+  // export, not a transactional snapshot).
+  if (backup.export_window !== undefined) {
+    const { started_at: started, finished_at: finished } = backup.export_window ?? {};
+    if (Number.isNaN(Date.parse(started)) || Number.isNaN(Date.parse(finished)) ||
+        Date.parse(finished) < Date.parse(started)) {
+      fail('export_window is not a valid started_at <= finished_at interval');
+    }
+  }
   // Referential sanity a restore would depend on.
   const userIds = new Set((tables.users ?? []).map((r) => r.id));
   const scanIds = new Set((tables.scans ?? []).map((r) => r.id));
@@ -127,9 +203,49 @@ export function validateBackup(backup) {
       fail(`usage_attempt ${attempt.id} references missing scan`);
     }
   }
+  // Extra tables' foreign keys, plus same-owner consistency the
+  // FKs alone do not enforce: an action/checklist pointing at
+  // another user's scan would restore cleanly yet leak/mix
+  // history across accounts.
+  const scanOwner = new Map((tables.scans ?? []).map((r) => [r.id, r.user_id]));
+  for (const action of tables.user_actions ?? []) {
+    if (action.scan_id && scanOwner.has(action.scan_id) &&
+        action.user_id && scanOwner.get(action.scan_id) !== action.user_id) {
+      fail(`action ${action.id} belongs to a different user than its scan`);
+    }
+  }
+  for (const row of tables.project_checklists ?? []) {
+    if (row.user_id && !userIds.has(row.user_id)) {
+      fail(`project_checklist (${row.user_id},${row.scan_id}) references missing user`);
+    }
+    if (row.scan_id && !scanIds.has(row.scan_id)) {
+      fail(`project_checklist (${row.user_id},${row.scan_id}) references missing scan`);
+    } else if (row.scan_id && row.user_id && scanOwner.get(row.scan_id) !== row.user_id) {
+      fail(`project_checklist (${row.user_id},${row.scan_id}) belongs to a different user than its scan`);
+    }
+  }
+  for (const row of tables.user_supplies ?? []) {
+    if (row.user_id && !userIds.has(row.user_id)) {
+      fail(`user_supplies ${row.user_id} references missing user`);
+    }
+  }
+  // Duplicate normalized emails: relink-by-email and the
+  // leaderboard person key both assume one row per person;
+  // duplicates are restorable but must be decided before a
+  // relink, so surface them here. Guests share no real email.
+  const emailOwners = new Map();
+  for (const user of tables.users ?? []) {
+    const email = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+    if (!email || email.endsWith('@anon.ecovate.local')) continue;
+    if (emailOwners.has(email)) {
+      // Warning, not failure: merged duplicate rows exist in
+      // real data and restore fine; only email relink is blocked.
+      warnings.push(`users ${emailOwners.get(email)} and ${user.id} share normalized email ${email}; resolve before auth relink`);
+    } else emailOwners.set(email, user.id);
+  }
   const photos = (tables.scans ?? []).filter((r) => r.storage_key).length
     + (tables.user_actions ?? []).filter((r) => r.storage_key).length;
-  return { failures, photos };
+  return { failures, warnings, photos };
 }
 
 function main() {
@@ -144,7 +260,8 @@ function main() {
       process.exit(1);
     }
   }
-  const { failures, photos } = validateBackup(backup);
+  const { failures, warnings, photos } = validateBackup(backup);
+  for (const msg of warnings) console.error(`WARN ${msg}`);
   for (const msg of failures) console.error(`FAIL ${msg}`);
   if (failures.length) {
     console.error(`backup-restore-test: ${failures.length} failure(s) — do not restore from this file.`);
@@ -157,6 +274,9 @@ function main() {
       console.log(`  would insert ${backup.tables[table].length} rows into ${table}`);
     }
   }
+  console.log(backup.checksums
+    ? '  checksums: per-table + overall SHA-256 verified'
+    : '  checksums: ABSENT (older backup) — counts/relationships only, weaker guarantee');
   console.log(`  ${photos} row(s) carry a storage_key (photos restore separately from the ZIP export)`);
   console.log('  Nothing was written. Real restore: scratch project first, see docs/ops-monitoring.md.');
 }

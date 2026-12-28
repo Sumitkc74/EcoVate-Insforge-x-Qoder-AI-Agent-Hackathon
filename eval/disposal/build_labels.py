@@ -6,7 +6,10 @@ below (fetched 2026-12-27). This is NOT human labelling of photos and
 NOT model output. gold_recyclable = accepted in that jurisdiction's
 curbside recycling container/cart (Portland glass-only bin counts) for
 the item AS PRESENTED (stated condition/size/preparation).
-Route vocabulary = EcoVate DisposalRecommendation (src/lib/disposal.ts).
+Route vocabulary = EcoVate DisposalRecommendation (src/lib/disposal.ts):
+recycle / compost / general_waste / retail_drop_off /
+specialist_collection / check_local_rules / unknown. Compost,
+general waste and retail drop-off are distinct routes.
 Where guidance excludes an item from recycling but states no route,
 gold_route='check_local_rules' (derivation='exclusion_no_route_stated').
 """
@@ -54,7 +57,7 @@ for item,mat,cond,ev in [
  ("dirty plain paper plate (no shiny coating)","paper","contaminated","dirty plain paper plates; No plastic or shiny coating"),
  ("shredded paper, clean","paper","clean","Food soiled and shredded paper (compost section)"),
  ("approved compostable food packaging labelled 'Compostable'","bioplastic","clean","Approved compostable food packaging: it must say Compostable on it"),
-]: add(S,item,mat,cond,False,"compost_or_general_waste",ev)
+]: add(S,item,mat,cond,False,"compost",ev)
 for item,mat,cond,ev in [
  ("plastic bag, clean","plastic film","clean","Plastics bags, wraps & wrappers (garbage section)"),
  ("candy wrapper","mixed plastic","mixed_materials","candy wrappers (garbage section)"),
@@ -139,7 +142,7 @@ for item,mat,ev in [
  ("paper towel, food-soiled","paper","paper towels, and napkins (compost column)"),
  ("napkin, food-soiled","paper","paper towels, and napkins (compost column)"),
  ("used paper coffee filter","paper","Paper coffee filters & tea bags (compost column)"),
-]: add(P,item,mat,"contaminated",False,"compost_or_general_waste",ev)
+]: add(P,item,mat,"contaminated",False,"compost",ev)
 for item,mat,cond,ev in [
  ("plastic bag","plastic film","clean","Plastic bags, stretchy plastic (garbage column); No plastic bags in cart"),
  ("stretchy plastic wrap","plastic film","clean","Plastic bags, stretchy plastic (garbage column)"),
@@ -174,7 +177,7 @@ for item,mat,ev in [
 for item,mat,ev in [
  ("food-soiled cardboard, no shiny surface","cardboard","Compostable and soiled paper: Food-soiled cardboard/paper (no shiny surface)"),
  ("food-soiled paper, no shiny surface","paper","Food-soiled cardboard/paper (no shiny surface)"),
-]: add(K,item,mat,"contaminated",False,"compost_or_general_waste",ev)
+]: add(K,item,mat,"contaminated",False,"compost",ev)
 for item,mat,ev in [
  ("styrofoam container","polystyrene foam","Non-recyclable plastic: Styrofoam"),
  ("produce sticker","mixed plastic","Non-recyclable plastic: produce stickers"),
@@ -183,6 +186,8 @@ for item,mat,ev in [
 for item,mat,ev in [
  ("plastic bag, clean, taken to retail drop-off","plastic film","bring to a retail dropoff location for recycling, such as a grocery store"),
  ("plastic wrap, clean, taken to retail drop-off","plastic film","Plastic bags and plastic wrap: retail dropoff"),
+]: add(K,item,mat,"clean",False,"retail_drop_off",ev)
+for item,mat,ev in [
  ("unusable computer/monitor/television","electronics","recycled at E-Cycle Washington locations"),
  ("household batteries / hazardous products","battery","Take batteries to a Household Hazardous Waste collection site"),
  ("fluorescent light bulb","fluorescent bulb","Take fluorescent lights to a LightRecycle Washington collection site"),

@@ -4,7 +4,7 @@ import { guessMaterialAndPackagingWithGroq, shapeGuessPromptNote } from '@/lib/v
 import { materialGuessResponse } from '@/lib/material-guess-response';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
-import { buildMaterialGuessPrompt, parseMaterialCondition } from '@/lib/vision/material-prompt';
+import { buildMaterialGuessPrompt, parsePhysicalObservation, type PhysicalObservation } from '@/lib/vision/material-prompt';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import { serverDb } from '@/lib/data/supabase';
 import {
@@ -39,8 +39,10 @@ const MATERIALS = [
   'cardboard',
   'paper',
   'mixed plastic',
-  // Clearly non-recyclable residual waste; "unknown" (below)
-  // stays a separate abstention, never scored/shown as trash.
+  // Legacy entry, filtered out of the prompt's physical
+  // choices by buildMaterialGuessPrompt: the model names
+  // physical materials (film, foam, …) and the disposal
+  // engine routes them; "unknown" is the abstention.
   'trash',
 ] as const;
 
@@ -124,6 +126,7 @@ function groqGuessResponse(
   return NextResponse.json(materialGuessResponse({
     material: guess.material, packaging: guess.packaging,
     condition: guess.condition, uncertain: guess.uncertain,
+    observation: guess.observation,
     raw: guess.material ?? 'unknown', source: 'groq', note,
   }));
 }
@@ -355,22 +358,21 @@ async function handleGuess(
     // trusted when it comes from the parsed object.
     let material: string | null = null;
     let packaging: string | null = null;
-    let condition: ReturnType<typeof parseMaterialCondition> = null;
+    let condition: PhysicalObservation['condition'] = null;
     let uncertain = false;
+    let observation: PhysicalObservation | null = null;
     const objectMatch = raw.match(/\{[\s\S]*\}/);
     if (objectMatch) {
       try {
-        const parsed = JSON.parse(objectMatch[0]) as { material?: unknown; packaging_type?: unknown; condition?: unknown };
-        const rawMaterial = parsed.material;
-        condition = parseMaterialCondition(parsed.condition);
-        if (typeof rawMaterial === 'string') {
-          const key = rawMaterial.trim().toLowerCase();
-          uncertain = key === 'unknown' || key === 'uncertain';
-          material = MATERIALS.find((m) => m.toLowerCase() === key) || null;
-        }
-        const rawPackaging = parsed.packaging_type;
-        if (typeof rawPackaging === 'string') {
-          packaging = PACKAGING_TYPES.find((p) => p.toLowerCase() === rawPackaging.toLowerCase()) || null;
+        // Physical observation only; disposal is derived by
+        // the engine in materialGuessResponse.
+        observation = parsePhysicalObservation(
+          JSON.parse(objectMatch[0]), MATERIALS, PACKAGING_TYPES);
+        if (observation) {
+          material = observation.primary_material;
+          packaging = observation.packaging_type;
+          condition = observation.condition;
+          uncertain = observation.uncertain;
         }
       } catch {
         // Not usable JSON — fall through to the plain-text read.
@@ -378,7 +380,8 @@ async function handleGuess(
     }
     if (!material && !uncertain) {
       const lower = raw.toLowerCase();
-      material = MATERIALS.find((m) => lower.startsWith(m.toLowerCase())) || null;
+      material = MATERIALS.find(
+        (m) => m !== 'trash' && lower.startsWith(m.toLowerCase())) || null;
     }
     if (!material && !uncertain) {
       const guess = await guessMaterialAndPackagingWithGroq(dataUrl, MATERIALS, PACKAGING_TYPES, shapeGuess);
@@ -387,7 +390,7 @@ async function handleGuess(
       }
     }
     return NextResponse.json(materialGuessResponse({
-      material, packaging, condition, uncertain, raw, source: 'gemini',
+      material, packaging, condition, uncertain, observation, raw, source: 'gemini',
       note: 'This is a model guess from appearance only — please confirm it before Analyze.',
     }));
   } catch (err) {

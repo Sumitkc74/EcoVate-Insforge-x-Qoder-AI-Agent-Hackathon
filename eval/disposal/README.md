@@ -42,14 +42,18 @@ repo's curated rule strings.
 - `gold_recyclable` = accepted in that jurisdiction's curbside
   recycling container/cart for the item **as presented** (stated
   condition, size, and preparation). Portland's glass-only bin counts
-  as recyclable; retail drop-off (King County plastic bags),
-  on-top-of/beside-bin collection (batteries, cooking/motor oil), and
-  transfer-station/HHW routes are `specialist_collection` with
-  `gold_recyclable=false`.
-- `gold_route` uses EcoVate's `DisposalRecommendation` vocabulary.
-  Explicit city compost routes map to `compost_or_general_waste`
-  (the taxonomy has no compost-only value), so that route is scored
-  more leniently than a compost-vs-garbage distinction would be.
+  as recyclable; retail drop-off (King County plastic bags/wrap) is
+  `retail_drop_off`; on-top-of/beside-bin collection (batteries,
+  cooking/motor oil) and transfer-station/HHW routes are
+  `specialist_collection`; both with `gold_recyclable=false`.
+- `gold_route` uses EcoVate's `DisposalRecommendation` vocabulary:
+  `recycle` / `compost` / `general_waste` / `retail_drop_off` /
+  `specialist_collection` / `check_local_rules` / `unknown`.
+  Explicit city compost routes map to `compost`; King County
+  retail film drop-off maps to `retail_drop_off` (not
+  `specialist_collection`), so compost-vs-garbage-vs-retail
+  errors score separately (per-route recall + confusion in the
+  scorer output).
 - Derivation: 107/117 rows are explicit in the guidance; 7 are
   `exclusion_no_route_stated` (guidance excludes the item from
   recycling/glass bin but states no route → `check_local_rules`,
@@ -72,8 +76,8 @@ repo's curated rule strings.
 
 ## Counts
 
-Routes: recycle 54, general_waste 21, specialist_collection 19,
-compost_or_general_waste 13, check_local_rules 10.
+Routes: recycle 54, general_waste 21, specialist_collection 17,
+compost 13, check_local_rules 10, retail_drop_off 2.
 `gold_recyclable`: true 54, false 62, null 1.
 Condition: clean 92, contaminated 15, mixed_materials 10.
 
@@ -95,7 +99,11 @@ node eval/disposal-eval.mjs \
 
 Breakdown (route exact / recyclable exact):
 recycle gold 53/54 · compost 11/13 · check_local_rules 4/10 ·
-general_waste 0/21 · specialist_collection 0/19.
+general_waste 0/21 · specialist_collection 0/17 ·
+retail_drop_off 0/2. (Before-run figures were recorded under
+the retired combined compost/general value and the old
+specialist mapping for retail drop-off; counts above are the
+same rows under the split taxonomy.)
 By jurisdiction: Bellevue 26/30, Seattle 19/36, Portland 16/32,
 King County 7/19.
 
@@ -148,6 +156,15 @@ accuracy. It says nothing about vision errors in identifying
 the item/material/condition, or about places outside the four
 sourced jurisdictions (those fail safe to check-local unless
 the form is accepted in every sourced guide covering it).
+
+Reliability gates for this set and for a future independent
+human-labelled set are in `docs/eval/acceptance-thresholds.md`
+("Disposal routes", proposed, not owner-approved), checked by
+`node eval/check-disposal-thresholds.mjs eval/disposal/labels.jsonl
+eval/disposal/predictions-assessdisposal-oracle.jsonl
+--dataset-kind oracle`. The oracle gate (117/117, 0
+false-recyclable) is met; no independent set exists yet, so no
+disposal reliability claim can be made from this file.
 
 ## Caveats / next steps
 

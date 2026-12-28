@@ -775,24 +775,30 @@ console.log(`\n${passed} passed`);
       && out.by_provider.gemini.missing === 1);
   }
 
-  // Vision prompt: trash is answerable, unknown is not trash,
-  // contaminated/mixed detection is asked for on every path.
+  // Vision prompt (physical-observation-v1): the model reports
+  // physical facts only — no "trash"/"recyclable" answer;
+  // disposal is the engine's, benchmark trash is an explicit
+  // code mapping. Unknown primary is an abstention.
   {
     const { buildMaterialGuessPrompt, buildPackagingVisionPrompt, parseMaterialCondition } =
       await import('../src/lib/vision/material-prompt.ts');
     const guess = buildMaterialGuessPrompt(
       ['glass', 'PET plastic', 'trash'], ['bottle', 'wrapper'],
     );
-    check('guess prompt offers trash and unknown as distinct answers',
-      guess.includes('glass, PET plastic, trash, or "unknown"')
-      && guess.includes('Unknown is not trash')
-      && guess.includes('never as a default'));
+    check('guess prompt physical fields, no trash choice',
+      guess.includes('primary_material')
+      && guess.includes('secondary_materials')
+      && guess.includes('construction')
+      && guess.includes('separability')
+      && !guess.includes('PET plastic, trash')
+      && guess.includes('metallised film'));
     check('guess prompt covers contaminated and mixed items',
       guess.includes('"contaminated"') && guess.includes('"mixed_materials"')
-      && guess.includes('food-soiled') && guess.includes('metallised'));
+      && guess.includes('grease-soaked') && guess.includes('metallised'));
     const full = buildPackagingVisionPrompt();
-    check('full vision prompt trash vs unknown materials',
-      full.includes('["trash"]') && full.includes('not ["trash"]')
+    check('full vision prompt physical schema, never ["trash"]',
+      full.includes('primary_material')
+      && !full.includes('["trash"]')
       && full.includes('"condition"'));
     check('condition parser validates vocabulary',
       parseMaterialCondition('mixed materials') === 'mixed_materials'
@@ -804,12 +810,13 @@ console.log(`\n${passed} passed`);
       '../src/app/api/benchmark/material/route.ts',
     ]) {
       const route = readFileSync(new URL(path, import.meta.url), 'utf8');
-      check(`${path.split('/').slice(-2).join('/')} vocabulary includes trash, prompt shared`,
-        route.includes("'trash'") && route.includes('buildMaterialGuessPrompt'));
+      check(`${path.split('/').slice(-2).join('/')} prompt shared, observation parsed`,
+        route.includes('buildMaterialGuessPrompt')
+        && route.includes('parsePhysicalObservation'));
     }
     const groq = readFileSync(new URL('../src/lib/vision/groq-vision.ts', import.meta.url), 'utf8');
     check('groq unknown is an abstention, not a failure',
-      groq.includes('uncertain: true') && groq.includes('buildPackagingVisionPrompt'));
+      groq.includes('uncertain: observation.uncertain') && groq.includes('buildPackagingVisionPrompt'));
   }
 
   const { isSeattlePlace, getSeattleRules, SEATTLE_RULES_SOURCE } =

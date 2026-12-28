@@ -197,8 +197,8 @@ order by indexname;
 
 Expected: both columns (`text`); check constraints naming
 only `clean/contaminated/mixed_materials/unknown` and
-`recycle/compost_or_general_waste/specialist_collection/
-general_waste/check_local_rules/unknown` (plus null); both
+`recycle/compost/general_waste/retail_drop_off/
+specialist_collection/check_local_rules/unknown` (plus null); both
 indexes. Live anon probe: `scripts/validate-db-config.mjs
 --live` selects `scans.material_condition` with the staging
 anon key, so a missing 0016 fails there (404 / column error)

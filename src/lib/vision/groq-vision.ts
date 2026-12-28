@@ -12,7 +12,7 @@ import { matchAsk, physicalSceneAsk } from '../verify/verify-prompts';
 import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
 import { clearGroqBackoff, isGroqBackedOff, noteGroqRateLimit } from './groq-backoff';
 import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../prompt-guard';
-import { buildMaterialGuessPrompt, buildPackagingVisionPrompt, parseMaterialCondition, type MaterialCondition } from './material-prompt';
+import { buildMaterialGuessPrompt, buildPackagingVisionPrompt, parsePhysicalObservation, type MaterialCondition, type PhysicalObservation } from './material-prompt';
 
 const GROQ_MODEL = process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 
@@ -217,7 +217,7 @@ export async function guessMaterialAndPackagingWithGroq(
   materials: readonly string[],
   packagingTypes: readonly string[],
   shapeGuess: { label: string; confidence: number } | null = null,
-): Promise<{ material: string | null; packaging: string | null; condition: MaterialCondition | null; uncertain: boolean } | null> {
+): Promise<{ material: string | null; packaging: string | null; condition: MaterialCondition | null; uncertain: boolean; observation: PhysicalObservation } | null> {
   // Temperature 0, matching the Gemini material guess: the same
   // photo must give the same material every time. The other Groq
   // callers keep the default 0.2 — their answers are judgments
@@ -238,23 +238,22 @@ export async function guessMaterialAndPackagingWithGroq(
     0,
   );
   if (!parsed) return null;
-  const rawMaterial = parsed.material;
-  if (typeof rawMaterial !== 'string') return null;
-  const rawPackaging = parsed.packaging_type;
-  const packaging =
-    typeof rawPackaging === 'string'
-      ? packagingTypes.find((p) => p.toLowerCase() === rawPackaging.toLowerCase()) || null
-      : null;
-  const condition = parseMaterialCondition(parsed.condition);
-  // An explicit "unknown" is a valid abstention, not a provider
-  // failure: return it as uncertain so callers do not force a
-  // recyclable guess (or score it as trash) instead.
-  if (rawMaterial.trim().toLowerCase() === 'unknown' || rawMaterial.trim().toLowerCase() === 'uncertain') {
-    return { material: null, packaging, condition, uncertain: true };
-  }
-  const material = materials.find((m) => m.toLowerCase() === rawMaterial.toLowerCase()) || null;
-  if (!material) return null;
-  return { material, packaging, condition, uncertain: false };
+  // Physical observation only: primary/secondary/item/
+  // construction/condition/separability. An explicit "unknown"
+  // primary is a valid abstention, not a provider failure:
+  // return it as uncertain so callers do not force a guess
+  // (or score it as trash) instead. A reply with no usable
+  // primary and no explicit unknown is unusable.
+  const observation = parsePhysicalObservation(parsed, materials, packagingTypes);
+  if (!observation) return null;
+  if (!observation.primary_material && !observation.uncertain) return null;
+  return {
+    material: observation.primary_material,
+    packaging: observation.packaging_type,
+    condition: observation.condition,
+    uncertain: observation.uncertain,
+    observation,
+  };
 }
 
 // Full packaging read (product name, materials, label text,

@@ -5,6 +5,78 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-27 review18 items 1/3/4/5/12/15 (local, unpushed
+  at writing): disposal routes split into `recycle` / `compost`
+  / `general_waste` / `retail_drop_off` /
+  `specialist_collection` / `check_local_rules` / `unknown`
+  (retired combined compost/general value removed from code,
+  labels, predictions, scorer, docs and tests; only migration
+  0018 still names it, to migrate stored rows to
+  `check_local_rules`). Labels/predictions migrated: compost
+  13, retail_drop_off 2 (King County film), specialist 17;
+  oracle still 117/117 route + recyclable, 0 false-recyclable.
+  `src/lib/disposal.ts` refactored to an ordered rule registry
+  with per-assessment `rule_id`, `uncertainties`,
+  `preparation_required`, and separate
+  `material_recyclability` (inherent, place-independent) vs
+  `local_eligibility` vs route; results page shows material /
+  local eligibility / route / recycling benefit separately and
+  the material CO2e potential no longer appears/disappears
+  when the place changes (countable only on a recycling
+  route). Condition/uncertainty validation across branches
+  (aerosol negation/pressurised, lid size numeric/missing/
+  contradictory, pizza food-left/unknown condition, lid-on
+  glass/carton preparation, scrap/rigid size missing, wrong
+  material, uncertain specialist) and negation/ambiguous-name
+  handling ("not a battery", "glass-look", "not compostable").
+  Proposed disposal reliability thresholds + checker
+  (`eval/check-disposal-thresholds.mjs`, oracle regression bar
+  met; independent human-labelled set does not exist yet, so
+  no reliability claim). Migration 0018 must run for stored
+  disposal to persist under the new taxonomy on a DB that ran
+  the original 0016 (inserts fall back safely until then).
+
+- 2026-12-27 review18 items 2/6/9/10/11/16 (local, unpushed
+  at writing): vision prompt `physical-observation-v1` asks
+  only for physical facts (primary/secondary materials, item,
+  construction, condition, separability) — no "trash"/
+  "recyclable" answer, laminated items named physically;
+  disposal derived by the engine, benchmark "trash" via the
+  explicit `benchmarkMaterialForObservation` mapping. New
+  prompt not yet measured; all recorded numbers predate it.
+  E2e disposal photo harness (`eval/disposal-photo-e2e.mjs`)
+  run on online sets against coarse-label proxy gold
+  (TrashNet held-out route exact 0.640, false-recyclable 0;
+  not independent disposal accuracy, not household) with
+  protocol in `docs/eval/disposal-photo-protocol.md`.
+  Partial scorers report completed + all-expected accuracy
+  (missing counted). Disposal output schema-validated (route
+  enum, recyclable boolean/null) in app and scorers.
+  Threshold checker recomputes metrics/hashes from prediction
+  files; `--release-cert` requires a deployed commit and a
+  prompt version matching the shipped prompt. Benchmark docs
+  synced (RealWaste 0.833, paired-96 0.927, Garbage v2 0.767
+  in summary; Groq still partial, last reconciled 137
+  recorded / 135 non-error, exact 0.803).
+
+- 2026-12-27 review18 items 8/13/14/17/18 feasible parts
+  (local, unpushed at writing): backup export carries per-table
+  + overall SHA-256 checksums (canonical JSON) and an
+  export_window; validator recomputes checksums, checks
+  extra-table orphans and cross-user action/checklist
+  mismatches, warns (not blocks) on duplicate normalized
+  emails; sequential-export snapshot limit documented with
+  PITR/pg_dump guidance. Synthetic offline restore + auth
+  relink rehearsal (`scripts/restore-rehearsal-synthetic.mjs`)
+  — live scratch restore/sign-in/RLS still unproven. Verify
+  classifier: approval requires visible+matched code and
+  finite confidences (synthetic fraud verdicts only; real
+  photos pending). Online weights CSV/doc/code sync verified
+  by test (still not measured; physical weighings blocked).
+  Benchmark cap restore steps prepared in
+  `docs/benchmark-cap-restore.md`, gated on Groq 300
+  completion; production env untouched.
+
 - 2026-12-27 eval/backup hardening (local, unpushed at
   writing): benchmark scorers (`eval/score.mjs`,
   `eval/disposal-eval.mjs`) reject missing/duplicate/unknown
@@ -20,7 +92,7 @@ Dates are when the change landed on `main`.
   with exact count verified per page across all 7 user tables
   (no silent PostgREST truncation), validators cover the extra
   tables and flag unknown ones. Benchmark numbers synced:
-  Groq 137 recorded / 132 non-error exact 0.818 partial,
+  Groq 142 recorded / 135 non-error exact 0.803 partial,
   Gemini disposal 0.887, Garbage v2 indoor 0.767, disposal
   route 0.581 → 1.000 oracle-material (consistency check).
 
@@ -41,7 +113,7 @@ Dates are when the change landed on `main`.
   for eval provenance; disposal-eval scorer plus 117-case rule-derived gold set
   recorded (`eval/disposal/`, oracle-material route exact
   0.581, not photo accuracy); Groq reconciled
-  137 recorded / 132 non-error, exact 0.818 partial.
+  142 recorded / 135 non-error, exact 0.803 partial.
   Gemini disposal-prompt 300 complete: exact 0.887 (266/300).
   Still blocked: Groq finish (503s), cap restore after Groq,
   real verify photos, physical weighings, household photos,
@@ -60,7 +132,7 @@ Dates are when the change landed on `main`.
   material-aware weights (`469485d`, still assumed, not
   measured); benchmark sidecar run records
   (`scripts/eval-run-record.mjs`). Groq 300 still in
-  progress (137 recorded / 132 non-error, exact 0.818
+  progress (142 recorded / 135 non-error, exact 0.803
   partial) and the benchmark cap is still
   1000 pending its completion, then restore to 40/day.
 
@@ -104,8 +176,8 @@ Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 TrashNet Gemini run is done and corrected (exact 0.777, macro
 F1 0.737, trash recall 0.00), the fixed prompt measured
 held-out at exact 0.913 and Garbage v2 indoor at 0.767, Groq
-300 is still in progress (137 recorded / 132 non-error,
-exact 0.818 partial, no completed run
+300 is still in progress (142 recorded / 135 non-error,
+exact 0.803 partial, no completed run
 or quotable comparison), and verification thresholds are still
 calibrated on synthetic cases only, with no real labelled
 completed-project photos. Draft notes and the full blockers

@@ -54,8 +54,8 @@ does not identify the prompt.
 
 ## Warnings (updated 2026-12-27)
 
-- **Groq 300 partial:** reconciled 2026-12-27 at 137 recorded
-  rows / 132 non-error, exact 0.818 partial (112/137,
+- **Groq 300 partial:** reconciled 2026-12-27 at 142 recorded
+  rows / 135 non-error, exact 0.803 partial (114/142,
   availability-confounded) in `eval/RESULTS.md`. The local
   `eval/predictions-groq-300.jsonl` keeps changing while the
   resume runs, so its hash/count drift from the committed
@@ -66,7 +66,12 @@ does not identify the prompt.
 - Completed runs: Gemini held-out 300/300 (exact 0.913),
   Gemini disposal-prompt held-out re-run 300/300 (exact 0.887),
   Garbage Dataset v2 indoor-filtered 240/240 (exact 0.767),
-  Gemini development 300/300 (exact 0.777 corrected), disposal
+  Gemini development 300/300 (exact 0.777 corrected),
+  Gemini RealWaste 60/60 (exact 0.833, external online),
+  disposal-guidance paired sample 96/96 ids (exact 0.927),
+  disposal photo e2e online proxy (route exact 0.640
+  TrashNet held-out, false-recyclable 0 — proxy gold, not
+  independent disposal accuracy), disposal
   routes 117/117 cases (route exact 0.581 before the
   jurisdiction-aware routing change, 1.000 after —
   consistency check, oracle-material, not photo accuracy).

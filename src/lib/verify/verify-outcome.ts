@@ -9,8 +9,10 @@
  * 0.5 means it probably does not.
  *
  * Outcomes:
- * - approved: match at 0.85+, the issued code read back from the
- *   photo, and no confident non-physical-scene verdict. This is
+ * - approved: match at 0.85+, the issued code visibly read back
+ *   from the photo (codeVisible AND codeOk — a code cannot match
+ *   without being seen), finite confidences, and no confident
+ *   non-physical-scene verdict. This is
  *   the only outcome that earns points; the criteria are exactly
  *   the ones the award has always required.
  * - inconclusive: the evidence is genuinely uncertain — match
@@ -70,13 +72,35 @@ export function classifyVerifyOutcome(verdict: VerifyVerdictInput): VerifyClassi
     };
   }
 
+  // Malformed verdict guard (review18 item 8, synthetic fraud
+  // cases): a non-finite confidence (NaN/Infinity from a broken
+  // provider payload) must never reach the approval branch —
+  // NaN comparisons are all false, so a NaN scene confidence
+  // previously slipped past both non-physical checks and a
+  // strong match + code could still approve. Inconclusive, no
+  // points, fresh code: the photo proved nothing either way.
+  if (
+    !Number.isFinite(verdict.projectMatchConfidence) ||
+    !Number.isFinite(verdict.physicalSceneConfidence)
+  ) {
+    return {
+      outcome: 'inconclusive',
+      isApproved: false,
+      actionType: 'diy_pending',
+      reasonCode: 'verdict_malformed',
+      failureReason: 'Inconclusive — the check returned an unreadable result.',
+      retryGuidance:
+        'No points yet, and this is not a failure. Retake in good light showing the whole project and the fresh code on paper beside it.',
+    };
+  }
+
   const confidence = Math.min(1, Math.max(0, verdict.projectMatchConfidence));
   const nonPhysical = !verdict.physicalScene && verdict.physicalSceneConfidence >= APPROVAL_CONFIDENCE;
   const possiblyNonPhysical =
     !verdict.physicalScene && verdict.physicalSceneConfidence >= INCONCLUSIVE_FLOOR && !nonPhysical;
   const strongMatch = verdict.projectMatch && confidence >= APPROVAL_CONFIDENCE;
 
-  if (strongMatch && verdict.codeOk && !nonPhysical && !possiblyNonPhysical) {
+  if (strongMatch && verdict.codeVisible && verdict.codeOk && !nonPhysical && !possiblyNonPhysical) {
     return {
       outcome: 'approved',
       isApproved: true,

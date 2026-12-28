@@ -1,5 +1,17 @@
 // Proposed-gate checker. Requires a real metrics artifact:
 //   node eval/check-thresholds.mjs <metrics.json> [--enforce]
+//     [--release-cert] [--expected-prompt-version <v>]
+// Recompute (item 11): when provenance carries fixturesPath +
+// predictionsPath, the checker re-hashes both files and
+// re-scores them with eval/score.mjs --coarse, rejecting the
+// artifact if any recorded metric/hash disagrees with the
+// files on disk — a hand-typed or stale artifact cannot pass.
+// --release-cert additionally requires: a real deployedCommit
+// (null+note is not a release certificate), the recompute
+// paths present, and provenance.promptVersion equal to the
+// shipped MATERIAL_PROMPT_VERSION (or --expected-prompt-version
+// when certifying a named prompt), so the certificate covers
+// the prompt that actually ships.
 // No file / incomplete or internally inconsistent fields =
 // exit 2 (never falls back to historical numbers). --enforce
 // exits 1 on gate failure; use only after owner adoption
@@ -20,20 +32,31 @@
 //     "dataset": "trashnet-heldout", "datasetIndependent": true,
 //     "promptVersion": "...", "date": "2026-12-25",
 //     "deployedCommit": "<40-hex>" (or null + deployedCommitNote),
-//     "fixturesSha256": "<64-hex>", "predictionsSha256": "<64-hex>"}
+//     "fixturesSha256": "<64-hex>", "predictionsSha256": "<64-hex>",
+//     "fixturesPath": "eval/fixtures-….jsonl",
+//     "predictionsPath": "eval/predictions-….jsonl"}
 // }
+// latencyP95Ms is the valid-answers p95 (score.mjs
+// latency_valid_ms.p95), the figure recompute compares.
 // perClass must be exactly the six TrashNet classes and its
 // supports must sum to attempted (single-label coarse set).
 // Missing/duplicate/unknown predictions are rejected here too,
 // not just in eval/score.mjs: a partial file is never gate-scored.
 import { PROPOSED_ACCEPTANCE_GATES as G, wilson95Lower } from "./thresholds.mjs";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 const TRASHNET_CLASSES = ["cardboard", "glass", "metal", "paper", "plastic", "trash"];
 const enforce = process.argv.includes("--enforce");
+const releaseCert = process.argv.includes("--release-cert");
+const expectedPromptVersion = (() => {
+  const i = process.argv.indexOf("--expected-prompt-version");
+  return i >= 0 ? process.argv[i + 1] : null;
+})();
 const file = process.argv.slice(2).find((a) => a.endsWith(".json"));
 if (!file) {
-  console.error("usage: node eval/check-thresholds.mjs <metrics.json> [--enforce]");
+  console.error("usage: node eval/check-thresholds.mjs <metrics.json> [--enforce] [--release-cert] [--expected-prompt-version <v>]");
   process.exit(2);
 }
 let m;
@@ -145,6 +168,91 @@ if (!p || typeof p !== "object") {
   for (const k of ["fixturesSha256", "predictionsSha256"]) {
     if (typeof p[k] !== "string" || !/^[0-9a-f]{64}$/.test(p[k])) {
       bad(`provenance.${k} must be a 64-hex SHA-256`);
+    }
+  }
+}
+// --- Recompute from the prediction files (item 11) ---
+const shippedPromptVersion = (() => {
+  try {
+    const src = fs.readFileSync(
+      new URL("../src/lib/vision/material-prompt.ts", import.meta.url), "utf8");
+    return src.match(/MATERIAL_PROMPT_VERSION = '([^']+)'/)?.[1] ?? null;
+  } catch { return null; }
+})();
+if (releaseCert) {
+  if (!p || p.deployedCommit === null || p.deployedCommit === undefined) {
+    bad("release cert requires provenance.deployedCommit (a real 40-hex SHA); null+note cannot certify a release");
+  }
+  if (!p?.fixturesPath || !p?.predictionsPath) {
+    bad("release cert requires provenance.fixturesPath and provenance.predictionsPath so metrics/hashes can be recomputed");
+  }
+  const wantPrompt = expectedPromptVersion ?? shippedPromptVersion;
+  if (!wantPrompt) {
+    bad("release cert: shipped MATERIAL_PROMPT_VERSION could not be read");
+  } else if (p?.promptVersion !== wantPrompt) {
+    bad(`release cert promptVersion ${JSON.stringify(p?.promptVersion)} != shipped prompt ${JSON.stringify(wantPrompt)}`);
+  }
+} else if (expectedPromptVersion && p?.promptVersion !== expectedPromptVersion) {
+  bad(`promptVersion ${JSON.stringify(p?.promptVersion)} != expected ${JSON.stringify(expectedPromptVersion)}`);
+}
+if (p?.fixturesPath || p?.predictionsPath) {
+  if (!p.fixturesPath || !p.predictionsPath) {
+    bad("provenance.fixturesPath and predictionsPath must be given together");
+  } else {
+    const sha256 = (path) =>
+      createHash("sha256").update(fs.readFileSync(path)).digest("hex");
+    try {
+      if (sha256(p.fixturesPath) !== p.fixturesSha256) {
+        bad(`fixturesSha256 does not match ${p.fixturesPath} on disk`);
+      }
+      if (sha256(p.predictionsPath) !== p.predictionsSha256) {
+        bad(`predictionsSha256 does not match ${p.predictionsPath} on disk`);
+      }
+    } catch (e) {
+      bad(`recompute files unreadable: ${e.message}`);
+    }
+    let scored = null;
+    try {
+      scored = JSON.parse(execFileSync("node",
+        ["eval/score.mjs", "--coarse", p.fixturesPath, p.predictionsPath],
+        { encoding: "utf8", stdio: "pipe" }));
+    } catch (e) {
+      bad(`recompute scoring failed (strict): ${String(e.stderr ?? e.message).trim().split("\n")[0]}`);
+    }
+    if (scored) {
+      const near = (a, b) =>
+        typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 0.0015;
+      const cmp = (label, recorded, recomputed, tol = false) => {
+        const ok = tol ? near(recorded, recomputed) : recorded === recomputed;
+        if (!ok) bad(`recomputed ${label} ${recomputed} != recorded ${recorded}`);
+      };
+      cmp("attempted", m.attempted, scored.attempted);
+      cmp("correct", m.correct, scored.outcomes?.correct);
+      cmp("valid", m.valid, scored.outcomes?.valid);
+      cmp("providerFailures", m.providerFailures, scored.outcomes?.provider_failure);
+      cmp("exact", m.exact, scored.materials_exact_match, true);
+      cmp("macroF1", m.macroF1, scored.materials_macro_f1, true);
+      cmp("trashRecall", m.trashRecall, scored.per_material?.trash?.recall, true);
+      cmp("latencyP95Ms", m.latencyP95Ms, scored.latency_valid_ms?.p95);
+      cmp("completeness.labelledFixtures",
+        m.completeness?.labelledFixtures, scored.labelled_fixtures);
+      cmp("completeness.missing", m.completeness?.missing, scored.missing);
+      for (const cls of TRASHNET_CLASSES) {
+        cmp(`perClass.${cls}.support`,
+          m.perClass?.[cls]?.support, scored.per_material?.[cls]?.support);
+        cmp(`perClass.${cls}.recall`,
+          m.perClass?.[cls]?.recall, scored.per_material?.[cls]?.recall, true);
+      }
+      // Provider/model provenance must match the prediction rows.
+      const providers = scored.completeness?.providers ?? [];
+      if (providers.length === 1 && p.provider
+          && providers[0] !== String(p.provider).toLowerCase()) {
+        bad(`provenance.provider ${p.provider} != prediction provider ${providers[0]}`);
+      }
+      if (Array.isArray(scored.models) && scored.models.length === 1
+          && p.model && scored.models[0] !== p.model) {
+        bad(`provenance.model ${p.model} != prediction model ${scored.models[0]}`);
+      }
     }
   }
 }

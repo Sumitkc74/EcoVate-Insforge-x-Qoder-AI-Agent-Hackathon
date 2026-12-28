@@ -93,27 +93,26 @@ assert.match(read('src/app/results/page.tsx'), /material_breakdown_note/);
 assert.doesNotMatch(read('src/app/results/page.tsx'), /equal weight per material/);
 assert.match(read('src/lib/agents/coordinator-agent.ts'), /material_breakdown_note = researchResult/);
 
-// --- Disposal prompt: disposal second, material accuracy first ---
+// --- Physical vs disposal separation (review18 item 2) ---
 const { buildMaterialGuessPrompt, buildPackagingVisionPrompt, DISPOSAL_GUIDANCE } =
   await import('../src/lib/vision/material-prompt.ts');
 for (const prompt of [
   buildMaterialGuessPrompt(['glass', 'trash'], ['bottle']),
   buildPackagingVisionPrompt(),
 ]) {
-  assert.ok(prompt.includes(DISPOSAL_GUIDANCE), 'both vision prompts carry disposal guidance');
-  // Material is never renamed to fit disposal/local rules.
-  assert.match(prompt, /never rename the material to match a disposal answer/);
-  assert.match(prompt, /local acceptance.*not visible/);
-  assert.match(prompt, /do not call an identifiable material "trash" only because it is small/);
-  // Rinsable rigid container is not trash; soaked paper is.
-  assert.match(prompt, /rinsed or emptied from a rigid glass, metal, or plastic container does not make it trash/);
-  assert.match(prompt, /paper\/cardboard soaked through/);
-  // Separable parts vs inseparable layers; foil vs metallised film.
-  assert.match(prompt, /Caps, lids, labels, and sleeves are separate parts/);
+  assert.ok(prompt.includes(DISPOSAL_GUIDANCE), 'both vision prompts carry the disposal boundary');
+  // Model reports physical facts; disposal is decided separately.
+  assert.match(prompt, /Report only the physical facts/);
+  assert.match(prompt, /never answer "trash", "recyclable"/);
+  assert.match(prompt, /primary_material/);
+  assert.match(prompt, /secondary_materials/);
+  assert.match(prompt, /inseparable_composite/);
+  assert.match(prompt, /separability/);
+  // No trash-for-laminated competing instruction.
+  assert.doesNotMatch(prompt, /laminated[^.]*"trash"/);
+  // Physical look-alikes and contamination stay.
   assert.match(prompt, /metallised film is glossy/);
-  // Existing material-accuracy guards stay.
-  assert.match(prompt, /Unknown is not trash/);
-  assert.match(prompt, /never as a default/);
+  assert.match(prompt, /grease-soaked pizza box is still cardboard/);
 }
 
 // --- Monitoring: provider failures + disposal errors ---

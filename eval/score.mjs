@@ -20,6 +20,12 @@
 // headline scores are also broken down per provider so Gemini vs
 // Groq is one file, not two runs.
 //
+// Partial runs (--allow-partial) report BOTH denominators:
+// completed rows (attempted) and all expected rows (every
+// labelled fixture, per provider), with missing rows counted
+// as not correct in the all-expected accuracy — a partial
+// file can never look better by having fewer rows done.
+//
 // Outcome categories are kept separate, never pooled into a
 // material claim:
 //   valid            concrete material answer (correct or not)
@@ -284,7 +290,7 @@ function scoreInto(bucket, fixture, pred) {
   }
 }
 
-function summarize(bucket, labelledFixtures) {
+function summarize(bucket, labelledFixtures, expected = labelledFixtures) {
   const perMaterial = {};
   let microTp = 0, microFp = 0, microFn = 0;
   const f1s = [];
@@ -341,8 +347,13 @@ function summarize(bucket, labelledFixtures) {
     // Back-compat: `labelled` used to mean scored rows.
     labelled: bucket.attempted,
     attempted: bucket.attempted,
-    missing: bucket.missing,
-    coverage: ratio(bucket.attempted, labelledFixtures),
+    // Completed vs all-expected (item 9): completed = rows
+    // actually scored; expected = every labelled fixture this
+    // bucket should cover; missing = expected - completed.
+    completed: bucket.attempted,
+    expected,
+    missing: Math.max(0, expected - bucket.attempted),
+    coverage: ratio(bucket.attempted, expected),
     outcomes: {
       valid: bucket.valid,
       correct: bucket.correct,
@@ -350,7 +361,7 @@ function summarize(bucket, labelledFixtures) {
       uncertain: bucket.uncertain,
       missing_material: bucket.missingMaterial,
       provider_failure: bucket.providerFailure,
-      missing: bucket.missing,
+      missing: Math.max(0, expected - bucket.attempted),
     },
     packaging_accuracy: ratio(bucket.packagingCorrect, bucket.packagingLabelled),
     packaging_labelled: bucket.packagingLabelled,
@@ -358,6 +369,13 @@ function summarize(bucket, labelledFixtures) {
     // failures are not exact) and over valid answers only.
     materials_exact_match: ratio(bucket.materialExact, bucket.attempted),
     materials_exact_match_wilson95: wilsonInterval(bucket.materialExact, bucket.attempted),
+    // All-expected accuracy: missing rows count as not
+    // correct, so a partial run's headline cannot exceed its
+    // completion share. Equals materials_exact_match when
+    // the file is complete.
+    materials_exact_match_all_expected: ratio(bucket.materialExact, expected),
+    materials_exact_match_all_expected_wilson95:
+      wilsonInterval(bucket.materialExact, expected),
     materials_exact_match_valid: ratio(bucket.materialExact, bucket.valid),
     materials_exact_match_valid_wilson95: wilsonInterval(bucket.materialExact, bucket.valid),
     materials_micro: {
@@ -428,7 +446,8 @@ console.log(JSON.stringify({
     duplicate_rows: duplicateIds.length,
     unknown_rows: unknownIds.length,
   },
-  ...summarize(overall, labelledFixtures.length),
+  ...summarize(overall, labelledFixtures.length,
+    labelledFixtures.length * Math.max(1, providersPresent.size)),
   skipped_needs_labelling: skipped,
   // Back-compat name; missing predictions are now reported
   // separately above instead of pooled into this count.

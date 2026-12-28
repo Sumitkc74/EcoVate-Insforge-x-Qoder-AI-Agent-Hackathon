@@ -22,6 +22,14 @@ during an incident.
   --live` still needs its fixtures). Photos backup decrypt was
   verified. Do not quote staging counts until they are read
   back and written here.
+- **2026-12-27 (synthetic, offline):**
+  `node scripts/restore-rehearsal-synthetic.mjs` walks the
+  whole chain in memory on invented rows — checksummed backup
+  validation, tamper/cross-user/orphan refusal, isolated
+  restore plan, auth relink plan (verified mapped;
+  guest/unverified/duplicate untouched), in-memory relink
+  application and re-validation. This proves the offline
+  logic composes; it is not a live restore.
 - Not proven: a full scratch-project restore with photos
   uploaded and opened through the app, and any auth-identity
   relink (below). Until those run, backups are

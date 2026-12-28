@@ -30,7 +30,7 @@ const dirty = decideScanDedupe(stored, 'box', {
 assert.equal(dirty.invalidate, false);
 assert.equal(dirty.conditionChanged, true);
 assert.equal(dirty.materialCondition, 'contaminated');
-assert.equal(dirty.disposal.disposal_recommendation, 'compost_or_general_waste');
+assert.equal(dirty.disposal.disposal_recommendation, 'check_local_rules');
 assert.equal(dirty.disposal.recyclable, false);
 assert.equal(dirty.recyclabilityScore, 0);
 

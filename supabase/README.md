@@ -25,6 +25,7 @@ re-running is not needed).
 | 0015 | `migrations/0015_duplicate_trigger_fail_closed.sql` | Duplicate-photo trigger fails closed: unexpected errors reject as retryable `serialization_failure` instead of warn-and-allow (must run after 0013; re-running 0013 afterwards restores warn-and-allow) | — |
 | 0016 | `migrations/0016_scan_disposal.sql` | `scans.material_condition` + `scans.disposal_recommendation` (checked value sets) and leaderboard opt-out / lower-email indexes on `users` | — |
 | 0017 | `migrations/0017_normalized_email_opt_out.sql` | `users.email_normalized` generated column + `leaderboard_opted_out()` service-role-only lookup, and `scans.packaging_size_band` | — |
+| 0018 | `migrations/0018_disposal_route_taxonomy.sql` | Disposal route taxonomy split: `compost` / `general_waste` / `retail_drop_off` replace the retired combined route in the `scans.disposal_recommendation` check constraint (repairs a DB that ran the old 0016; fresh installs already get the new set from 0016). Stored combined-route rows become `check_local_rules` — they were jurisdiction-blind, so compost vs general waste was never decided | — |
 
 The migration files are byte-identical copies of the originals
 above. The originals stay where existing docs link to them;

@@ -60,12 +60,21 @@ A run that misses the minimum n, reuses tuning fixtures, or pools
 providers is not scored against these gates at all — it is
 reported as counts with intervals and labelled preliminary.
 Groq has no completed 300, so no Groq gate verdict exists; the
-partial file (137 recorded / 132 non-error, exact 0.818
+partial file (142 recorded / 135 non-error, exact 0.803
 partial, 2026-12-27 — see artifacts-manifest.md) must not be
 gate-scored. The disposal-prompt held-out re-run (exact 0.887,
 266/300) reuses the held-out fixtures a second time, so it is
 a prompt-regression measurement, not a fresh held-out gate
-verdict.
+verdict. External sets (Garbage v2 indoor exact 0.767,
+RealWaste exact 0.833) and the disposal photo e2e online
+proxy (route exact 0.640, false-recyclable 0) are reported
+in `eval/RESULTS.md` and are not gate verdicts either. The
+current `physical-observation-v1` prompt is not yet measured,
+so no gate verdict exists for the shipped prompt; a release
+certificate (`eval/check-thresholds.mjs --release-cert`)
+requires recomputed metrics/hashes from the prediction
+files, a real deployed commit, and a prompt version matching
+the shipped prompt.
 
 ### Household smartphone set (protocol only, no data yet)
 
@@ -86,6 +95,46 @@ reported as a count, not hidden in a rate), false-accept Wilson
 95% upper ≤ 0.06 (0/65 gives ≈ 0.056 — say "bounded below ~5.6%",
 never "0% false accepts"), legit-not-approved ≤ 0.20,
 legit inconclusive ≤ 0.20. Synthetic rows are never gate-scored.
+
+### Disposal routes (proposed 2026-12-27, not owner-approved)
+
+Route taxonomy: `recycle`, `compost`, `general_waste`,
+`retail_drop_off`, `specialist_collection`, `check_local_rules`,
+`unknown`. Compost, general waste and retail drop-off are
+distinct routes and are scored separately (per-route recall +
+gold→predicted confusion from `eval/disposal-eval.mjs`); a
+combined compost/general answer is a schema rejection, not a
+scored miss. Two dataset kinds, never pooled:
+
+1. **Oracle** (`eval/disposal/labels.jsonl`, 117 rule-derived
+   cases from the Seattle/Bellevue/Portland/King County guides):
+   gate is route exact = 1.000 (117/117), recyclable exact =
+   1.000, false-recyclable = 0. This is a consistency/regression
+   bar — the production rules encode the same guides — and must
+   never be quoted as independent disposal accuracy.
+2. **Independent** (human-labelled items/photos, jurisdiction
+   stated, labelled without seeing EcoVate output; none exists
+   yet): reporting floor first — below 200 labelled items, 20
+   support per definitive route (recycle/compost/general_waste/
+   retail_drop_off/specialist_collection), or 3 jurisdictions,
+   publish counts/intervals only, no gate verdict. At/above the
+   floor, proposed: route exact ≥ 0.90 with Wilson 95% lower
+   ≥ 0.85; recyclable exact ≥ 0.95; **false-recyclable = 0**
+   (Wilson 95% upper ≤ 0.02 — say "bounded", never "0% risk");
+   specialist recall ≥ 0.95; per-route recall ≥ 0.85 where
+   support ≥ 20; abstention (`check_local_rules`/`unknown` on a
+   definitive gold route) ≤ 0.15, so reliability cannot be
+   bought by refusing to route.
+
+Checker: `node eval/check-disposal-thresholds.mjs <labels.jsonl>
+<predictions.jsonl> --dataset-kind oracle|independent`
+(warn-only; `--enforce` exits 1 on a failed gate, only after
+owner adoption recorded here with a date). Malformed sets —
+duplicate/unknown/missing ids, routes outside the taxonomy,
+`recyclable` not boolean|null — are rejected with exit 2 and no
+verdict. Current state: oracle gate met (117/117, 0
+false-recyclable); independent gate has no dataset, so no
+reliability claim exists yet.
 
 ### Assumed weights
 

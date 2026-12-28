@@ -1,8 +1,26 @@
 /**
- * Physical material vs disposal eligibility, kept separate:
- * contaminated cardboard is still cardboard physically, even
- * when it must not go in recycling. `material` answers what it
- * is; `recyclable`/`disposal_recommendation` answer what to do.
+ * Disposal routing: four different questions, kept separate so
+ * they cannot contradict each other when the user's place
+ * changes:
+ *
+ *  1. `material_recyclability` — inherent, location-independent:
+ *     is this material recyclable in principle? (Contaminated
+ *     cardboard is still cardboard, a recyclable material.)
+ *  2. `local_eligibility` — does the curbside program where the
+ *     user is accept this item as presented? Only this (and the
+ *     route) may change when the place changes.
+ *  3. `disposal_recommendation` — the route to use here:
+ *     recycle / compost / general_waste / retail_drop_off /
+ *     specialist_collection / check_local_rules / unknown.
+ *     Compost, general waste and retail drop-off are distinct
+ *     routes; when no sourced jurisdiction decides between
+ *     them the route is check_local_rules, never a combined
+ *     guess.
+ *  4. Recycling benefit (CO2e potential, lib/emission-factors)
+ *     is a material-based hypothetical: it is only a saving if
+ *     the item is actually recycled through an accepted route
+ *     (`recyclingBenefitStatus`). The figure itself does not
+ *     change with place; whether it counts does.
  *
  * Item-level, jurisdiction-aware routing. Material + condition
  * alone cannot express official routes (a clean plastic bag,
@@ -18,9 +36,20 @@
  * form is positively identified and sourced as accepted (in
  * that jurisdiction, or — with no jurisdiction known — in every
  * sourced guide that covers the form). Uncertain condition,
- * unknown material, and unsupported item forms fail to
+ * unknown material, contradictory descriptions, missing
+ * size/preparation evidence and unsupported item forms fail to
  * `check_local_rules` (or a sourced general/specialist route),
- * never to recycling.
+ * never to recycling. Every assessment carries machine-readable
+ * `uncertainties` and the `rule_id` that fired, so a wrong route
+ * can be traced to one registry entry.
+ *
+ * Maintainability: routing is an ordered registry
+ * (DISPOSAL_RULES). Each rule is {id, summary, apply}; apply
+ * returns a decision or null to fall through. Order is the
+ * safety order (hazardous first, clean-form recycling last) —
+ * add a rule at the position its precedence needs, give it
+ * tests, and the oracle in tests/disposal.test.mjs guards the
+ * 117 sourced cases against regression.
  */
 import type { MaterialCondition } from './vision/material-prompt';
 import { isSeattlePlace, SEATTLE_RULES_SOURCE } from './seattle-recycling';
@@ -28,11 +57,43 @@ import {
   BELLEVUE_RULES, KING_COUNTY_RULES, PORTLAND_RULES, municipalRulesForPlace,
 } from './municipal-recycling';
 
-export type DisposalRecommendation =
-  | 'recycle' | 'compost_or_general_waste' | 'specialist_collection'
-  | 'general_waste' | 'check_local_rules' | 'unknown';
+/** Route taxonomy. Compost, general waste and retail drop-off
+ *  are separate routes (the retired combined compost/general
+ *  value must not reappear; eval/disposal-eval.mjs rejects it). */
+export const DISPOSAL_ROUTES = [
+  'recycle', 'compost', 'general_waste', 'retail_drop_off',
+  'specialist_collection', 'check_local_rules', 'unknown',
+] as const;
+export type DisposalRecommendation = (typeof DISPOSAL_ROUTES)[number];
+
+export const DISPOSAL_ROUTE_TAXONOMY: Record<DisposalRecommendation, {
+  label: string; curbsideRecycling: boolean; description: string;
+}> = {
+  recycle: { label: 'Recycling (check local list)', curbsideRecycling: true, description: 'Accepted in curbside recycling (Portland glass-only bin counts), as presented or after the listed preparation.' },
+  compost: { label: 'Compost', curbsideRecycling: false, description: 'A sourced local guide routes this item to compost/organics collection.' },
+  general_waste: { label: 'General waste', curbsideRecycling: false, description: 'Garbage: not recycling, compost, retail drop-off or specialist collection.' },
+  retail_drop_off: { label: 'Retail drop-off', curbsideRecycling: false, description: 'Take clean material to a retail/store drop-off (e.g. grocery film collection); not curbside.' },
+  specialist_collection: { label: 'Specialist collection', curbsideRecycling: false, description: 'Household hazardous waste, special-item, transfer-station or scheduled collection.' },
+  check_local_rules: { label: 'Check local rules', curbsideRecycling: false, description: 'No sourced route decides this item here; the local program list wins. Never a recycling claim.' },
+  unknown: { label: 'Unknown', curbsideRecycling: false, description: 'Material unknown, so no route can be given yet.' },
+};
 
 export type DisposalJurisdiction = 'seattle' | 'bellevue' | 'portland' | 'king-county';
+
+/** Inherent, location-independent material recyclability. */
+export type MaterialRecyclability =
+  | 'commonly_recyclable' | 'limited_recyclability' | 'compostable'
+  | 'specialist_only' | 'not_recyclable' | 'unknown';
+
+/** Curbside eligibility of this item, as presented, here. */
+export type LocalEligibility =
+  | 'accepted_curbside' | 'not_accepted_curbside' | 'unconfirmed' | 'unknown';
+
+export type DisposalUncertainty =
+  | 'material_unknown' | 'condition_unknown' | 'condition_contradictory'
+  | 'description_contradictory' | 'material_item_mismatch'
+  | 'ambiguous_item_name' | 'size_unknown' | 'preparation_unknown'
+  | 'jurisdiction_unknown' | 'specialist_unconfirmed';
 
 export interface DisposalContext {
   /** Item description, e.g. product name or "plastic bag". */
@@ -52,10 +113,21 @@ export interface DisposalContext {
 export interface DisposalAssessment {
   physical_material: string | null;
   contamination: MaterialCondition | null;
+  /** Inherent material recyclability; does not change with place. */
+  material_recyclability: MaterialRecyclability;
+  /** Curbside eligibility here, as presented; changes with place. */
+  local_eligibility: LocalEligibility;
+  /** Resolved sourced jurisdiction, or null when none is known. */
+  jurisdiction: DisposalJurisdiction | null;
   recyclable: boolean | null;
   disposal_recommendation: DisposalRecommendation;
   local_acceptance: 'varies_by_program' | 'not_applicable';
   disposal_note: string;
+  /** Preparation needed before the route applies (empty/rinse/…). */
+  preparation_required: string[];
+  uncertainties: DisposalUncertainty[];
+  /** Registry rule that produced this assessment. */
+  rule_id: string;
 }
 
 const VARIES = 'Local programs differ — check your city list before putting it in recycling.';
@@ -84,364 +156,808 @@ function resolveJurisdiction(context: DisposalContext): DisposalJurisdiction | n
   return disposalJurisdictionForPlace(context.place);
 }
 
+// ---------------------------------------------------------------------------
+// Feature extraction: negation, hedging, contradiction, mismatch.
+// Item names are free text (product names / model output), so a
+// keyword match alone is not evidence: "not a battery",
+// "battery-free", "glass-look plastic jar" and "totally empty
+// but still pressurised" must not route as their keywords.
+// ---------------------------------------------------------------------------
+
+interface Features {
+  physical: string | null;
+  mat: string;
+  /** Item+packaging text with negated claims removed. */
+  text: string;
+  rawText: string;
+  packaging: string;
+  condition: MaterialCondition | null;
+  jurisdiction: DisposalJurisdiction | null;
+  source: { label: string; publisher: string } | null;
+  uncertainties: Set<DisposalUncertainty>;
+  hedged: boolean;
+  mismatch: boolean;
+  ambiguous: boolean;
+  contradictory: boolean;
+  soiledStated: boolean;
+  cleanStated: boolean;
+}
+
+const NEGATED_NOUNS =
+  'batter(?:y|ies)|fluorescent|electronics?|propane|sharps?|needles?|syringes?|appliances?|compostable|biodegradable|glass|plastic|cardboard|metal|ceramic|aerosol';
+
+function extractFeatures(
+  material: string | null,
+  condition: MaterialCondition | null,
+  context: DisposalContext,
+): Features {
+  const physical = material && material !== 'unknown' ? material : null;
+  const mat = (physical || '').toLowerCase();
+  const item = (context.item || '').trim().toLowerCase();
+  const packaging = (context.packagingType || '').trim().toLowerCase();
+  const rawText = `${item} ${packaging}`.trim();
+  const jurisdiction = resolveJurisdiction(context);
+  const uncertainties = new Set<DisposalUncertainty>();
+  if (!physical) uncertainties.add('material_unknown');
+  if (condition === null || condition === 'unknown') uncertainties.add('condition_unknown');
+  if (!jurisdiction) uncertainties.add('jurisdiction_unknown');
+
+  // Remove negated claims ("not a battery", "no glass",
+  // "battery-free", "non-compostable") so keyword rules only
+  // see affirmed terms. "no food left" / "no shiny coating" /
+  // "no lid" are preparation evidence and are NOT removed:
+  // only the nouns above are.
+  const text = rawText
+    .replace(new RegExp(`\\b(?:not|no|never|without)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:${NEGATED_NOUNS})\\b`, 'g'), ' ')
+    .replace(new RegExp(`\\b(?:${NEGATED_NOUNS})-free\\b`, 'g'), ' ')
+    .replace(/\bnon-(?:compostable|recyclable|biodegradable)\b/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+
+  const hedged = /\b(possible|possibly|maybe|might be|may be|looks like|appears to be|probably|uncertain|unidentified)\b/.test(rawText);
+  const ambiguous = /\b(fake|imitation|faux|look-alike|lookalike)\b|\b\w+-look(?:ing)?\b|\brecyclable-looking\b/.test(rawText)
+    || (/\bglass\b/.test(text) && !/\b(bottles?|jars?|drinking|window|broken|pane)\b/.test(text) && !/glass/.test(mat));
+  if (ambiguous) uncertainties.add('ambiguous_item_name');
+
+  const soiledStated = /\bfood-soiled\b|\bgreasy\b|\bdirty\b|\bfood residue\b|\bnot (rinsed|cleaned|empty)\b|\bliquid inside\b|\bsoaked\b|\bwet\b/.test(text);
+  const cleanStated = /\bclean\b|\brinsed\b|\bempty clean dry\b|\bno residue\b/.test(text);
+  let contradictory = false;
+  if (condition === 'clean' && soiledStated) contradictory = true;
+  if (condition === 'contaminated' && cleanStated && !soiledStated
+    && !/\bpizza\b/.test(text)) contradictory = true;
+  if (/\b(totally|completely) empty\b|\bemptied\b/.test(text)
+    && /\bpressuri[sz]ed\b|\bhissing\b|\bstill full\b|\bnot empty\b|\bhalf[- ]full\b/.test(rawText)) contradictory = true;
+  if (/\bempty\b/.test(text) && /\bfood left\b/.test(text) && !/\bno food left\b/.test(text)) contradictory = true;
+  if (/\bcompostable\b/.test(rawText) && /\bnot compostable\b|\bnon-compostable\b/.test(rawText)) contradictory = true;
+  if (contradictory) {
+    uncertainties.add('description_contradictory');
+    if (condition === 'clean' || condition === 'contaminated') {
+      uncertainties.add('condition_contradictory');
+    }
+  }
+
+  // Explicit material in the item name vs the stated physical
+  // material ("glass" material, "plastic bottle" item). Mixed
+  // materials and specialist contents (oil in a plastic jug)
+  // are not mismatches; safety rules run before this is used.
+  const family = (s: string): string | null => {
+    if (/bioplastic|compostable/.test(s)) return 'bioplastic';
+    if (/polystyrene|foam|styrofoam/.test(s)) return 'foam';
+    if (/ceramic/.test(s)) return 'ceramic';
+    if (/glass/.test(s)) return 'glass';
+    if (/plastic|pet\b|hdpe|ldpe|polypropylene|film/.test(s)) return 'plastic';
+    if (/cardboard|paper|tetra|poly-coated|lined carton/.test(s)) return 'fibrous';
+    if (/alumin|steel|tin\b|metal|iron|copper/.test(s)) return 'metal';
+    if (/rubber/.test(s)) return 'rubber';
+    if (/wood/.test(s)) return 'wood';
+    return null;
+  };
+  const itemMaterial = text.match(
+    /\b(glass|plastic|cardboard|paper|metal|aluminum|aluminium|steel|tin|ceramic|foam|rubber|wooden|wood)\s+(bottles?|jars?|cans?|box(?:es)?|bags?|containers?|cups?|tubs?|jugs?|trays?|mugs?|lids?|caps?|plates?|hoses?)\b/,
+  );
+  const matFamily = family(mat);
+  const itemFamily = itemMaterial ? family(itemMaterial[1]) : null;
+  const mismatch = Boolean(
+    physical && matFamily && itemFamily && matFamily !== itemFamily
+    && !/mixed/.test(mat),
+  );
+  if (mismatch) uncertainties.add('material_item_mismatch');
+
+  return {
+    physical, mat, text, rawText, packaging, condition, jurisdiction,
+    source: jurisdiction ? JURISDICTION_SOURCE[jurisdiction] : null,
+    uncertainties, hedged, mismatch, ambiguous, contradictory,
+    soiledStated, cleanStated,
+  };
+}
+
+/** Inherent recyclability from material (+ film/foam form),
+ *  independent of jurisdiction and condition. */
+function materialRecyclability(f: Features): MaterialRecyclability {
+  const { mat, text } = f;
+  if (!f.physical) return 'unknown';
+  if (/batter|fluorescent|electronics|chemical|sharps|appliance|motor oil|cooking oil|propane/.test(mat)) {
+    return 'specialist_only';
+  }
+  if (/bioplastic|compostable/.test(mat)) return 'compostable';
+  if (mat === 'trash' || /ceramic|rubber/.test(mat)) return 'not_recyclable';
+  if (/mixed/.test(mat)) return 'unknown';
+  if (/polystyrene|foam|styrofoam|plastic film|film|tetra|poly-coated|lined carton/.test(mat)
+    || /\bplastic bags?\b|\bplastic wrap\b/.test(text)) {
+    return 'limited_recyclability';
+  }
+  if (/glass|alumin|steel|tin|metal|paper|cardboard|plastic|pet|hdpe|ldpe|polypropylene/.test(mat)) {
+    return 'commonly_recyclable';
+  }
+  return 'unknown';
+}
+
+// ---------------------------------------------------------------------------
+// Rule registry
+// ---------------------------------------------------------------------------
+
+interface Decision {
+  route: DisposalRecommendation;
+  recyclable: boolean | null;
+  note: string;
+  preparation?: string[];
+  uncertainties?: DisposalUncertainty[];
+}
+
+interface RuleContext extends Features {
+  has: (re: RegExp) => boolean;
+  matHas: (re: RegExp) => boolean;
+  local: (note: string) => string;
+  check: (recyclable: boolean | null, note: string, extra?: Partial<Decision>) => Decision;
+  recycle: (note: string, preparation?: string[]) => Decision;
+}
+
+interface DisposalRule {
+  id: string;
+  summary: string;
+  apply: (c: RuleContext) => Decision | null;
+}
+
+const rule = (id: string, summary: string, apply: DisposalRule['apply']): DisposalRule =>
+  ({ id, summary, apply });
+
+export const DISPOSAL_RULES: DisposalRule[] = [
+  rule('bagged-recyclables',
+    'Bagged recyclables are rejected as presented; unbagging is the fix.',
+    (c) => c.has(/recyclables?\b.*\b(inside|in)\b.*\bbag\b|\bbagged recyclables?\b/)
+      ? c.check(false, c.local('Do not bag recyclables — empty them loose into the recycling container.'),
+        { preparation: ['Empty the bag loose into the recycling container'] })
+      : null),
+
+  rule('specialist-hazardous',
+    'Batteries, fluorescents, electronics, propane, sharps, appliances, chemicals/oils: specialist in every jurisdiction, any condition. Hedged identification still routes specialist (safe side) with an uncertainty flag.',
+    (c) => {
+      const specialist =
+        c.matHas(/batter|fluorescent|electronics|chemical|sharps|appliance|motor oil|cooking oil/)
+        || c.has(/\bbatter(y|ies)\b|\bfluorescent\b|\belectronics?\b|\btelevision\b|\btv\b|\bcomputer\b|\bmonitor\b|\bpropane\b|\bsharps?\b|\bneedles?\b|\bsyringes?\b|\bappliances?\b|\blarge furniture\b|\bhousehold hazardous\b|\bhazardous (products?|waste)\b|\bhousehold cleaners?\b|\bcleaners?\/chemicals\b|\bmotor oil\b|\bcooking oil\b/);
+      if (!specialist) return null;
+      return {
+        route: 'specialist_collection', recyclable: false,
+        note: 'Specialist collection — do not put this in recycling or general waste. '
+          + (c.source
+            ? `${c.source.label} guide (${c.source.publisher}) routes this to a special-item / household hazardous waste collection; check its instructions for drop-off or beside-bin placement.`
+            : 'Use your local household hazardous waste or special-item collection; check your city instructions for drop-off.'),
+        uncertainties: c.hedged ? ['specialist_unconfirmed'] : undefined,
+      };
+    }),
+
+  rule('uncertain-specialist',
+    'Possibly-hazardous but unconfirmed (unknown chemical/oil/paint residue, unidentified bulb): never recycling or general waste until confirmed.',
+    (c) => {
+      if (c.has(/\bpaint cans?\b/) && c.has(/\bpaint (left|remaining|inside)\b|\bnot empty\b|\bhalf[- ]full\b/)) {
+        return {
+          route: 'specialist_collection', recyclable: false,
+          note: 'A paint can with paint remaining goes to household hazardous waste / specialist collection, not recycling or general waste.',
+        };
+      }
+      if (c.has(/\b(unknown|unidentified|unlabelled|unlabeled) (chemical|liquid|substance|oil)\b|\bchemical (bottle|container)\b/)
+        || (c.hedged && c.has(/\b(batter(y|ies)|fluorescent|propane|sharps?|electronics?)\b/))) {
+        return c.check(false,
+          'This may need household hazardous waste / specialist collection — confirm what it is before using recycling or general waste.',
+          { uncertainties: ['specialist_unconfirmed'] });
+      }
+      if (c.has(/\blight bulbs?\b/) && !c.has(/\bfluorescent\b/)) {
+        return c.check(false,
+          'Bulb type decides the route: fluorescent bulbs are specialist collection; check the bulb type and your city list.',
+          { uncertainties: ['specialist_unconfirmed', 'ambiguous_item_name'] });
+      }
+      return null;
+    }),
+
+  rule('bellevue-oversize',
+    'Bellevue: rigid items over 2 ft need scheduled pickup/drop-off.',
+    (c) => c.jurisdiction === 'bellevue'
+      && c.has(/\b(over|bigger than|more than|larger than) 2 ?(ft|feet)\b|\b5-gallon\b.*\bbucket\b/)
+      ? { route: 'specialist_collection', recyclable: false, note: c.local('items bigger than 2 ft need a scheduled pickup or drop-off centre, not the recycling container.') }
+      : null),
+
+  rule('aerosol',
+    'Aerosol cans: pressurised unless totally empty is affirmed and uncontradicted; Portland recycles totally-empty cans, elsewhere unconfirmed. "Not empty"/"not emptied"/hissing never counts as empty.',
+    (c) => {
+      if (!c.has(/\baerosol\b/) && !c.matHas(/aerosol/)) return null;
+      const emptied = /\b(totally|completely) empty\b|\bemptied\b/.test(c.text)
+        && !/\bnot (totally |completely )?(empty|emptied)\b|\bpressuri[sz]ed\b|\bhissing\b|\bstill full\b|\bhalf[- ]full\b/.test(c.rawText);
+      if (emptied && c.condition === 'contaminated') {
+        return {
+          route: 'specialist_collection', recyclable: false,
+          note: 'An aerosol can with chemical residue is household hazardous waste / specialist collection, even if emptied of pressure.',
+          uncertainties: ['specialist_unconfirmed'],
+        };
+      }
+      if (emptied && c.jurisdiction === 'portland') {
+        return c.recycle('aerosol cans go in the recycling cart only if totally empty.');
+      }
+      if (emptied) {
+        return c.check(null,
+          c.local('an emptied aerosol can may be scrap-metal recycling or garbage depending on the program — it is not confirmed curbside recycling here.'));
+      }
+      return {
+        route: 'specialist_collection', recyclable: false,
+        note: 'Aerosol cans that are not totally empty are pressurised: use household hazardous waste / specialist collection, never recycling or general waste. Check your city instructions.',
+        uncertainties: c.has(/\bempty\b/) ? ['preparation_unknown'] : undefined,
+      };
+    }),
+
+  rule('material-item-mismatch',
+    'Item name states a different material than the physical material: contradictory evidence, fail safe (safety rules above already ran).',
+    (c) => c.mismatch
+      ? c.check(null,
+        'The item description and the identified material disagree, so no route can be confirmed. Check what it is made of, then check your city list.')
+      : null),
+
+  rule('ambiguous-name',
+    'Fake/look-alike material claims ("glass-look", "imitation cardboard"): the name is not material evidence.',
+    (c) => c.ambiguous && c.has(/\b(fake|imitation|faux|look-alike|lookalike)\b|\b\w+-look(?:ing)?\b/)
+      ? c.check(null,
+        'This name describes a look, not a confirmed material, so curbside acceptance cannot be confirmed from it.')
+      : null),
+
+  rule('biodegradable-claim',
+    '"Biodegradable" is general waste in Portland, unconfirmed elsewhere; never recycling. A certified-compostable claim is handled by the compostable rule.',
+    (c) => {
+      if (!c.has(/\bbiodegradable\b/)) return null;
+      if (c.has(/compostable-certified|certified compostable/)
+        && !/\bnot compostable\b/.test(c.rawText)) return null;
+      if (c.jurisdiction === 'portland') {
+        return { route: 'general_waste', recyclable: false, note: c.local('items labelled "biodegradable" go in the garbage.') };
+      }
+      return c.check(false, 'A "biodegradable" label does not make an item recyclable or compostable.');
+    }),
+
+  rule('compostable-claim',
+    'Only approved "Compostable"-labelled packaging has a sourced compost route (Seattle). Elsewhere unconfirmed; mixed/unknown condition blocks even Seattle.',
+    (c) => {
+      const labelled = c.has(/\bcompostable\b/) || c.matHas(/bioplastic|compostable/);
+      if (!labelled) return null;
+      if (c.jurisdiction === 'portland' && c.has(/\bto-go\b/)) return null; // general-form rule
+      if (/\bnot compostable\b|\bnon-compostable\b/.test(c.rawText)) {
+        return c.check(false, 'This item is stated not compostable, so it has no compost route; it is not curbside recycling either.');
+      }
+      if (c.jurisdiction === 'seattle' && c.has(/\bcompostable\b/)
+        && (c.condition === 'clean' || c.condition === 'contaminated')) {
+        return { route: 'compost', recyclable: false, note: c.local('approved compostable packaging that says "Compostable" goes in compost, not recycling.') };
+      }
+      return c.check(false,
+        'Compostable/bioplastic packaging is not curbside recycling; compost it only where your program accepts labelled compostable packaging, otherwise general waste.');
+    }),
+
+  rule('shredded-paper',
+    'Shredded paper: compost in Seattle, excluded from the cart in Portland, no sourced route elsewhere.',
+    (c) => {
+      if (!c.has(/\bshredded paper\b/)) return null;
+      if (c.jurisdiction === 'seattle' && c.condition !== 'mixed_materials') {
+        return { route: 'compost', recyclable: false, note: c.local('shredded paper goes in compost, not recycling.') };
+      }
+      return c.check(false, c.local('shredded paper must not go in recycling.'));
+    }),
+
+  rule('portland-empty-pizza-box',
+    'Portland exception: empty pizza delivery box, grease OK, no food left. Food left, food-soiled, or unknown/mixed condition blocks it.',
+    (c) => {
+      if (c.jurisdiction !== 'portland' || !c.has(/\bpizza\b/)) return null;
+      const emptyAffirmed = c.has(/\bempty\b/)
+        && !(/\bfood left\b/.test(c.text) && !/\bno food left\b/.test(c.text))
+        && !c.has(/\bfood-soiled\b/);
+      if (!emptyAffirmed) return null;
+      if (c.condition === 'unknown' || c.condition === null || c.condition === 'mixed_materials') {
+        return c.check(null, c.local('empty pizza delivery boxes go in the recycling cart only when no food is left — the condition here is not confirmed.'),
+          { uncertainties: ['condition_unknown'] });
+      }
+      return c.recycle('empty pizza delivery boxes go in the recycling cart, grease on the cardboard included.');
+    }),
+
+  rule('food-soiled-fibrous',
+    'Food-soiled paper/cardboard: compost where the guide says so (Seattle/Portland/King County), check-local in Bellevue or with no jurisdiction (compost vs general waste is a local decision), never recycling. Shiny/coated or mixed-material fibrous is not compost.',
+    (c) => {
+      const fibrous = c.matHas(/cardboard|paper/)
+        || c.has(/\bpizza box\b|\bnapkins?\b|\bpaper towels?\b|\bcoffee filters?\b|\btea bags?\b|\bpaper plates?\b/);
+      const soiled = c.condition === 'contaminated' || c.soiledStated
+        || c.has(/\bused\b/);
+      if (!fibrous || !soiled) return null;
+      const shinyOrCoated = c.matHas(/poly-coated|coated/)
+        || (c.has(/\bshiny\b|\bcoated\b/) && !c.has(/\bno shiny\b/));
+      if (shinyOrCoated || c.condition === 'mixed_materials') {
+        return c.check(false,
+          'Shiny/coated or mixed-material paper/cardboard is not confirmed compost or recycling; check your city list.');
+      }
+      if (c.jurisdiction === 'bellevue') {
+        return c.check(false, c.local('all materials must be clean, empty and dry — food-soiled paper/cardboard must not go in recycling as presented.'));
+      }
+      if (c.jurisdiction) {
+        return { route: 'compost', recyclable: false, note: c.local('food-soiled paper/cardboard must not go in recycling; it goes in compost.') };
+      }
+      return c.check(false,
+        'Food-soiled paper/cardboard must not go in recycling. It goes in compost where your program accepts it, otherwise general waste — that choice is local, so check your city list.');
+    }),
+
+  rule('plastic-film-bags-wrap',
+    'Plastic film/bags/wrap: general waste in Seattle/Portland; clean film is retail drop-off in King County (dirty/unknown-condition film is not); unconfirmed elsewhere.',
+    (c) => {
+      const filmBagWrap = c.matHas(/plastic film|film/)
+        || c.has(/\bplastic bags?\b|\bfrozen food bags?\b|\bstretchy plastic\b|\bplastic wrap\b/)
+        || (c.packaging === 'bag' && c.matHas(/plastic|hdpe|ldpe|film|mixed/));
+      if (!filmBagWrap) return null;
+      if (c.jurisdiction === 'king-county') {
+        if (c.condition === 'clean' && !c.soiledStated) {
+          return { route: 'retail_drop_off', recyclable: false, note: c.local('plastic bags and wrap are not curbside recycling — bring clean film to a retail drop-off such as a grocery store.') };
+        }
+        return c.check(false, c.local('only clean plastic film goes to retail drop-off; dirty or unconfirmed film is not curbside recycling.'),
+          { uncertainties: c.condition === 'clean' ? ['condition_contradictory'] : ['condition_unknown'] });
+      }
+      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'portland') {
+        return { route: 'general_waste', recyclable: false, note: c.local('plastic bags, wraps and film go in the garbage, not recycling.') };
+      }
+      return c.check(c.condition === 'clean' ? null : false,
+        'Plastic bags and film are not curbside recycling; some areas have retail drop-off for clean film, otherwise general waste.');
+    }),
+
+  rule('wrappers-mailers',
+    'Wrappers and padded/bubble mailers: general waste in Seattle/Portland, unconfirmed elsewhere.',
+    (c) => {
+      if (!c.has(/\bcandy wrappers?\b|\bbubble (envelopes?|mailers?)\b|\bpadded mailers?\b/)
+        && !(c.packaging === 'wrapper' && c.matHas(/plastic|film|mixed|metallis/))) return null;
+      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'portland') {
+        return { route: 'general_waste', recyclable: false, note: c.local('wrappers and padded/bubble mailers go in the garbage, not recycling.') };
+      }
+      return c.check(false, 'Wrappers and padded/bubble mailers are not curbside recycling.');
+    }),
+
+  rule('foam',
+    'Foam/polystyrene: general waste in Seattle/King County, unconfirmed elsewhere.',
+    (c) => {
+      if (!c.matHas(/polystyrene|foam|styrofoam/)
+        && !c.has(/\bstyrofoam\b|\bfoam (trays?|containers?|blocks?)\b/)) return null;
+      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'king-county') {
+        return { route: 'general_waste', recyclable: false, note: c.local('foam/polystyrene goes in the garbage, not recycling.') };
+      }
+      return c.check(null, 'Foam/polystyrene is not curbside recycling in the sourced guides.');
+    }),
+
+  rule('broken-glass',
+    'Broken glass: bagged general waste in Portland, never recycling elsewhere.',
+    (c) => {
+      if (!c.has(/\bbroken glass\b/)) return null;
+      if (c.jurisdiction === 'portland') {
+        return { route: 'general_waste', recyclable: false, note: c.local('bag broken glass and put it in the garbage; no broken glass in the glass-only bin.'), preparation: ['Bag the broken glass first'] };
+      }
+      return c.check(false, 'Broken glass must not go in recycling; bag it and check your city garbage instructions.',
+        { preparation: ['Bag the broken glass first'] });
+    }),
+
+  rule('non-container-glass-ceramics',
+    'Drinking/window glass and ceramics: only bottles/jars recycle. Seattle broken dishes are general waste.',
+    (c) => {
+      if (!c.has(/\bdrinking glass\b|\bdrink glasses\b|\bwindow glass\b|\bceramics?\b|\bbroken dish(es)?\b|\bceramic mugs?\b/)
+        && !c.matHas(/ceramic/)) return null;
+      if (c.jurisdiction === 'seattle' && c.has(/\bbroken dish(es)?\b/)) {
+        return { route: 'general_waste', recyclable: false, note: c.local('broken dishes go in the garbage.') };
+      }
+      return c.check(false, c.local('only glass bottles and jars are accepted — drinking/window glass and ceramics must not go in recycling.'));
+    }),
+
+  rule('loose-caps-lids',
+    'Loose caps/lids: size + jurisdiction + clean condition decide. Missing size is unconfirmed, never recycling; a lid still on its bottle is handled by the bottle rules.',
+    (c) => {
+      if (!c.has(/\b(caps?|lids?)\b/)
+        || c.has(/\b(cap|lid) (removed|kept|screwed|on)\b|\bwith (lid|cap)\b|\bto-go\b|\bno (lid|cap)s?\b/)) return null;
+      // A lid described as removed from a container is a loose lid.
+      const sizesIn = [
+        ...[...c.text.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:inches|inch|in\.|")\b/g)]
+          .map((m) => parseFloat(m[1])),
+        ...[...c.text.matchAll(/\b(\d+(?:\.\d+)?)\s*cm\b/g)]
+          .map((m) => parseFloat(m[1]) / 2.54),
+      ];
+      const sizeIn = sizesIn.length ? sizesIn[0] : null;
+      const bigLid = c.has(/\b3 inches or (larger|wider|bigger)\b|\b3-inch or (larger|wider|bigger)\b/)
+        || sizesIn.some((s) => s > 3)
+        || (sizeIn !== null && sizeIn >= 3 && !c.has(/\bunder\b|\bless than\b/));
+      const smallLid = c.has(/\bunder 3 inches\b|\bless than 3 inches\b/)
+        || sizesIn.some((s) => s < 3);
+      if (bigLid && smallLid) {
+        return c.check(null, 'The stated lid size is contradictory, so curbside acceptance cannot be confirmed.',
+          { uncertainties: ['description_contradictory', 'size_unknown'] });
+      }
+      if (bigLid && (c.jurisdiction === 'bellevue' || c.jurisdiction === 'king-county')) {
+        if (c.condition !== 'clean' || c.soiledStated) {
+          return c.check(c.condition === 'contaminated' ? false : null,
+            c.local('loose lids 3 inches or wider are accepted only clean, empty and dry — the condition here is not confirmed clean.'),
+            { uncertainties: ['condition_unknown'] });
+        }
+        return c.recycle('loose lids 3 inches or wider are accepted in recycling.');
+      }
+      if (c.jurisdiction === 'seattle' && c.has(/\bcaps?\b/) && !bigLid) {
+        return { route: 'general_waste', recyclable: false, note: c.local('loose bottle caps go in the garbage; items must be bigger than 3 inches.') };
+      }
+      if (smallLid || bigLid) {
+        return c.check(false, c.local('loose caps/lids of this size are not confirmed curbside recycling here.'));
+      }
+      return c.check(null, 'Loose caps and small lids fall through sorting equipment; size decides acceptance, and no size is stated. Keep caps on bottles only where your program allows it.',
+        { uncertainties: ['size_unknown'] });
+    }),
+
+  rule('general-waste-forms',
+    'Sourced general-waste forms (Portland/King County); elsewhere still never recycling.',
+    (c) => {
+      if (!c.has(/\bto-go (containers?|cups?)\b|\bplastic cutlery\b|\bcutlery\b|\bgarden hoses?\b|\bhoses?\b|\bdiapers?\b|\bpet waste\b|\bproduce stickers?\b|\bfrozen food box(es)?\b/)) {
+        return null;
+      }
+      const sourced = (c.jurisdiction === 'portland'
+        && c.has(/\bto-go\b|\bcutlery\b|\bhoses?\b|\bfrozen food box/))
+        || (c.jurisdiction === 'king-county' && c.has(/\bdiapers?\b|\bpet waste\b|\bproduce stickers?\b/));
+      if (sourced) {
+        return { route: 'general_waste', recyclable: false, note: c.local('this item goes in the garbage, not recycling or compost.') };
+      }
+      return c.check(false, 'This item form is not curbside recycling in the sourced guides.');
+    }),
+
+  rule('unknown-material',
+    'No physical material: no route can be given (safety rules above may still have fired on the item name).',
+    (c) => !c.physical
+      ? { route: 'unknown', recyclable: null, note: 'Material unknown, so no disposal route can be given yet.' }
+      : null),
+
+  rule('trash-material',
+    'Material positively identified as trash: general waste.',
+    (c) => c.mat === 'trash'
+      ? { route: 'general_waste', recyclable: false, note: 'General waste — not recycling or compost.' }
+      : null),
+
+  rule('contradictory-condition',
+    'Condition and description contradict each other (clean vs dirty stated, contaminated vs clean stated): fail safe, never recycle as presented.',
+    (c) => {
+      if (!c.uncertainties.has('condition_contradictory')) return null;
+      // Soiled fibrous / film / aerosol branches above already
+      // routed on the stated evidence; what reaches here is a
+      // container/form whose recycling would need the clean claim.
+      if (c.condition === 'clean' && c.soiledStated) {
+        return c.check(false, 'The description says this is dirty/soiled even though the condition says clean, so it must not go in recycling as presented. Empty, rinse and dry it first.');
+      }
+      return c.check(null, 'The stated condition and description disagree, so recyclability cannot be confirmed. Empty, clean and dry it first.');
+    }),
+
+  rule('contaminated-nonfibrous',
+    'Contaminated non-fibrous: Seattle dirty food containers are general waste; Bellevue requires clean/empty/dry; elsewhere rinsing may restore recycling.',
+    (c) => {
+      if (c.condition !== 'contaminated') return null;
+      if (c.jurisdiction === 'seattle' && c.has(/\bdirty\b|\bfood\b/)) {
+        return { route: 'general_waste', recyclable: false, note: c.local('dirty food containers go in the garbage.') };
+      }
+      if (c.jurisdiction === 'bellevue') {
+        return c.check(false, c.local('all materials must be clean, empty and dry — not recyclable as presented; empty and rinse first.'),
+          { preparation: ['Empty, rinse and dry it'] });
+      }
+      return c.check(null, 'Empty and rinse it if you can; contaminated items must not go in recycling as presented.',
+        { preparation: ['Empty, rinse and dry it'] });
+    }),
+
+  rule('mixed-materials',
+    'Mixed materials are not curbside recyclable as one item.',
+    (c) => c.condition === 'mixed_materials' || c.matHas(/mixed plastic|mixed materials/)
+      ? c.check(false, 'Mixed materials are usually not curbside recyclable as one item; separate what comes apart easily and check each part.')
+      : null),
+
+  rule('uncertain-condition',
+    'Unknown/missing condition: never recycle.',
+    (c) => c.condition !== 'clean'
+      ? c.check(null, 'Condition is uncertain, so this cannot be confirmed recyclable. Empty, clean and dry it first.',
+        { uncertainties: ['condition_unknown'] })
+      : null),
+
+  // --- Clean, positively identified forms only below. Each form
+  // lists the jurisdictions whose guide accepts it; with no
+  // jurisdiction known, only forms accepted in every sourced
+  // guide covering them recycle, with the check-local caveat.
+
+  rule('cartons-cups',
+    'Poly-coated cartons/paper cups: Bellevue/Portland only; Seattle guide is silent on lined cartons. Portland to-go cups are general waste; cap-on cartons need preparation.',
+    (c) => {
+      const carton = c.matHas(/tetra|poly-coated|lined carton/) || c.packaging === 'carton'
+        || c.has(/\b(coffee cups?|milk cartons?|juice cartons?|soup cartons?|food\/beverage cartons?|beverage cartons?|paper cartons?)\b/);
+      if (!carton) return null;
+      if (c.jurisdiction === 'bellevue') {
+        return c.recycle('empty paper cups and poly-coated cartons/boxes are accepted in recycling.');
+      }
+      if (c.jurisdiction === 'portland' && c.has(/\bcartons?\b/) && !c.has(/\bcups?\b/)) {
+        if (c.has(/\bcap (on|kept|screwed)\b|\bwith cap\b/)) {
+          return c.check(false, c.local('food and beverage cartons go in the recycling cart with caps removed, empty and dry — remove the cap first.'),
+            { preparation: ['Remove the cap', 'Empty and dry it'] });
+        }
+        return c.recycle('food and beverage cartons go in the recycling cart, caps removed, empty and dry.');
+      }
+      if (c.jurisdiction === 'portland') {
+        return c.check(false, c.local('to-go cups are garbage; only food/beverage cartons go in the recycling cart.'));
+      }
+      return c.check(null, 'Carton/cup acceptance varies and is not confirmed for this place; recycle only if your program lists this exact item.');
+    }),
+
+  rule('glass-bottles-jars',
+    'Clean glass bottles/jars. Portland/Bellevue/King County require lids/caps removed: lid-on is preparation-needed, not accepted as presented.',
+    (c) => {
+      const bottleOrJar = c.has(/\bbottles?\b|\bjars?\b/) || c.packaging === 'bottle' || c.packaging === 'jar';
+      if (!c.matHas(/glass/) || !bottleOrJar) return null;
+      const lidOn = c.has(/\b(lid|cap) (on|kept|screwed)\b|\bwith (lid|cap)\b/);
+      if (lidOn && (c.jurisdiction === 'portland' || c.jurisdiction === 'bellevue' || c.jurisdiction === 'king-county')) {
+        return c.check(false, c.local('glass bottles and jars are accepted with lids/caps removed — remove it first.'),
+          { preparation: ['Remove the lid/cap', 'Empty and dry it'] });
+      }
+      if (c.jurisdiction === 'portland') {
+        return c.recycle('glass bottles and jars go in the glass-only bin, empty and dry, with no lids or caps.');
+      }
+      if (c.jurisdiction === 'bellevue' || c.jurisdiction === 'king-county') {
+        return c.recycle('glass bottles and jars are accepted in recycling, rinsed/empty with caps and lids removed.');
+      }
+      return c.recycle('Clean glass bottles and jars are commonly recyclable.',
+        lidOn ? ['Check whether your program wants the lid off'] : undefined);
+    }),
+
+  rule('plastic-bottles-jugs-tubs',
+    'Clean plastic bottles/jugs/tubs; King County guide here confirms bottles only.',
+    (c) => {
+      const plastic = c.matHas(/plastic|pet|hdpe|ldpe|polypropylene/);
+      if (!plastic || !(c.has(/\bbottles?\b|\bjugs?\b|\btubs?\b/) || c.packaging === 'bottle')) return null;
+      const tubOrJugOnly = !c.has(/\bbottles?\b/) && c.packaging !== 'bottle';
+      if (c.jurisdiction === 'king-county' && tubOrJugOnly) {
+        return c.check(null, 'The King County guide here confirms plastic bottles; tubs/jugs are not confirmed — check your hauler.');
+      }
+      return c.recycle(c.source
+        ? 'plastic bottles, jugs and tubs are accepted in recycling, empty, clean and dry.'
+        : 'Clean plastic bottles, jugs and tubs are commonly recyclable.');
+    }),
+
+  rule('rigid-plastic-forms',
+    'Plastic cups/clamshells/plant pots/rigid plastic/buckets: Bellevue/Portland forms, with stated size limits where the guide has them.',
+    (c) => {
+      const plastic = c.matHas(/plastic|pet|hdpe|ldpe|polypropylene/);
+      if (!plastic || !c.has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b|\bbuckets?\b/)) return null;
+      if (c.jurisdiction === 'bellevue'
+        && c.has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b/)) {
+        if (c.has(/\brigid plastic\b/) && !c.has(/\bunder 2 ?(ft|feet)\b|\bsmaller than 2 ?(ft|feet)\b|\b\d+ ?(ft|feet|inches|in)\b/)) {
+          return c.check(null, c.local('rigid plastic is accepted smaller than 2 ft — no size is stated, so acceptance cannot be confirmed.'),
+            { uncertainties: ['size_unknown'] });
+        }
+        return c.recycle('plastic cups, tubs, clamshells, plant pots and rigid plastic under 2 ft are accepted, empty and rinsed.');
+      }
+      if (c.jurisdiction === 'portland' && c.has(/\bplant pots?\b|\bbuckets?\b|\btubs?\b/)) {
+        if (!c.has(/\b2x2\b|\b\d+(?:\.\d+)? ?(inches|inch|in\.|ft|feet)\b/)) {
+          return c.check(null, c.local('plastic tubs, buckets and rigid plant pots are accepted 2x2 inches or larger — no size is stated, so acceptance cannot be confirmed.'),
+            { uncertainties: ['size_unknown'] });
+        }
+        return c.recycle('plastic tubs, buckets and rigid plant pots 2x2 inches or larger go in the recycling cart, empty and dry.');
+      }
+      return c.check(null, 'This rigid-plastic form is not confirmed curbside recycling for this place.');
+    }),
+
+  rule('plastic-containers',
+    'Generic plastic containers: Seattle/Bellevue accept; elsewhere the accepted forms are bottles/jugs/tubs.',
+    (c) => {
+      const plastic = c.matHas(/plastic|pet|hdpe|ldpe|polypropylene/);
+      if (!plastic || !(c.has(/\bcontainers?\b/) || c.packaging === 'container')) return null;
+      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'bellevue') {
+        return c.recycle('plastic containers are accepted in recycling, empty, clean and dry.');
+      }
+      return c.check(null, 'A generic plastic container is not confirmed curbside recycling here; tubs, bottles and jugs are the accepted forms in the sourced guides.');
+    }),
+
+  rule('scrap-metal',
+    'Scrap metal: Bellevue/Portland within stated size limits; missing size is unconfirmed.',
+    (c) => {
+      if (!c.has(/\bscrap metal\b/) && !c.matHas(/scrap metal/)) return null;
+      if (c.jurisdiction === 'bellevue' || c.jurisdiction === 'portland') {
+        if (!c.has(/\bunder\b|\bless than\b|\bsmaller than\b|\b\d+ ?(ft|feet|inches|in|lbs)\b/)) {
+          return c.check(null, c.local('clean scrap metal is accepted within the size limit — no size is stated, so acceptance cannot be confirmed.'),
+            { uncertainties: ['size_unknown'] });
+        }
+        return c.recycle('clean scrap metal within the size limit is accepted in recycling.');
+      }
+      return c.check(null, 'Scrap metal usually needs a scrap-metal facility or local program confirmation.');
+    }),
+
+  rule('paint-cans',
+    'Metal paint cans: Portland recycling when empty and dry; unknown preparation is unconfirmed (paint remaining is specialist, handled above).',
+    (c) => {
+      if (!c.has(/\bpaint cans?\b/)) return null;
+      if (c.jurisdiction === 'portland' && c.has(/\bempty\b/)) {
+        return c.recycle('metal paint cans go in the recycling cart, empty and dry.');
+      }
+      return c.check(null, 'Paint cans are not confirmed curbside recycling here; check household hazardous waste guidance if any paint remains.',
+        { uncertainties: ['preparation_unknown', 'specialist_unconfirmed'] });
+    }),
+
+  rule('metal-cans',
+    'Clean metal food/beverage cans; King County excerpt does not confirm them.',
+    (c) => {
+      const metalCan = (c.matHas(/alumin|steel|tin|metal/) && (c.has(/\bcans?\b/) || c.packaging === 'can'))
+        || c.has(/\b(aluminum|aluminium|steel|tin|metal) (food |beverage )?cans?\b/);
+      if (!metalCan) return null;
+      if (c.jurisdiction === 'king-county') {
+        return c.check(null, 'Metal cans are not confirmed in the King County guide excerpt used here — check your hauler.');
+      }
+      return c.recycle(c.source
+        ? 'metal food and beverage cans are accepted in recycling, empty, clean and dry.'
+        : 'Clean metal cans are commonly recyclable.');
+    }),
+
+  rule('aluminum-foil-trays',
+    'Clean aluminum foil/trays/food containers: Seattle/Bellevue.',
+    (c) => {
+      if (!c.matHas(/alumin/) || !c.has(/\bfoil\b|\btrays?\b|\bpie tins?\b|\bfood containers?\b/)) return null;
+      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'bellevue') {
+        return c.recycle('clean aluminum foil, trays and food containers are accepted in recycling.');
+      }
+      return c.check(null, 'Aluminum foil/trays are not confirmed curbside recycling for this place.');
+    }),
+
+  rule('cardboard-forms',
+    'Clean flattened cardboard/paperboard boxes.',
+    (c) => {
+      const cardboardForm = c.has(/\bcardboard\b|\bcorrugated\b|\bpaperboard\b/)
+        || (c.matHas(/cardboard/) && (c.packaging === 'box' || c.has(/\bbox(es)?\b/)));
+      if (!cardboardForm || !c.matHas(/cardboard|paper/)) return null;
+      return c.recycle(c.source
+        ? 'flattened clean cardboard is accepted in recycling.'
+        : 'Clean flattened cardboard is commonly recyclable.',
+        c.has(/\bflatten/) ? undefined : ['Flatten it']);
+    }),
+
+  rule('paper-forms',
+    'Clean dry newspaper/magazines/mail/office paper; King County excerpt does not confirm paper forms.',
+    (c) => {
+      const paperForm = c.has(/\bnewspapers?\b|\bmagazines?\b|\boffice paper\b|\bcolored paper\b|\bcatalogues?\b|\bcatalogs?\b|\bmail\b|\bphone books?\b|\bnewsprint\b|\bpaperboard\b/);
+      if (!paperForm || !c.matHas(/paper|cardboard/)) return null;
+      if (c.jurisdiction === 'king-county') {
+        return c.check(null, 'Paper forms are not confirmed in the King County guide excerpt used here — check your hauler.');
+      }
+      return c.recycle(c.source
+        ? 'clean dry paper of this form is accepted in recycling.'
+        : 'Clean dry newspaper, magazines, mail and office paper are commonly recyclable.');
+    }),
+
+  rule('unsupported-clean-form',
+    'Clean but unsupported/uncertain item form: fail safe.',
+    (c) => c.check(null,
+      `Clean ${c.physical} alone does not confirm curbside acceptance — the item form matters.`)),
+];
+
 export function assessDisposal(
   material: string | null,
   condition: MaterialCondition | null,
   context: DisposalContext = {},
 ): DisposalAssessment {
-  const physical = material && material !== 'unknown' ? material : null;
-  const mat = (physical || '').toLowerCase();
-  const item = (context.item || '').trim().toLowerCase();
-  const packaging = (context.packagingType || '').trim().toLowerCase();
-  const text = `${item} ${packaging}`.trim();
-  const jurisdiction = resolveJurisdiction(context);
-  const source = jurisdiction ? JURISDICTION_SOURCE[jurisdiction] : null;
-  const base = { physical_material: physical, contamination: condition };
+  const f = extractFeatures(material, condition, context);
+  const ctx: RuleContext = {
+    ...f,
+    has: (re) => re.test(f.text),
+    matHas: (re) => re.test(f.mat),
+    local: (note) => (f.source ? `${f.source.label} guide (${f.source.publisher}): ${note}` : note),
+    check: (recyclable, note, extra) => ({
+      route: 'check_local_rules', recyclable, note: `${note} ${VARIES}`, ...extra,
+    }),
+    recycle: (note, preparation) => ({
+      route: 'recycle', recyclable: true,
+      note: f.source ? `${f.source.label} guide (${f.source.publisher}): ${note}` : `${note} ${VARIES}`,
+      preparation,
+    }),
+  };
 
-  const make = (
-    route: DisposalRecommendation,
-    recyclable: boolean | null,
-    note: string,
-  ): DisposalAssessment => ({
-    ...base,
-    recyclable,
-    disposal_recommendation: route,
-    local_acceptance: route === 'general_waste' || route === 'unknown'
-      ? 'not_applicable' : 'varies_by_program',
-    disposal_note: note,
-  });
-  // Sourced local rule: name the jurisdiction whose guide states it.
-  const local = (note: string) => source
-    ? `${source.label} guide (${source.publisher}): ${note}`
-    : note;
-  const check = (recyclable: boolean | null, note: string) =>
-    make('check_local_rules', recyclable, `${note} ${VARIES}`);
-
-  const has = (re: RegExp) => re.test(text);
-  const matHas = (re: RegExp) => re.test(mat);
-
-  // Bagged recyclables are rejected as presented (King County:
-  // "Do not bag recyclables"); unbagging is the fix, so this is
-  // check-local, not a route for the contents.
-  if (has(/recyclables?\b.*\b(inside|in)\b.*\bbag\b|\bbagged recyclables?\b/)) {
-    return check(false, local('Do not bag recyclables — empty them loose into the recycling container.'));
+  for (const r of DISPOSAL_RULES) {
+    const d = r.apply(ctx);
+    if (!d) continue;
+    const uncertainties = new Set<DisposalUncertainty>([
+      ...f.uncertainties, ...(d.uncertainties ?? []),
+    ]);
+    // A sourced jurisdiction decision is not jurisdiction-uncertain.
+    if (f.jurisdiction) uncertainties.delete('jurisdiction_unknown');
+    const localEligibility: LocalEligibility =
+      d.route === 'recycle'
+        ? (f.jurisdiction ? 'accepted_curbside' : 'unconfirmed')
+        : d.route === 'check_local_rules' ? 'unconfirmed'
+        : d.route === 'unknown' ? 'unknown'
+        : 'not_accepted_curbside';
+    return {
+      physical_material: f.physical,
+      contamination: condition,
+      material_recyclability: materialRecyclability(f),
+      local_eligibility: localEligibility,
+      jurisdiction: f.jurisdiction,
+      recyclable: d.recyclable,
+      disposal_recommendation: d.route,
+      local_acceptance: d.route === 'general_waste' || d.route === 'unknown'
+        ? 'not_applicable' : 'varies_by_program',
+      disposal_note: d.note,
+      preparation_required: d.preparation ?? [],
+      uncertainties: [...uncertainties],
+      rule_id: r.id,
+    };
   }
-
-  // Hazardous / specialist items first, in every jurisdiction:
-  // batteries, fluorescents, electronics, propane, sharps,
-  // appliances and household chemicals/oils are special-item or
-  // household-hazardous-waste routes in the sourced guides and
-  // must never go in curbside recycling or general waste.
-  const specialist =
-    matHas(/batter|fluorescent|electronics|chemical|sharps|appliance|motor oil|cooking oil/)
-    || has(/\bbatter(y|ies)\b|\bfluorescent\b|\belectronics?\b|\btelevision\b|\btv\b|\bcomputer\b|\bmonitor\b|\bpropane\b|\bsharps?\b|\bneedles?\b|\bsyringes?\b|\bappliances?\b|\blarge furniture\b|\bhousehold hazardous\b|\bhazardous (products?|waste)\b|\bhousehold cleaners?\b|\bcleaners?\/chemicals\b|\bmotor oil\b|\bcooking oil\b/);
-  if (specialist) {
-    return make('specialist_collection', false,
-      'Specialist collection — do not put this in recycling or general waste. '
-      + (source
-        ? `${source.label} guide (${source.publisher}) routes this to a special-item / household hazardous waste collection; check its instructions for drop-off or beside-bin placement.`
-        : 'Use your local household hazardous waste or special-item collection; check your city instructions for drop-off.'));
-  }
-  // Bellevue: rigid items over 2 ft need scheduled pickup/drop-off.
-  if (jurisdiction === 'bellevue' && has(/\b(over|bigger than|more than|larger than) 2 ?(ft|feet)\b|\b5-gallon\b.*\bbucket\b/)) {
-    return make('specialist_collection', false,
-      local('items bigger than 2 ft need a scheduled pickup or drop-off centre, not the recycling container.'));
-  }
-
-  // Aerosol cans: route depends on jurisdiction and on being
-  // totally empty; a pressurised can is never curbside recycling.
-  if (has(/\baerosol\b/) || matHas(/aerosol/)) {
-    const emptied = has(/\b(totally|completely) empty\b|\bemptied\b/);
-    if (emptied && jurisdiction === 'portland') {
-      return make('recycle', true, local('aerosol cans go in the recycling cart only if totally empty.'));
-    }
-    if (emptied) {
-      return check(null,
-        local('an emptied aerosol can may be scrap-metal recycling or garbage depending on the program — it is not confirmed curbside recycling here.'));
-    }
-    return make('specialist_collection', false,
-      'Aerosol cans that are not totally empty are pressurised: use household hazardous waste / specialist collection, never recycling or general waste. Check your city instructions.');
-  }
-
-  // Compostable / biodegradable claims: only an approved
-  // "Compostable"-labelled item has a sourced compost route
-  // (Seattle); "biodegradable" is general waste in Portland.
-  // Neither is recycling anywhere.
-  if (has(/\bbiodegradable\b/) && !(has(/compostable-certified|certified compostable/) && !has(/\bnot compostable\b/))) {
-    if (jurisdiction === 'portland') {
-      return make('general_waste', false, local('items labelled "biodegradable" go in the garbage.'));
-    }
-    return check(false, 'A "biodegradable" label does not make an item recyclable or compostable.');
-  }
-  const compostableLabelled = has(/\bcompostable\b/) || matHas(/bioplastic|compostable/);
-  if (compostableLabelled && !(jurisdiction === 'portland' && has(/\bto-go\b/))) {
-    if (jurisdiction === 'seattle' && has(/\bcompostable\b/)) {
-      return make('compost_or_general_waste', false,
-        local('approved compostable packaging that says "Compostable" goes in compost, not recycling.'));
-    }
-    return check(false,
-      'Compostable/bioplastic packaging is not curbside recycling; compost it only where your program accepts labelled compostable packaging, otherwise general waste.');
-  }
-
-  // Shredded paper: compost in Seattle, excluded from the cart
-  // in Portland, no sourced route elsewhere.
-  if (has(/\bshredded paper\b/)) {
-    if (jurisdiction === 'seattle') {
-      return make('compost_or_general_waste', false, local('shredded paper goes in compost, not recycling.'));
-    }
-    return check(false, local('shredded paper must not go in recycling.'));
-  }
-
-  // Food-soiled paper/cardboard: compost where the guide says
-  // so, never recycling. Portland's empty greasy pizza box (no
-  // food left) is the sourced exception. Bellevue's guide only
-  // states clean/empty/dry, so no compost route is claimed there.
-  const fibrous = matHas(/cardboard|paper/) || has(/\bpizza box\b|\bnapkins?\b|\bpaper towels?\b|\bcoffee filters?\b|\btea bags?\b|\bpaper plates?\b/);
-  const soiled = condition === 'contaminated'
-    || has(/\bfood-soiled\b|\bgreasy\b|\bdirty\b|\bused\b|\bfood residue\b/);
-  if (jurisdiction === 'portland' && has(/\bpizza\b/) && has(/\bempty\b/)
-    && !(has(/\bfood left\b/) && !has(/\bno food left\b/)) && !has(/\bfood-soiled\b/)) {
-    return make('recycle', true, local('empty pizza delivery boxes go in the recycling cart, grease on the cardboard included.'));
-  }
-  const shinyOrCoated = matHas(/poly-coated|coated/)
-    || (has(/\bshiny\b|\bcoated\b/) && !has(/\bno shiny\b/));
-  if (fibrous && soiled && !shinyOrCoated) {
-    if (jurisdiction === 'bellevue') {
-      return check(false, local('all materials must be clean, empty and dry — food-soiled paper/cardboard must not go in recycling as presented.'));
-    }
-    return make('compost_or_general_waste', false,
-      local('food-soiled paper/cardboard must not go in recycling; it goes in compost where accepted, otherwise general waste.')
-      + (source ? '' : ` ${VARIES}`));
-  }
-
-  // Plastic film, bags and wrap: garbage in Seattle/Portland,
-  // retail drop-off in King County, silent in Bellevue.
-  const filmBagWrap = matHas(/plastic film|film/)
-    || has(/\bplastic bags?\b|\bfrozen food bags?\b|\bstretchy plastic\b|\bplastic wrap\b/)
-    || (packaging === 'bag' && matHas(/plastic|hdpe|ldpe|film|mixed/));
-  if (filmBagWrap) {
-    if (jurisdiction === 'king-county') {
-      return make('specialist_collection', false,
-        local('plastic bags and wrap are not curbside recycling — bring clean film to a retail drop-off such as a grocery store.'));
-    }
-    if (jurisdiction === 'seattle' || jurisdiction === 'portland') {
-      return make('general_waste', false, local('plastic bags, wraps and film go in the garbage, not recycling.'));
-    }
-    return check(null, 'Plastic bags and film are not curbside recycling; some areas have retail drop-off for clean film, otherwise general waste.');
-  }
-  // Wrappers and padded/bubble mailers: garbage in the sourced
-  // Seattle/Portland guides, no sourced route elsewhere.
-  if (has(/\bcandy wrappers?\b|\bbubble (envelopes?|mailers?)\b|\bpadded mailers?\b/)
-    || (packaging === 'wrapper' && matHas(/plastic|film|mixed|metallis/))) {
-    if (jurisdiction === 'seattle' || jurisdiction === 'portland') {
-      return make('general_waste', false, local('wrappers and padded/bubble mailers go in the garbage, not recycling.'));
-    }
-    return check(false, 'Wrappers and padded/bubble mailers are not curbside recycling.');
-  }
-
-  // Foam: garbage in Seattle/King County, silent elsewhere.
-  if (matHas(/polystyrene|foam|styrofoam/) || has(/\bstyrofoam\b|\bfoam (trays?|containers?|blocks?)\b/)) {
-    if (jurisdiction === 'seattle' || jurisdiction === 'king-county') {
-      return make('general_waste', false, local('foam/polystyrene goes in the garbage, not recycling.'));
-    }
-    return check(null, 'Foam/polystyrene is not curbside recycling in the sourced guides.');
-  }
-
-  // Non-container glass and ceramics: only bottles/jars recycle.
-  if (has(/\bbroken glass\b/)) {
-    if (jurisdiction === 'portland') {
-      return make('general_waste', false, local('bag broken glass and put it in the garbage; no broken glass in the glass-only bin.'));
-    }
-    return check(false, 'Broken glass must not go in recycling.');
-  }
-  if (has(/\bdrinking glass\b|\bdrink glasses\b|\bwindow glass\b|\bceramics?\b|\bbroken dish(es)?\b|\bceramic mugs?\b/)
-    || matHas(/ceramic/)) {
-    if (jurisdiction === 'seattle' && has(/\bbroken dish(es)?\b/)) {
-      return make('general_waste', false, local('broken dishes go in the garbage.'));
-    }
-    return check(false, local('only glass bottles and jars are accepted — drinking/window glass and ceramics must not go in recycling.'));
-  }
-
-  // Loose caps/lids: size and jurisdiction decide. A cap screwed
-  // or kept on its bottle is part of the bottle, handled below.
-  if (has(/\b(caps?|lids?)\b/) && !has(/\b(cap|lid) (removed|kept|screwed)\b|\bcap on\b|\bto-go\b|\bno (lid|cap)s?\b/)) {
-    const bigLid = has(/\b3 inches or (larger|wider|bigger)\b|\b3-inch or (larger|wider|bigger)\b/);
-    const smallLid = has(/\bunder 3 inches\b|\bless than 3 inches\b/);
-    if (bigLid && (jurisdiction === 'bellevue' || jurisdiction === 'king-county')) {
-      return make('recycle', true, local('loose lids 3 inches or wider are accepted in recycling.'));
-    }
-    if (jurisdiction === 'seattle' && has(/\bcaps?\b/)) {
-      return make('general_waste', false, local('loose bottle caps go in the garbage; items must be bigger than 3 inches.'));
-    }
-    if (smallLid || bigLid) {
-      return check(false, local('loose caps/lids of this size are not confirmed curbside recycling here.'));
-    }
-    return check(null, 'Loose caps and small lids fall through sorting equipment; keep caps on bottles only where your program allows it.');
-  }
-
-  // Sourced general-waste item forms (Portland/King County
-  // guides); elsewhere they are still never recycling.
-  const generalForm = has(
-    /\bto-go (containers?|cups?)\b|\bplastic cutlery\b|\bcutlery\b|\bgarden hoses?\b|\bhoses?\b|\bdiapers?\b|\bpet waste\b|\bproduce stickers?\b|\bfrozen food box(es)?\b/,
-  );
-  if (generalForm) {
-    const sourced = (jurisdiction === 'portland'
-      && has(/\bto-go\b|\bcutlery\b|\bhoses?\b|\bfrozen food box/))
-      || (jurisdiction === 'king-county' && has(/\bdiapers?\b|\bpet waste\b|\bproduce stickers?\b/));
-    if (sourced) {
-      return make('general_waste', false, local('this item goes in the garbage, not recycling or compost.'));
-    }
-    return check(false, 'This item form is not curbside recycling in the sourced guides.');
-  }
-
-  if (!physical) {
-    return make('unknown', null, 'Material unknown, so no disposal route can be given yet.');
-  }
-  if (mat === 'trash') {
-    return make('general_waste', false, 'General waste — not recycling or compost.');
-  }
-
-  // Contaminated non-fibrous: Seattle routes dirty food
-  // containers to garbage; Bellevue requires clean/empty/dry;
-  // elsewhere rinsing may restore recycling, so check-local.
-  if (condition === 'contaminated') {
-    if (jurisdiction === 'seattle' && has(/\bdirty\b|\bfood\b/)) {
-      return make('general_waste', false, local('dirty food containers go in the garbage.'));
-    }
-    if (jurisdiction === 'bellevue') {
-      return check(false, local('all materials must be clean, empty and dry — not recyclable as presented; empty and rinse first.'));
-    }
-    return check(null, 'Empty and rinse it if you can; contaminated items must not go in recycling as presented.');
-  }
-  if (condition === 'mixed_materials' || matHas(/mixed plastic|mixed materials/)) {
-    return check(false, 'Mixed materials are usually not curbside recyclable as one item; separate what comes apart easily and check each part.');
-  }
-  // Uncertain condition: never recycle.
-  if (condition !== 'clean') {
-    return check(null, 'Condition is uncertain, so this cannot be confirmed recyclable. Empty, clean and dry it first.');
-  }
-
-  // Clean, positively identified forms only. Each form lists
-  // the jurisdictions whose guide accepts it; with no
-  // jurisdiction known, only forms accepted in every sourced
-  // guide covering them recycle, with the check-local caveat.
-  const recycle = (note: string) => make('recycle', true,
-    source ? `${local(note)}` : `${note} ${VARIES}`);
-  const unsupported = (note: string) => check(null, note);
-
-  // Poly-coated cartons and paper cups: Bellevue/Portland only;
-  // Seattle's guide is silent on lined cartons.
-  const carton = matHas(/tetra|poly-coated|lined carton/) || packaging === 'carton'
-    || has(/\b(coffee cups?|milk cartons?|juice cartons?|soup cartons?|food\/beverage cartons?|beverage cartons?|paper cartons?)\b/);
-  if (carton) {
-    if (jurisdiction === 'bellevue') {
-      return recycle('empty paper cups and poly-coated cartons/boxes are accepted in recycling.');
-    }
-    if (jurisdiction === 'portland' && has(/\bcartons?\b/) && !has(/\bcups?\b/)) {
-      return recycle('food and beverage cartons go in the recycling cart, caps removed, empty and dry.');
-    }
-    if (jurisdiction === 'portland') {
-      return check(false, local('to-go cups are garbage; only food/beverage cartons go in the recycling cart.'));
-    }
-    return unsupported('Carton/cup acceptance varies and is not confirmed for this place; recycle only if your program lists this exact item.');
-  }
-
-  const bottleOrJar = has(/\bbottles?\b|\bjars?\b/) || packaging === 'bottle' || packaging === 'jar';
-  if (matHas(/glass/) && bottleOrJar) {
-    if (jurisdiction === 'portland') {
-      return recycle('glass bottles and jars go in the glass-only bin, empty and dry, with no lids or caps.');
-    }
-    if (jurisdiction === 'bellevue' || jurisdiction === 'king-county') {
-      return recycle('glass bottles and jars are accepted in recycling, rinsed/empty with caps and lids removed.');
-    }
-    return recycle('Clean glass bottles and jars are commonly recyclable.');
-  }
-
-  const plastic = matHas(/plastic|pet|hdpe|ldpe|polypropylene/);
-  if (plastic && (has(/\bbottles?\b|\bjugs?\b|\btubs?\b/) || packaging === 'bottle')) {
-    const tubOrJugOnly = !has(/\bbottles?\b/) && packaging !== 'bottle';
-    if (jurisdiction === 'king-county' && tubOrJugOnly) {
-      return unsupported('The King County guide here confirms plastic bottles; tubs/jugs are not confirmed — check your hauler.');
-    }
-    return recycle(source
-      ? 'plastic bottles, jugs and tubs are accepted in recycling, empty, clean and dry.'
-      : 'Clean plastic bottles, jugs and tubs are commonly recyclable.');
-  }
-  if (plastic && has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b|\bbuckets?\b/)) {
-    if (jurisdiction === 'bellevue'
-      && has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b/)) {
-      return recycle('plastic cups, tubs, clamshells, plant pots and rigid plastic under 2 ft are accepted, empty and rinsed.');
-    }
-    if (jurisdiction === 'portland' && has(/\bplant pots?\b|\bbuckets?\b|\btubs?\b/)) {
-      return recycle('plastic tubs, buckets and rigid plant pots 2x2 inches or larger go in the recycling cart, empty and dry.');
-    }
-    return unsupported('This rigid-plastic form is not confirmed curbside recycling for this place.');
-  }
-  if (plastic && (has(/\bcontainers?\b/) || packaging === 'container')) {
-    if (jurisdiction === 'seattle' || jurisdiction === 'bellevue') {
-      return recycle('plastic containers are accepted in recycling, empty, clean and dry.');
-    }
-    return unsupported('A generic plastic container is not confirmed curbside recycling here; tubs, bottles and jugs are the accepted forms in the sourced guides.');
-  }
-
-  if (has(/\bscrap metal\b/) || matHas(/scrap metal/)) {
-    if (jurisdiction === 'bellevue' || jurisdiction === 'portland') {
-      return recycle('clean scrap metal within the size limit is accepted in recycling.');
-    }
-    return unsupported('Scrap metal usually needs a scrap-metal facility or local program confirmation.');
-  }
-  if (has(/\bpaint cans?\b/)) {
-    if (jurisdiction === 'portland') {
-      return recycle('metal paint cans go in the recycling cart, empty and dry.');
-    }
-    return check(null, 'Paint cans are not confirmed curbside recycling here; check household hazardous waste guidance if any paint remains.');
-  }
-  const metalCan = (matHas(/alumin|steel|tin|metal/) && (has(/\bcans?\b/) || packaging === 'can'))
-    || has(/\b(aluminum|aluminium|steel|tin|metal) (food |beverage )?cans?\b/);
-  if (metalCan) {
-    if (jurisdiction === 'king-county') {
-      return unsupported('Metal cans are not confirmed in the King County guide excerpt used here — check your hauler.');
-    }
-    return recycle(source
-      ? 'metal food and beverage cans are accepted in recycling, empty, clean and dry.'
-      : 'Clean metal cans are commonly recyclable.');
-  }
-  if (matHas(/alumin/) && has(/\bfoil\b|\btrays?\b|\bpie tins?\b|\bfood containers?\b/)) {
-    if (jurisdiction === 'seattle' || jurisdiction === 'bellevue') {
-      return recycle('clean aluminum foil, trays and food containers are accepted in recycling.');
-    }
-    return unsupported('Aluminum foil/trays are not confirmed curbside recycling for this place.');
-  }
-
-  const cardboardForm = has(/\bcardboard\b|\bcorrugated\b|\bpaperboard\b/)
-    || (matHas(/cardboard/) && (packaging === 'box' || has(/\bbox(es)?\b/)));
-  if (cardboardForm && matHas(/cardboard|paper/)) {
-    return recycle(source
-      ? 'flattened clean cardboard is accepted in recycling.'
-      : 'Clean flattened cardboard is commonly recyclable.');
-  }
-  const paperForm = has(/\bnewspapers?\b|\bmagazines?\b|\boffice paper\b|\bcolored paper\b|\bcatalogues?\b|\bcatalogs?\b|\bmail\b|\bphone books?\b|\bnewsprint\b|\bpaperboard\b/);
-  if (paperForm && matHas(/paper|cardboard/)) {
-    if (jurisdiction === 'king-county') {
-      return unsupported('Paper forms are not confirmed in the King County guide excerpt used here — check your hauler.');
-    }
-    return recycle(source
-      ? 'clean dry paper of this form is accepted in recycling.'
-      : 'Clean dry newspaper, magazines, mail and office paper are commonly recyclable.');
-  }
-
-  // Clean but unsupported/uncertain item form: fail safe.
-  return unsupported(
-    `Clean ${physical} alone does not confirm curbside acceptance — the item form matters.`);
+  // Unreachable: the last registry rule always decides.
+  throw new Error('disposal rule registry exhausted without a decision');
 }
 
-/** Recycling CO2 potential only counts when recycling is plausible. */
+/**
+ * Whether the material recycling CO2e potential may count as a
+ * saving for this item here. The potential figure is a
+ * material-based hypothetical (stable across places); it only
+ * counts when the route here is recycling and the item is
+ * actually recycled. Compost/general/retail/specialist routes
+ * make it hypothetical-only, not a saving and not "unavailable
+ * because no factor exists".
+ */
+export function recyclingBenefitStatus(
+  a: DisposalAssessment | null | undefined,
+): 'countable_if_recycled' | 'hypothetical_only' | 'not_applicable' {
+  if (!a) return 'not_applicable';
+  if (a.disposal_recommendation === 'recycle' && a.recyclable === true) {
+    return 'countable_if_recycled';
+  }
+  if (a.material_recyclability === 'commonly_recyclable'
+    || a.material_recyclability === 'limited_recyclability') {
+    return 'hypothetical_only';
+  }
+  return 'not_applicable';
+}
+
+/** Recycling CO2 potential only counts when recycling is the route here. */
 export function recyclingPotentialEligible(a: DisposalAssessment | null | undefined): boolean {
-  return !a || a.recyclable !== false;
+  return recyclingBenefitStatus(a) === 'countable_if_recycled';
 }
+
 export function disposalLabel(r: DisposalRecommendation): string {
-  return { recycle: 'Recycling (check local list)', compost_or_general_waste: 'Compost where accepted, otherwise general waste', specialist_collection: 'Specialist collection', general_waste: 'General waste', check_local_rules: 'Check local rules', unknown: 'Unknown' }[r];
+  return DISPOSAL_ROUTE_TAXONOMY[r].label;
 }
+
+export function materialRecyclabilityLabel(m: MaterialRecyclability): string {
+  return {
+    commonly_recyclable: 'Recyclable material in principle',
+    limited_recyclability: 'Limited recyclability — form and program decide',
+    compostable: 'Compostable material, not recyclable',
+    specialist_only: 'Specialist-only material, not curbside recyclable',
+    not_recyclable: 'Not a recyclable material',
+    unknown: 'Material recyclability unknown',
+  }[m];
+}
+
+export function localEligibilityLabel(a: DisposalAssessment): string {
+  const place = a.jurisdiction ? JURISDICTION_SOURCE[a.jurisdiction].label : null;
+  switch (a.local_eligibility) {
+    case 'accepted_curbside':
+      return `Accepted in ${place} curbside recycling as presented${a.preparation_required.length ? ' after the preparation below' : ''}`;
+    case 'not_accepted_curbside':
+      return place
+        ? `Not accepted in ${place} curbside recycling as presented`
+        : 'Not accepted in curbside recycling as presented';
+    case 'unconfirmed':
+      return place
+        ? `Not confirmed for ${place} curbside recycling — check the local list`
+        : 'Local acceptance not confirmed — add your city/ZIP or check your city list';
+    default:
+      return 'Local eligibility unknown';
+  }
+}
+
 export function parseMaterialConditionValue(v: unknown): MaterialCondition | null {
   return v === 'clean' || v === 'contaminated' || v === 'mixed_materials' || v === 'unknown' ? v : null;
 }

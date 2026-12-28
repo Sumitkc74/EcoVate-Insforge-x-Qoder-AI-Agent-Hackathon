@@ -31,6 +31,7 @@ import {
   BACKUP_PAGE_SIZE,
   fetchAllRowsVerified,
 } from '@/lib/backup/paginated-export';
+import { backupChecksums } from '@/lib/backup/checksums';
 
 export const runtime = 'edge';
 
@@ -59,6 +60,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    // Sequential per-table export, NOT one transaction: the
+    // window below makes the cross-table seam visible instead
+    // of implying a point-in-time snapshot (checksums.ts).
+    const exportStartedAt = new Date().toISOString();
     const tables: Record<string, unknown[]> = {};
     for (const { name: table, orderBy } of TABLES) {
       const exported = await fetchAllRowsVerified<Record<string, unknown>>(
@@ -87,9 +92,14 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const date = new Date().toISOString().slice(0, 10);
+    const exportedAt = new Date().toISOString();
+    const date = exportedAt.slice(0, 10);
     const body = {
-      exported_at: new Date().toISOString(),
+      exported_at: exportedAt,
+      export_window: { started_at: exportStartedAt, finished_at: exportedAt },
+      // Per-table + overall SHA-256 over canonical JSON; the
+      // offline validator recomputes and refuses a mismatch.
+      checksums: await backupChecksums(tables),
       counts: Object.fromEntries(
         Object.entries(tables).map(([name, rows]) => [name, rows.length]),
       ),

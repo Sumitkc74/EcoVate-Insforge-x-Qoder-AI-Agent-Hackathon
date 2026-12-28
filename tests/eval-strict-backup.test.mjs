@@ -203,11 +203,12 @@ const pageOf = (rows, total) => async (from, to) => ({
 const { validateBackup } = await import('../scripts/backup-restore-test.mjs');
 const baseBackup = {
   exported_at: '2026-12-27T00:00:00.000Z',
-  counts: { users: 1, scans: 0, user_actions: 0, usage_attempts: 0,
+  counts: { users: 1, scans: 1, user_actions: 0, usage_attempts: 0,
     project_checklists: 1, user_supplies: 1, diy_idea_cache: 2 },
   pagination: { page_size: 500, counts_verified: true },
   tables: {
-    users: [{ id: 'u1' }], scans: [], user_actions: [], usage_attempts: [],
+    users: [{ id: 'u1' }], scans: [{ id: 's1', user_id: 'u1' }],
+    user_actions: [], usage_attempts: [],
     project_checklists: [{ user_id: 'u1', scan_id: 's1', project_title: 'P' }],
     user_supplies: [{ user_id: 'u1', supplies: [] }],
     diy_idea_cache: [{ cache_key: 'k1' }, { cache_key: 'k2' }],

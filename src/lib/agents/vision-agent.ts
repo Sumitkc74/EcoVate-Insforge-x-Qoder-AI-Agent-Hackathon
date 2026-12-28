@@ -16,6 +16,11 @@ export interface VisionResult {
   packaging_type: string;
   confidence: number;
   condition?: import('../vision/material-prompt').MaterialCondition | null;
+  primary_material?: string | null;
+  secondary_materials?: string[];
+  item?: string | null;
+  construction?: import('../vision/material-prompt').Construction;
+  separability?: import('../vision/material-prompt').Separability;
 }
 
 export async function runVisionAgent(imageBase64: string, deadlineMs?: number): Promise<{ result: VisionResult | null; error: Error | null }> {
