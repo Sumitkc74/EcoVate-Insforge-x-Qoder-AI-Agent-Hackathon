@@ -1089,5 +1089,9 @@ console.log(`\n${passed} passed`);
   const historyPage = readFileSync(new URL('../src/app/history/page.tsx', import.meta.url), 'utf8');
   check('producers put no scan data in results URL',
     !diyContinue.includes('data: JSON.stringify') && !historyPage.includes('data: JSON.stringify'));
+  check('DIY Try again keeps tab=diy and cannot double-fire',
+    resultsPage.includes("params.set('tab', 'diy')")
+    && resultsPage.includes('ideasLoadInFlightRef')
+    && resultsPage.includes("{ scroll: false }"));
   console.log(`\n${passed} passed total`);
 }

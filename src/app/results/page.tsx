@@ -81,7 +81,7 @@ function ResultsContent() {
     const params = new URLSearchParams(searchParams.toString());
     if (isSavedScanId(params.get('scanId'))) params.delete('data');
     mutate(params);
-    router.replace(`/results?${params.toString()}`);
+    router.replace(`/results?${params.toString()}`, { scroll: false });
   };
   const updateActiveTab = (tab: 'details' | 'impact' | 'diy' | 'recycle') => {
     setActiveTab(tab);
@@ -544,9 +544,16 @@ function ResultsContent() {
     setScanData(next);
     // Ideas are stored on the scan row server-side; never put scan
     // data back in the URL (bearer data). Strip any legacy param.
+    // Keep tab=diy explicit: this request can finish from a closure
+    // created before the tab navigation landed, and replacing with
+    // those older params dropped the tab and bounced the page back
+    // to Details. Skip the navigation entirely when nothing changes.
     const params = new URLSearchParams(searchParams.toString());
     params.delete('data');
-    router.replace(`/results?${params.toString()}`);
+    params.set('tab', 'diy');
+    if (params.toString() !== searchParams.toString()) {
+      router.replace(`/results?${params.toString()}`, { scroll: false });
+    }
   };
   const runRefresh = async (setLoading: (loading: boolean) => void) => {
     if (!scanId || scanId.startsWith('temp_')) return;
@@ -584,8 +591,10 @@ function ResultsContent() {
   // without it a re-render (or StrictMode's double effect in dev)
   // would fire the generation twice.
   const ideasLoadAttemptedRef = useRef(false);
+  const ideasLoadInFlightRef = useRef(false);
   const loadIdeas = async () => {
-    if (!scanId || scanId.startsWith('temp_')) return;
+    if (!scanId || scanId.startsWith('temp_') || ideasLoadInFlightRef.current) return;
+    ideasLoadInFlightRef.current = true;
     setIsLoadingIdeas(true);
     setLoadIdeasError(null);
     try {
@@ -599,6 +608,7 @@ function ResultsContent() {
     } catch (e) {
       setLoadIdeasError((e as Error).message);
     } finally {
+      ideasLoadInFlightRef.current = false;
       setIsLoadingIdeas(false);
     }
   };
