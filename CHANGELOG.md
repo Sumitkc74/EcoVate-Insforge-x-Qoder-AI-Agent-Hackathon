@@ -5,6 +5,19 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-27 DR staging auth relink proven (docs record,
+  local): staging Google provider enabled (staging callback
+  added to the Google client) and staging Auth Site
+  URL/redirect URLs fixed from the localhost default to the
+  staging Vercel app. Owner signed in with Google on staging
+  (new empty auth identity, as expected), ran a guarded
+  3-section verified-email relink SQL, and the staging app
+  then showed 35 points, 3 scans, 3 projects (2 approved),
+  leaderboard 35. Photo files still not restored to the
+  staging bucket; guest-history prompt left untouched; other
+  users' relink and signed-in isolation unproven. Relink SQL
+  file deleted after the run (`docs/disaster-recovery.md`).
+
 - 2026-12-27 DR staging replace-restore (docs record, local):
   read-back proved staging still held demo rows (users 7,
   scans 14, `auth.users` 0) because the 2026-12-26 restore
@@ -13,8 +26,9 @@ Dates are when the change landed on `main`.
   8-chunk replace-restore of a fresh production backup
   (users 4, scans 13, user_actions 22, usage_attempts 7,
   diy_idea_cache 6) into staging; verify leaderboard
-  64/35/35 matching production. Auth relink/sign-in, photo
-  files, and app-level history still unproven
+  64/35/35 matching production. Auth relink/sign-in and
+  app-level history were proven later the same day (entry
+  above); photo files still unproven
   (`docs/disaster-recovery.md`). Restore SQL files deleted
   after the run.
 

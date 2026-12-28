@@ -182,9 +182,18 @@ fresh production backup (exported 2026-12-28T01:31:35Z;
 users 4, scans 13, user_actions 22, usage_attempts 7,
 diy_idea_cache 6) into staging, wiping the demo rows; the
 verify chunk recomputed the leaderboard from `user_actions`
-as 64/35/35, matching production. Auth relink/sign-in, photo
-files in the staging bucket, app-level history, and a
-saved-scan live check remain unproven — see
+as 64/35/35, matching production. Update 2026-12-27 later:
+staging Google provider enabled, staging callback added to
+the Google client, and staging Auth Site URL/redirect URLs
+fixed from the localhost default to the staging Vercel app;
+the owner signed in with Google (new empty auth identity, as
+expected), ran a guarded 3-section verified-email relink SQL
+(preflight/relink/post-verify), and the staging app then
+showed 35 points, 3 scans, 3 projects (2 approved),
+leaderboard 35. Photo files in the staging bucket, other
+users' relink, guest-history migration (prompt left
+untouched), signed-in isolation, and a saved-scan photo-open
+live check remain unproven — see
 `docs/disaster-recovery.md`. Update 2026-12-27: alert
 delivery re-proven after the owner's 2026-12-26 Resend key
 rotation — one token-gated `POST /api/alerts/test` returned

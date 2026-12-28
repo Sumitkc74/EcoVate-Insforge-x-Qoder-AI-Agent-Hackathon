@@ -41,12 +41,43 @@ during an incident.
   confirmed by the owner. The restore SQL files (they contained
   real email addresses) were deleted after the run. This proves
   the backup rows restore into a separate Supabase project with
-  scores intact. It does **not** prove auth recovery
-  (`auth.users` in staging is still 0; no Google sign-in or
-  relink has been done against the restored rows), photo
-  restore (storage keys only; no files uploaded to the staging
-  bucket), or app-level history/points (staging app is behind
-  Vercel SSO on an old branch).
+  scores intact. At that point it did **not** yet prove auth
+  recovery, photo restore, or app-level history/points; the
+  auth/app parts were proven later the same day (next entry),
+  photo files remain unproven.
+- **2026-12-27 (live staging auth relink + sign-in, owner-run):**
+  the Google provider was enabled in staging Supabase (same
+  Google client as production, staging Supabase callback added
+  to that client's authorized redirect URIs), and staging Auth
+  URL configuration was fixed from the default
+  `http://localhost:3000` Site URL with no redirect URLs —
+  which sent Google sign-in to an unreachable localhost page —
+  to the staging Vercel app origin as Site URL plus its
+  wildcard redirect URL. The owner then signed in with Google
+  on the staging app: as expected it created a **new** auth
+  identity, so the dashboard/history were empty (0 points,
+  0 scans, 0 projects) while the leaderboard still showed the
+  restored row at 35. The owner ran a guarded 3-section relink
+  SQL (preflight / atomic relink / post-verify; verified-email
+  match, exactly-one guards, empty-new-profile guard, aborts
+  with zero changes on any mismatch, self-aborts as
+  already-relinked on a second run or in production): child
+  rows in `scans`, `user_actions`, `usage_attempts`,
+  `project_checklists`, and `user_supplies` moved to the new
+  auth id and the old restored profile row was deleted.
+  Post-verify showed the leaderboard, and the staging app then
+  showed the owner signed in with **35 points, 3 scans, and
+  3 projects (2 approved)** on dashboard/history, leaderboard
+  35. The relink SQL file was deleted after the run. This
+  proves owner auth recovery end to end on staging: fresh
+  Google sign-in plus verified-email relink restores the
+  owner's points/history in the app. It does **not** prove
+  photo-file restore (no files uploaded to the staging
+  bucket; storage keys only), relink for the other restored
+  users (only the owner signed in), or signed-in isolation
+  against the restored data. The guest-history migration
+  prompt shown at sign-in was left untouched, so guest-row
+  migration remains unproven in this rehearsal.
 - **2026-12-27 (synthetic, offline):**
   `node scripts/restore-rehearsal-synthetic.mjs` walks the
   whole chain in memory on invented rows — checksummed backup
@@ -56,11 +87,12 @@ during an incident.
   application and re-validation. This proves the offline
   logic composes; it is not a live restore.
 - Not proven: a full scratch-project restore with photos
-  uploaded and opened through the app, any auth-identity
-  relink (below), and signed-in isolation against the restored
-  staging data. Until those run, backups are "decrypt-tested,
-  validated, and row-restore-proven into staging", not fully
-  "restore-proven".
+  uploaded and opened through the app, relink/sign-in for the
+  other restored users, guest-history migration, and
+  signed-in isolation against the restored staging data.
+  Until those run, backups are "decrypt-tested, validated,
+  row-restore-proven into staging, with owner auth
+  relink/sign-in proven", not fully "restore-proven".
 
 ## What a backup contains — and what it does not
 

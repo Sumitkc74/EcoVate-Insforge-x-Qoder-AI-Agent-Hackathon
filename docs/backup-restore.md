@@ -15,10 +15,16 @@ users 7, scans 14, demo names, `auth.users` 0); on
 production backup into staging (users 4, scans 13,
 user_actions 22, usage_attempts 7, diy_idea_cache 6) and the
 verify chunk recomputed the leaderboard as 64/35/35, matching
-production. A fresh photos backup from 2026-12-26 was
-decrypt-verified by the owner. A full scratch-project restore with photos opened
-through the app, and any auth-identity relink, are still
-unproven — see `docs/disaster-recovery.md` for the recorded
+production. Later the same day the owner enabled Google
+sign-in on staging, fixed its Auth Site URL/redirect URLs
+(was the localhost default), signed in (new empty auth
+identity, as expected), and ran a guarded verified-email
+relink SQL; the staging app then showed the owner's restored
+35 points, 3 scans, and 3 projects (2 approved). A fresh
+photos backup from 2026-12-26 was
+decrypt-verified by the owner. A full scratch-project restore
+with photos opened through the app is still unproven — see
+`docs/disaster-recovery.md` for the recorded
 state, the identity strategy, and the scratch rehearsal plan.
 This document is the procedure, not proof it has happened.
 
@@ -253,9 +259,13 @@ Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
   (above, with the identity rehearsal in
   `docs/disaster-recovery.md`). The 2026-12-27 staging
   replace-restore proves the rows land in a separate project
-  with scores intact (leaderboard 64/35/35); it does not close
-  the scratch proof: no auth relink/sign-in, no photo files
-  restored, signed-in isolation unverified. Until the scratch
+  with scores intact (leaderboard 64/35/35), and the same-day
+  owner Google sign-in + guarded relink proves auth recovery
+  for the owner (app showed 35 points, 3 scans, 3 projects);
+  it does not close the scratch proof: no photo files
+  restored/opened, other users' relink and signed-in
+  isolation unverified. Until the scratch
   run is done and recorded, describe backups as
-  "decrypt-tested, validated, and row-restore-proven into
-  staging", not fully "restore-proven".
+  "decrypt-tested, validated, row-restore-proven into
+  staging, with owner auth relink/sign-in proven", not fully
+  "restore-proven".
