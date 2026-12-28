@@ -76,9 +76,11 @@ const KNOWN_MATERIALS = [
   'cardboard',
   'mixed plastic',
   'bioplastic',
-  // Physical residual materials (film, foam, textile…): named
-  // as what they are; the disposal engine routes them. There
-  // is no "trash" material — [] means material unknown.
+  // Restored prior prompt: a clearly non-recyclable item is
+  // a positive "trash" read; [] means material unknown.
+  // Physical residual materials (film, foam, textile…) stay
+  // recognised for replies that name them.
+  'trash',
   ...EXTRA_PHYSICAL_MATERIALS,
 ] as const;
 

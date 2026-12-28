@@ -29,12 +29,11 @@
  * separability, packaging_type, condition, prompt_version,
  * uncertain, latency_ms, daily_cap: { limit, used }, plus the
  * disposal engine's fields }.
- * The model reports the physical observation only; material/
- * materials is the benchmark vocabulary derived from it by
- * benchmarkMaterialForObservation (inseparable composite /
- * film / foam / soiled fibre -> "trash", the TrashNet gold
- * class) — the mapping is explicit in code, the model is
- * never asked to answer "trash". material is null and
+ * Prompt reverted 2026-12-28 to prior disposal-guidance
+ * wording (physical-observation-v1 regressed paired-96);
+ * material/materials is the benchmark vocabulary via
+ * benchmarkMaterialForObservation — a model "trash" answer
+ * is a positive residual read. material is null and
  * uncertain true when the primary material is "unknown";
  * materials is then [] — an abstention, scored separately,
  * never as trash.

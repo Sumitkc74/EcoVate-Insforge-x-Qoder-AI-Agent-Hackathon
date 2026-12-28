@@ -69,8 +69,12 @@ verdict. External sets (Garbage v2 indoor exact 0.767,
 RealWaste exact 0.833) and the disposal photo e2e online
 proxy (route exact 0.640, false-recyclable 0) are reported
 in `eval/RESULTS.md` and are not gate verdicts either. The
-current `physical-observation-v1` prompt is not yet measured,
-so no gate verdict exists for the shipped prompt; a release
+`physical-observation-v1` prompt measured only on the
+tuning-adjacent paired 96 (exact 0.844, 2026-12-28) and was
+reverted the same day to the prior prompt
+(`disposal-guidance-v1-revert`, paired-96 exact 0.927 as
+the disposal-guidance prompt); no full gate verdict exists
+for the shipped prompt either way; a release
 certificate (`eval/check-thresholds.mjs --release-cert`)
 requires recomputed metrics/hashes from the prediction
 files, a real deployed commit, and a prompt version matching

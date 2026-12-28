@@ -9,15 +9,11 @@ import {
 /**
  * One response schema for every provider (Gemini and Groq).
  *
- * The model contributes the physical observation only
- * (primary/secondary materials, item, construction, condition,
- * separability); disposal fields come from the disposal
- * engine, fed the item description and construction so an
- * inseparable composite or a film wrapper routes by what it
- * physically is. `material` stays as the primary physical
- * material for existing consumers (the scan form) — it is
- * never "trash": a laminated pouch answers paper + plastic
- * film, inseparable, and the engine routes it.
+ * Disposal fields come from the disposal engine, fed the
+ * item description and construction when present. Prompt
+ * reverted 2026-12-28 to prior disposal-guidance wording,
+ * so `material` may be "trash" (positive residual read);
+ * the engine routes it to general waste.
  */
 export function materialGuessResponse(input: {
   material: string | null; packaging: string | null;

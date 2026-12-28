@@ -775,30 +775,28 @@ console.log(`\n${passed} passed`);
       && out.by_provider.gemini.missing === 1);
   }
 
-  // Vision prompt (physical-observation-v1): the model reports
-  // physical facts only — no "trash"/"recyclable" answer;
-  // disposal is the engine's, benchmark trash is an explicit
-  // code mapping. Unknown primary is an abstention.
+  // Vision prompt reverted 2026-12-28 to prior disposal-
+  // guidance prompt (physical-observation-v1 regressed
+  // paired-96 0.844 vs 0.927, p=0.039); observation parser
+  // kept, unknown is an abstention, trash a positive read.
   {
     const { buildMaterialGuessPrompt, buildPackagingVisionPrompt, parseMaterialCondition } =
       await import('../src/lib/vision/material-prompt.ts');
     const guess = buildMaterialGuessPrompt(
       ['glass', 'PET plastic', 'trash'], ['bottle', 'wrapper'],
     );
-    check('guess prompt physical fields, no trash choice',
-      guess.includes('primary_material')
-      && guess.includes('secondary_materials')
-      && guess.includes('construction')
-      && guess.includes('separability')
-      && !guess.includes('PET plastic, trash')
-      && guess.includes('metallised film'));
+    check('guess prompt prior schema, trash choice restored',
+      guess.includes('"material"')
+      && guess.includes('"recyclable"')
+      && guess.includes('PET plastic, trash')
+      && guess.includes('Unknown is not trash'));
     check('guess prompt covers contaminated and mixed items',
       guess.includes('"contaminated"') && guess.includes('"mixed_materials"')
       && guess.includes('grease-soaked') && guess.includes('metallised'));
     const full = buildPackagingVisionPrompt();
-    check('full vision prompt physical schema, never ["trash"]',
-      full.includes('primary_material')
-      && !full.includes('["trash"]')
+    check('full vision prompt prior schema, ["trash"] read',
+      full.includes('detected_materials')
+      && full.includes('["trash"]')
       && full.includes('"condition"'));
     check('condition parser validates vocabulary',
       parseMaterialCondition('mixed materials') === 'mixed_materials'

@@ -88,7 +88,7 @@ const RECYCLABILITY_HEURISTIC: Record<string, number> = {
   'tetra pak': 60,
   // Clearly non-recyclable residual waste: a determined 0,
   // unlike an unknown material, which scores null. Physical
-  // residual materials (prompt physical-observation-v1) score
+  // residual materials score
   // the same curbside 0 the old "trash" label carried.
   trash: 0,
   'plastic film': 0,

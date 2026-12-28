@@ -238,8 +238,8 @@ export async function guessMaterialAndPackagingWithGroq(
     0,
   );
   if (!parsed) return null;
-  // Physical observation only: primary/secondary/item/
-  // construction/condition/separability. An explicit "unknown"
+  // Parsed observation (prior prompt schema). An explicit
+  // "unknown"
   // primary is a valid abstention, not a provider failure:
   // return it as uncertain so callers do not force a guess
   // (or score it as trash) instead. A reply with no usable

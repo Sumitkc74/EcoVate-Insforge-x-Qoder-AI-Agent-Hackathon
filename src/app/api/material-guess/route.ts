@@ -364,7 +364,7 @@ async function handleGuess(
     const objectMatch = raw.match(/\{[\s\S]*\}/);
     if (objectMatch) {
       try {
-        // Physical observation only; disposal is derived by
+        // Parsed observation; disposal is derived by
         // the engine in materialGuessResponse.
         observation = parsePhysicalObservation(
           JSON.parse(objectMatch[0]), MATERIALS, PACKAGING_TYPES);

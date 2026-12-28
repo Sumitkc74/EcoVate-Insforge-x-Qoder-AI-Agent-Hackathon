@@ -184,8 +184,10 @@ movement to watch. Neither run recorded a prompt version, so
 the comparison identifies the prompts by file/label only —
 record `--prompt-version` on future runs. The benchmark
 endpoint now returns `prompt_version`
-(`physical-observation-v1` since 2026-12-27, not yet
-measured) and the physical observation fields; prediction
+(`physical-observation-v1` 2026-12-27, paired-96 exact
+0.844 measured 2026-12-28, then reverted same day to
+`disposal-guidance-v1-revert`, the prior prompt wording)
+and the observation fields; prediction
 rows should keep both. `eval/check-thresholds.mjs` recomputes
 metrics and SHA-256s from `provenance.fixturesPath` /
 `predictionsPath` when present, and `--release-cert`

@@ -38,6 +38,7 @@ for every run — never blended into one number:
 | Gemini held-out 300 (fixed prompt) | 2026-12-25 | `gemini-3.5-flash-lite` | 300 | 0.913 (274/300) | 0.942 (274/291) | 0.928 | 291/300 (0.970) | 0 in final file |
 | Gemini disposal-prompt held-out 300 (full re-run, held-out fixtures reused) | 2026-12-26/27 | `gemini-3.5-flash-lite` | 300 | 0.887 (266/300) | 0.917 (266/290) | 0.902 | 290/300 (0.967) | 0 in final file (2 first-attempt 503s, retried) |
 | Gemini disposal-guidance prompt paired sample | 2026-12-27 | `gemini-3.5-flash-lite` | 96 (same ids as disposal sample) | 0.927 (89/96) | 0.947 (89/94) | 0.936 | 94/96 | 0 |
+| Gemini `physical-observation-v1` paired sample | 2026-12-28 | `gemini-3.5-flash-lite` | 96 (same ids as disposal-guidance sample) | 0.844 (81/96) | 0.880 (81/92) | 0.867 | 92/96 | 0 |
 | Gemini Garbage Dataset v2 indoor-filtered 240 (external, not household) | 2026-12-26 | `gemini-3.5-flash-lite` | 240 | 0.767 (184/240) | 0.786 (184/234) | 0.777 | 234/240 (0.975) | 0 |
 | Gemini RealWaste residential-waste 60 (external online, not household) | 2026-12-27 | `gemini-3.5-flash-lite` | 60 | 0.833 (50/60) | 0.877 (50/57) | 0.856 | 57/60 (0.950) | 3 |
 | Groq 300 (**partial, do not quote as final**) | 2026-12-27 | `qwen/qwen3.8-27b` | 142 of 300 recorded (135 non-error rows incl. missing-material) | 0.803 (114/142) | 0.891 (114/128) | 0.845 | 128/142 | 7 |
@@ -81,17 +82,15 @@ window at that run's last call). Restore 40/day (delete
 the env var and redeploy) once benchmark work is done — do not leave 1000
 in place.
 
-**Prompt `physical-observation-v1` (2026-12-27, local, not
-yet measured):** the vision prompt now asks only for physical
-facts (primary/secondary materials, item, construction,
-condition, separability) and never for "trash"/"recyclable";
-disposal is derived by the engine, and the TrashNet "trash"
-class is reached through the explicit
-`benchmarkMaterialForObservation` mapping (inseparable
-composite / film / foam / soiled fibre → trash). Every number
-in this file predates that prompt. Do not quote any of them
-as the current prompt's accuracy; a fresh run recording
-`prompt_version` is required, and release certification
+**Prompt `physical-observation-v1` (2026-12-27; paired-96
+measured 2026-12-28, exact 0.844 — see below) was REVERTED
+2026-12-28** to the prior disposal-guidance prompt wording/
+schema, shipped as `disposal-guidance-v1-revert` (the
+wording that scored paired-96 exact 0.927); review-18
+observation parser/disposal engine kept, a model "trash"
+answer is again a positive residual read. The paired-96 is
+a tuning-adjacent regression check, not a fresh
+generalization claim, and release certification
 (`eval/check-thresholds.mjs --release-cert`) rejects
 artifacts whose prompt version is not the shipped one.
 
@@ -404,6 +403,37 @@ not a fresh generalization claim. Per-class correct /16:
 glass 16, metal 16, paper 16, cardboard 14, plastic 14,
 trash 13. Latency valid-only avg 2249 ms, p50 1481,
 p95 6460.
+
+## Gemini physical-observation-v1 — paired 96, 2026-12-28
+
+Deployed commit `2ad78c7` (live `/api/version` verified),
+prompt_version `physical-observation-v1` on all 96 rows,
+model `gemini-3.5-flash-lite`, paced 7.5s, cap 536/1000 at
+last call, predictions
+`eval/predictions-gemini-physical-paired96.jsonl`
+(gitignored) with run record beside it. Same 96 held-out ids
+(16/class, same order) as the disposal-guidance paired sample
+above. Exact **0.844** [share of all 96 images whose coarse
+material matched the label, uncertain counted as misses]
+(81/96, Wilson 95% CI 0.758–0.903) vs **0.927** (89/96) for
+the previous prompt on identical ids; valid-only **0.880**
+[share correct among concrete material answers] (81/92) vs
+0.947 (89/94); macro F1 **0.867** [unweighted mean of the 6
+per-class precision/recall balances] vs 0.936. Outcomes: 92
+valid (81 correct, 11 incorrect), 4 uncertain, 0
+missing-material, **0 provider failures**. Discordant pairs
+2 new-only correct vs 10 old-only correct, McNemar exact
+p=0.039 — a measurable regression on this paired sample.
+Per-class correct /16: glass 16, cardboard 15, metal 14,
+plastic 13, paper 12, trash 11. Main movements: paper→trash
+4 (mixed/soiled fibre mapping), metal→trash 2, trash→plastic
+3 and trash→unknown 2. The held-out set is tuning-adjacent by
+now, so this is a regression check, not a fresh
+generalization claim; no full-300 run of this prompt exists
+yet. Latency valid-only avg 1419 ms, p50 1304, p95 2215.
+**Decision (owner, 2026-12-28): revert.** Prior prompt
+wording/schema restored verbatim as
+`disposal-guidance-v1-revert`; review-18 code kept.
 
 ## Groq 300 — partial, reconciled 2026-12-27 (provider 503s)
 

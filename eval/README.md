@@ -205,12 +205,13 @@ not household performance. See
 `docs/eval/disposal-photo-protocol.md` and the recorded runs
 in `eval/RESULTS.md`.
 
-Since prompt `physical-observation-v1` (2026-12-27, not yet
-measured) the model reports physical facts only
-(primary/secondary/item/construction/condition/separability);
-the benchmark "trash" class comes from the explicit
-`benchmarkMaterialForObservation` mapping in
-`src/lib/vision/material-prompt.ts`, and disposal routes from
-the engine. Partial scores report completed and all-expected
+Prompt `physical-observation-v1` (2026-12-27; paired-96
+measured 2026-12-28, exact 0.844 vs 0.927 prior prompt,
+McNemar p=0.039 — see `eval/RESULTS.md`) was reverted the
+same day to the prior disposal-guidance prompt
+(`disposal-guidance-v1-revert`): the model again answers
+material (incl. "trash" on positive residual evidence) /
+condition / recyclable, parsed through the kept
+observation parser; disposal routes from the engine. Partial scores report completed and all-expected
 accuracy (missing counted); disposal rows are schema-validated
 (route enum, recyclable boolean/null) before scoring.

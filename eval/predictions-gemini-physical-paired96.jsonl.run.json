@@ -1,0 +1,35 @@
+{
+  "schema": "ecovate-eval-run-record/v1",
+  "run_date": "2026-12-28",
+  "record_generated_at": "2026-12-28T08:28:54.940Z",
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "prompt_version": "physical-observation-v1",
+  "deployed_commit": "2ad78c78a1350b4090c9f747641f6f35dd75425a",
+  "cap": {
+    "limit": 1000,
+    "used": 536
+  },
+  "fixtures": {
+    "path": "eval/fixtures-trashnet-heldout.jsonl",
+    "sha256": "065eff4f05e4ea560648ba114a0bf5d8bb647db3ce63f9d909c9cab90336901d",
+    "bytes": 159098,
+    "rows": 300,
+    "unparseable_rows": 0,
+    "unique_ids": 300,
+    "error_rows": 0
+  },
+  "predictions": {
+    "path": "eval/predictions-gemini-physical-paired96.jsonl",
+    "sha256": "b0d6c5a1d9336d3d79de23afb2491d79692c2ea1c9226aef406e872dff9e9655",
+    "bytes": 46755,
+    "rows": 96,
+    "unparseable_rows": 0,
+    "unique_ids": 96,
+    "error_rows": 0,
+    "provider_model_counts": {
+      "gemini/gemini-3.5-flash-lite": 96
+    }
+  },
+  "note": "Paired 96 subset (16/class, same ids/order as predictions-gemini-prompt2-paired96.jsonl) of the 300 held-out fixtures; tuning-adjacent regression check, not fresh generalization."
+}

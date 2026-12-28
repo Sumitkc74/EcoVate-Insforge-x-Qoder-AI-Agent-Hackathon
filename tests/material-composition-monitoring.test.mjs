@@ -93,26 +93,20 @@ assert.match(read('src/app/results/page.tsx'), /material_breakdown_note/);
 assert.doesNotMatch(read('src/app/results/page.tsx'), /equal weight per material/);
 assert.match(read('src/lib/agents/coordinator-agent.ts'), /material_breakdown_note = researchResult/);
 
-// --- Physical vs disposal separation (review18 item 2) ---
+// --- Prompt revert 2026-12-28; parser/engine separation kept ---
 const { buildMaterialGuessPrompt, buildPackagingVisionPrompt, DISPOSAL_GUIDANCE } =
   await import('../src/lib/vision/material-prompt.ts');
 for (const prompt of [
   buildMaterialGuessPrompt(['glass', 'trash'], ['bottle']),
   buildPackagingVisionPrompt(),
 ]) {
-  assert.ok(prompt.includes(DISPOSAL_GUIDANCE), 'both vision prompts carry the disposal boundary');
-  // Model reports physical facts; disposal is decided separately.
-  assert.match(prompt, /Report only the physical facts/);
-  assert.match(prompt, /never answer "trash", "recyclable"/);
-  assert.match(prompt, /primary_material/);
-  assert.match(prompt, /secondary_materials/);
-  assert.match(prompt, /inseparable_composite/);
-  assert.match(prompt, /separability/);
-  // No trash-for-laminated competing instruction.
-  assert.doesNotMatch(prompt, /laminated[^.]*"trash"/);
-  // Physical look-alikes and contamination stay.
+  assert.ok(prompt.includes(DISPOSAL_GUIDANCE), 'both vision prompts carry disposal guidance');
+  // Prompt reverted 2026-12-28 (physical-observation-v1
+  // regressed paired-96); prior guidance restored verbatim.
+  assert.match(prompt, /never rename the material to match a disposal answer/);
+  assert.match(prompt, /Unknown is not trash/);
   assert.match(prompt, /metallised film is glossy/);
-  assert.match(prompt, /grease-soaked pizza box is still cardboard/);
+  assert.match(prompt, /grease-soaked/);
 }
 
 // --- Monitoring: provider failures + disposal errors ---

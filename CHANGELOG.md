@@ -5,6 +5,15 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-28 prompt eval + revert: deployed
+  `physical-observation-v1` paired-96 exact 0.844 (81/96),
+  valid-only 0.880, macro F1 0.867, 0 provider failures —
+  below the prior prompt's 0.927 on the same ids (McNemar
+  p=0.039). Prompt reverted to prior disposal-guidance
+  wording/schema (`disposal-guidance-v1-revert`); review-18
+  observation parser/disposal engine kept. See
+  `eval/RESULTS.md`.
+
 - 2026-12-27 DR staging auth relink proven (docs record,
   local): staging Google provider enabled (staging callback
   added to the Google client) and staging Auth Site

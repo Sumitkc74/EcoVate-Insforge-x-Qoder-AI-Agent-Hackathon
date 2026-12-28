@@ -47,22 +47,20 @@ const {
 } = await import('../src/lib/vision/material-prompt.ts');
 const guessPrompt = buildMaterialGuessPrompt(
   ['glass', 'PET plastic', 'paper', 'trash'], ['bottle', 'wrapper']);
-check('prompt asks physical fields, not disposal',
-  ['primary_material', 'secondary_materials', 'item', 'construction',
-   'condition', 'separability'].every((f) => guessPrompt.includes(f))
-  && !guessPrompt.includes('"recyclable":'));
-check('prompt offers no trash material choice',
-  !guessPrompt.includes('paper, trash') && guessPrompt.includes('metallised film')
-  && guessPrompt.includes('plastic film'));
-check('no trash-for-laminated instruction; laminated is physical',
-  !/laminated[^.]*"trash"/.test(guessPrompt)
-  && guessPrompt.includes('laminated snack pouch')
-  && guessPrompt.includes('inseparable_composite'));
+// Prompt reverted 2026-12-28: physical-observation-v1
+// regressed paired-96 (0.844 vs 0.927, p=0.039); prior
+// disposal-guidance wording/schema restored verbatim, while
+// observation parser/engine separation below is kept.
+check('reverted prompt: prior schema with trash/unknown split',
+  guessPrompt.includes('"material"')
+  && guessPrompt.includes('"recyclable":')
+  && guessPrompt.includes('paper, trash')
+  && guessPrompt.includes('Unknown is not trash')
+  && MATERIAL_PROMPT_VERSION === 'disposal-guidance-v1-revert');
 const fullPrompt = buildPackagingVisionPrompt();
-check('full prompt same physical schema, never ["trash"]',
-  fullPrompt.includes('primary_material')
-  && fullPrompt.includes('construction')
-  && !fullPrompt.includes('["trash"]'));
+check('full prompt prior schema, ["trash"] positive read',
+  fullPrompt.includes('detected_materials')
+  && fullPrompt.includes('["trash"]'));
 
 const MATERIALS = ['glass', 'PET plastic', 'paper', 'cardboard', 'trash'];
 const PACKAGING = ['bottle', 'wrapper', 'box'];
@@ -104,8 +102,9 @@ check('unknown primary abstains, never trash',
 const legacyTrash = parsePhysicalObservation(
   { material: 'trash', packaging_type: 'wrapper', condition: 'mixed_materials' },
   MATERIALS, PACKAGING);
-check('legacy "trash" answer is not a physical material',
-  legacyTrash.primary_material === null && legacyTrash.uncertain === true);
+check('legacy "trash" answer is a positive residual read',
+  legacyTrash.primary_material === 'trash' && legacyTrash.uncertain === false
+  && benchmarkMaterialForObservation(legacyTrash) === 'trash');
 
 const { materialGuessResponse } =
   await import('../src/lib/material-guess-response.ts');
@@ -307,10 +306,11 @@ check('RESULTS summary carries every completed run',
   ['0.777 (233/300)', '0.913 (274/300)', '0.887 (266/300)',
    '0.927 (89/96)', '0.767 (184/240)', '0.833 (50/60)']
     .every((n) => results.includes(n)));
-check('RESULTS records e2e proxy + new prompt unmeasured',
+check('RESULTS records e2e proxy + prompt regression/revert',
   results.includes('coarse-label proxy')
   && results.includes(MATERIAL_PROMPT_VERSION)
-  && /not\s+yet measured/.test(results));
+  && results.includes('0.844 (81/96)')
+  && /REVERTED/.test(results));
 check('no stale Groq completion claim in RESULTS summary',
   /Groq 300 \(\*\*partial/.test(results));
 

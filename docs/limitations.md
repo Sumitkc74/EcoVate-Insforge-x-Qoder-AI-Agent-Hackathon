@@ -85,9 +85,13 @@ guess from the UI.
   independent or photo accuracy.
   Groq has no completed 300 run (142 recorded / 135 non-error,
   exact 0.803 partial, still in progress 2026-12-27), so no
-  provider comparison is quoted. The current
-  `physical-observation-v1` prompt (2026-12-27) is not yet
-  measured; every number above predates it. Assumed packaging weights are unvalidated
+  provider comparison is quoted. The
+  `physical-observation-v1` prompt (2026-12-27) measured
+  paired-96 exact 0.844 on 2026-12-28, below the prior
+  prompt's 0.927 on the same ids (McNemar p=0.039), and was
+  reverted the same day to that prior prompt
+  (`disposal-guidance-v1-revert`); tuning-adjacent, no
+  full-300 run of either wording at this version. Assumed packaging weights are unvalidated
   (`docs/weights-validation.md`), verification
   false-accept/reject rates are unknown
   (`docs/verify-real-photo-protocol.md`), and no household
