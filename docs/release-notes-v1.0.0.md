@@ -6,7 +6,8 @@
 > owner explicitly approves the bump, tag, and push.
 > Prepared 2026-12-24 as readiness prep; gates updated
 > 2026-12-27 (migrations through 0017 in production,
-> staging restore done 2026-12-26, Garbage v2 indoor run,
+> staging replace-restore done 2026-12-27 (leaderboard
+> 64/35/35 verified; auth relink still unproven), Garbage v2 indoor run,
 > Groq resumed and still in progress, cap still 1000).
 
 ## Measurable release gates
@@ -26,8 +27,8 @@ as an owner decision — this document does not invent one.
 | 4 | Verification error rates measured on real photos | Reporting set collected per `docs/verify-real-photo-protocol.md` (≥50 legit, ≥65 illegit verdict rows across the named scenarios, plus duplicate-check attempts); FAR / legit-not-approved / inconclusive reported with counts, Wilson CIs, scenario mix, provider/model, dataset version; `APPROVAL_CONFIDENCE` confirmed or changed with that evidence recorded | 0 real labelled rows; `eval/verify/` is a 600-case synthetic scaffold that must not be used to pick or justify the threshold | **Not met** — needs staged real attempts with consenting participants |
 | 5 | Environmental claims match evidence | Either assumed weights validated (n ≥ 30 measured items per packaging type, `docs/weights-validation.md`) or every doc/UI surface keeps calling weights assumed and figures estimates with ranges (`docs/environmental-methodology.md` uncertainty budget) | Weights still unvalidated (0 physical weighings — blocked); online-sourced weights check (`docs/weights-online-sourced-check.md`, not measured data) and material-aware weights shipped in `469485d`; methodology, limitations and UI labelling state assumed/estimated | **Met via the labelling route** — re-check at release; do not upgrade wording without the data |
 | 6 | Regional guidance sourced and dated | Every city panel shows publisher, source link and checked date; general guidance labelled not-checked-for-your-city; sources re-checked within 90 days before release (or on guide-edition change) and dates updated | Seattle 2026-12-23, King County + Portland 2026-12-24; labelling audit in `docs/location-guidance-plan.md` (2026-12-25, incl. Portland-Maine matching fix) | **Met now**; the 90-day re-check is due again if release slips past 2027-03-24 |
-| 7 | Staging isolation proven live | Green live staging-isolation run (`tests/cross-account-isolation.mjs` against the staging Supabase project `ppdtwqmpnrvstnksmdkb`) on the release commit, result and date recorded | Staging restore completed 2026-12-26 (counts checked, leaderboard 64/35/35), anonymous RLS 2/2 and guest A/B isolation passed against restored staging data; saved-scan live check still pending and no green run on a release commit | **Not met** (partial evidence; pending items named) |
-| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Staging database restore done 2026-12-26 with counts/leaderboard 64/35/35 checked; fresh photos backup 2026-12-26 decrypt-verified by the owner; saved-scan live check and scratch-project auth relink still pending — review-first relink planner built locally 2026-12-27 (`scripts/auth-relink-plan.mjs`, synthetic tests 28/28), real rehearsal/owner sign-in unproven. Paginated count-verified backup export (all 7 user tables, exact count per page) is built locally 2026-12-27, unpushed/undeployed — it is not live evidence until pushed, deployed, and a fresh backup taken with it | **Not met** (partial evidence; pending items named) |
+| 7 | Staging isolation proven live | Green live staging-isolation run (`tests/cross-account-isolation.mjs` against the staging Supabase project `ppdtwqmpnrvstnksmdkb`) on the release commit, result and date recorded | Anonymous RLS 2/2 and guest A/B isolation passed against staging (2026-12-26, but against demo data — the insert-only restore chunks had left demo rows in place, proven 2026-12-27); staging now holds a verified replace-restore of production rows (2026-12-27, leaderboard 64/35/35), but isolation has not been re-run against it, the saved-scan live check is still pending, and there is no green run on a release commit | **Not met** (partial evidence; pending items named) |
+| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Staging replace-restore of a fresh production backup done by the owner 2026-12-27 (users 4, scans 13, user_actions 22, usage_attempts 7, diy_idea_cache 6; verify chunk leaderboard 64/35/35 matching production; demo rows wiped — the 2026-12-26 insert-only chunks had not removed them); auth relink/sign-in and photo-file restore still unproven; fresh photos backup 2026-12-26 decrypt-verified by the owner; saved-scan live check and scratch-project auth relink still pending — review-first relink planner built locally 2026-12-27 (`scripts/auth-relink-plan.mjs`, synthetic tests 28/28), real rehearsal/owner sign-in unproven. Paginated count-verified backup export (all 7 user tables, exact count per page) is built locally 2026-12-27, unpushed/undeployed — it is not live evidence until pushed, deployed, and a fresh backup taken with it | **Not met** (partial evidence; pending items named) |
 | 9 | CI green on the release commit | Typecheck, tests, build, e2e, lint and CodeQL all green on the exact commit to be tagged; commit hash recorded here | No release commit exists yet | **Not met** (by construction until release) |
 | 10 | Limitations honest at release | `docs/limitations.md` quotes no number beyond gates 1–6 evidence; README/CHANGELOG numbers match `eval/RESULTS.md` corrected figures | Limitations updated through 2026-12-27 (held-out 0.913, disposal-prompt 0.887, Garbage v2 indoor 0.767, disposal route 0.581 → 1.000 oracle-material consistency, Groq 142 recorded / 135 non-error exact 0.803 partial, RealWaste external 60 exact 0.833) | **Met now**; re-check on the release commit |
 | 11 | Owner approval | Owner explicitly approves: bump `package.json` to `1.0.0`, date the CHANGELOG section, tag `v1.0.0`, push (see `docs/release-tagging.md`) | Not requested yet | **Not met** |
@@ -64,11 +65,17 @@ by documentation.
 
 - Migrations through `0017` are run in production (owner ran
   SQL 9); see `docs/migration-verification.md`.
-- Staging restore completed 2026-12-26: counts checked,
-  leaderboard 64/35/35, anonymous RLS 2/2, guest A/B
-  isolation passed; saved-scan live check still pending.
-  Fresh photos backup 2026-12-26 decrypt-verified by the
-  owner.
+- Staging restore corrected and completed 2026-12-27: the
+  2026-12-26 chunks were insert-only and left demo rows in
+  place (read-back: users 7, scans 14, demo names,
+  `auth.users` 0). The owner then ran an 8-chunk
+  replace-restore of a fresh production backup into staging;
+  verify chunk leaderboard 64/35/35, matching production.
+  Anonymous RLS 2/2 and guest A/B isolation passed earlier
+  against staging demo data, not restored data; saved-scan
+  live check, auth relink/sign-in, and photo-file restore
+  still pending. Fresh photos backup 2026-12-26
+  decrypt-verified by the owner.
 - Maintenance workflow uploaded (`f0521e5`) with 5 GitHub
   secrets added by the owner; alert delivery re-proven
   2026-12-27 after the Resend key rotation (one token-gated

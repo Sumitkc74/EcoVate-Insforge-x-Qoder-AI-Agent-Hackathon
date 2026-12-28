@@ -5,6 +5,19 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-27 DR staging replace-restore (docs record, local):
+  read-back proved staging still held demo rows (users 7,
+  scans 14, `auth.users` 0) because the 2026-12-26 restore
+  chunks were insert-only; earlier docs quoting a checked
+  2026-12-26 staging restore were corrected. Owner ran an
+  8-chunk replace-restore of a fresh production backup
+  (users 4, scans 13, user_actions 22, usage_attempts 7,
+  diy_idea_cache 6) into staging; verify leaderboard
+  64/35/35 matching production. Auth relink/sign-in, photo
+  files, and app-level history still unproven
+  (`docs/disaster-recovery.md`). Restore SQL files deleted
+  after the run.
+
 - 2026-12-27 review18 items 1/3/4/5/12/15 (local, unpushed
   at writing): disposal routes split into `recycle` / `compost`
   / `general_waste` / `retail_drop_off` /

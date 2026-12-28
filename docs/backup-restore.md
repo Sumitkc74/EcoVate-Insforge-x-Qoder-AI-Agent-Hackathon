@@ -7,12 +7,16 @@ real restore always lands in a scratch Supabase project first,
 never straight into production.
 
 Honest status: the validation scripts below run offline and
-have been exercised on samples and a real export; the staging
-database restore was completed by the owner on 2026-12-26
-(counts checked, leaderboard 64/35/35; anonymous RLS 2/2 and
-guest A/B isolation passed against the restored data;
-saved-scan live check still pending) and a fresh photos
-backup from 2026-12-26 was decrypt-verified by the owner. A full scratch-project restore with photos opened
+have been exercised on samples and a real export. The
+2026-12-26 staging restore chunks turned out to be insert-only
+and left demo rows in place (proven by a 2026-12-27 read-back:
+users 7, scans 14, demo names, `auth.users` 0); on
+2026-12-27 the owner ran a replace-restore of a fresh
+production backup into staging (users 4, scans 13,
+user_actions 22, usage_attempts 7, diy_idea_cache 6) and the
+verify chunk recomputed the leaderboard as 64/35/35, matching
+production. A fresh photos backup from 2026-12-26 was
+decrypt-verified by the owner. A full scratch-project restore with photos opened
 through the app, and any auth-identity relink, are still
 unproven — see `docs/disaster-recovery.md` for the recorded
 state, the identity strategy, and the scratch rehearsal plan.
@@ -247,8 +251,11 @@ Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
   the record.
 - The open proof is still one full scratch-project restore
   (above, with the identity rehearsal in
-  `docs/disaster-recovery.md`). The 2026-12-26 staging restore
-  does not close it: counts unrecorded, signed-in isolation
-  unverified. Until the scratch run is done and recorded,
-  describe backups as "decrypt-tested and validated", not
-  "restore-proven".
+  `docs/disaster-recovery.md`). The 2026-12-27 staging
+  replace-restore proves the rows land in a separate project
+  with scores intact (leaderboard 64/35/35); it does not close
+  the scratch proof: no auth relink/sign-in, no photo files
+  restored, signed-in isolation unverified. Until the scratch
+  run is done and recorded, describe backups as
+  "decrypt-tested, validated, and row-restore-proven into
+  staging", not fully "restore-proven".

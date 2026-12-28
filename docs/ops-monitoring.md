@@ -168,14 +168,24 @@ decrypt-tested by the owner on Windows (`age -d` succeeded),
 and restore logic ran on a fresh real export (users 4, scans
 13, actions 22; leaderboard recomputed 64/35/35). A true
 restore into an isolated Supabase project was still pending
-at that point. Update 2026-12-26: staging database restore
-completed by the owner with counts checked (leaderboard
-recomputed 64/35/35), anonymous RLS checks 2/2 and guest
-A/B isolation passed against the restored staging data; a
-saved-scan live check is still pending. A fresh photos
-backup from 2026-12-26 was decrypt-verified by the owner.
-Scratch-project restore + auth relink remain unproven —
-see `docs/disaster-recovery.md`. Update 2026-12-27: alert
+at that point. Update 2026-12-26/27 (corrected): the
+2026-12-26 staging restore chunks were insert-only and left
+demo rows in place — a 2026-12-27 read-back showed users 7,
+scans 14, user_actions 24, usage_attempts 9, `auth.users` 0
+with demo names, so no restored-data counts/leaderboard were
+actually checked on 2026-12-26 (anonymous RLS 2/2 and guest
+A/B isolation did pass against staging, but not against
+restored production data). A fresh photos backup from
+2026-12-26 was decrypt-verified by the owner. Update
+2026-12-27 evening: the owner ran a replace-restore of a
+fresh production backup (exported 2026-12-28T01:31:35Z;
+users 4, scans 13, user_actions 22, usage_attempts 7,
+diy_idea_cache 6) into staging, wiping the demo rows; the
+verify chunk recomputed the leaderboard from `user_actions`
+as 64/35/35, matching production. Auth relink/sign-in, photo
+files in the staging bucket, app-level history, and a
+saved-scan live check remain unproven — see
+`docs/disaster-recovery.md`. Update 2026-12-27: alert
 delivery re-proven after the owner's 2026-12-26 Resend key
 rotation — one token-gated `POST /api/alerts/test` returned
 HTTP 200 with `sent:true`, `emailConfigured:true`,

@@ -14,14 +14,39 @@ during an incident.
   logic ran on a fresh real export (users 4, scans 13, actions
   22; leaderboard recomputed 64/35/35). See
   `docs/ops-monitoring.md`.
-- **2026-12-26:** staging database restore completed by the
-  owner (restore chunks all run against the staging project).
-  Row counts from that restore were **not** recorded/confirmed,
-  and signed-in isolation against the restored staging data is
-  **not yet verified** (`tests/cross-account-isolation.mjs
-  --live` still needs its fixtures). Photos backup decrypt was
-  verified. Do not quote staging counts until they are read
-  back and written here.
+- **2026-12-26:** staging restore chunks were run by the owner,
+  but they were insert-only (`on conflict do nothing`), so they
+  could not remove pre-existing demo rows. A read-back on
+  2026-12-27 proved staging still held demo data (users 7,
+  scans 14, user_actions 24, usage_attempts 9, `auth.users` 0;
+  demo names with cached scores 2450/1200/850), **not** the
+  restored production rows. Earlier wording that quoted a
+  2026-12-26 staging restore with counts/leaderboard checked
+  was wrong and has been corrected wherever it appeared.
+  Photos backup decrypt was verified 2026-12-26.
+- **2026-12-27 (live staging replace-restore, owner-run):** a
+  fresh production backup exported 2026-12-28T01:31:35Z
+  (users 4, scans 13, user_actions 22, usage_attempts 7,
+  project_checklists 0, user_supplies 0, diy_idea_cache 6;
+  overall checksum `e16e0a48…255ed`) was restored into the
+  staging project `ppdtwqmpnrvstnksmdkb`, replacing the demo
+  rows: the owner pasted and ran 8 prepared SQL chunks in the
+  staging SQL editor (guard: abort unless `auth.users = 0`,
+  which production fails; children-first wipe; original ids
+  restored; generated columns `email_normalized` and the
+  verify-photo dhash/sha256/band columns excluded from inserts
+  after a first attempt hit Postgres error 428C9 on them).
+  The final verify chunk showed the same leaderboard scores as
+  production, recomputed from `user_actions`: **64/35/35**,
+  confirmed by the owner. The restore SQL files (they contained
+  real email addresses) were deleted after the run. This proves
+  the backup rows restore into a separate Supabase project with
+  scores intact. It does **not** prove auth recovery
+  (`auth.users` in staging is still 0; no Google sign-in or
+  relink has been done against the restored rows), photo
+  restore (storage keys only; no files uploaded to the staging
+  bucket), or app-level history/points (staging app is behind
+  Vercel SSO on an old branch).
 - **2026-12-27 (synthetic, offline):**
   `node scripts/restore-rehearsal-synthetic.mjs` walks the
   whole chain in memory on invented rows — checksummed backup
@@ -31,9 +56,11 @@ during an incident.
   application and re-validation. This proves the offline
   logic composes; it is not a live restore.
 - Not proven: a full scratch-project restore with photos
-  uploaded and opened through the app, and any auth-identity
-  relink (below). Until those run, backups are
-  "decrypt-tested and validated", not "restore-proven".
+  uploaded and opened through the app, any auth-identity
+  relink (below), and signed-in isolation against the restored
+  staging data. Until those run, backups are "decrypt-tested,
+  validated, and row-restore-proven into staging", not fully
+  "restore-proven".
 
 ## What a backup contains — and what it does not
 
