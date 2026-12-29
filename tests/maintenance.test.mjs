@@ -13,6 +13,7 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
 const {
   orphanCandidates, storageKeyFromUrl, parseArgs, retentionCutoff,
   RETENTION, ORPHAN_GRACE_DAYS, resolveTargetHost, isMissingObjectResponse,
+  countFromResponse,
 } = await import('../scripts/maintenance.mjs');
 
 const now = Date.parse('2026-12-25T00:00:00Z');
@@ -84,6 +85,15 @@ check('bare 404 without missing-object body stays a hard failure',
 check('non-404 errors never tolerated as missing',
   !isMissingObjectResponse(500, { code: 'PGRST205' }) &&
   !isMissingObjectResponse(401, { code: 'PGRST205' }));
+
+check('count: 206 partial content carries exact total (limit=1, >1 match)',
+  countFromResponse(206, '0-0/42') === 42);
+check('count: 200 carries exact total, including zero',
+  countFromResponse(200, '0-0/1') === 1 && countFromResponse(200, '*/0') === 0);
+check('count: error status or missing total yields null',
+  countFromResponse(401, '0-0/42') === null &&
+  countFromResponse(206, '0-0/*') === null &&
+  countFromResponse(206, null) === null);
 
 check('limit bounds enforced',
   Boolean(parseArgs(['--limit=0']).error) &&

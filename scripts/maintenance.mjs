@@ -309,12 +309,28 @@ function countFromRange(range) {
   return Number.isFinite(total) ? total : null;
 }
 
+/** Exact-count total from a PostgREST count response. With
+ * limit=1, PostgREST answers 206 Partial Content (Content-Range
+ * "0-0/<total>") whenever more than one row matches, and 200
+ * otherwise; both carry the exact total after the slash. Any
+ * other status, or a missing/non-numeric total, yields null. */
+export function countFromResponse(status, range) {
+  if (status !== 200 && status !== 206) return null;
+  return countFromRange(range);
+}
+
 async function countRows(cfg, table, column, cutoffIso) {
   const res = await rest(cfg, 'GET',
     `/rest/v1/${table}?select=${column}&${column}=lt.${encodeURIComponent(cutoffIso)}&limit=1`,
     { headers: { Prefer: 'count=exact' } });
-  if (res.status !== 200) throw httpError(`count ${table}`, res);
-  return countFromRange(res.range);
+  if (res.status !== 200 && res.status !== 206) {
+    throw httpError(`count ${table}`, res);
+  }
+  const total = countFromResponse(res.status, res.range);
+  if (total === null) {
+    throw new Error(`count ${table}: HTTP ${res.status} without exact total`);
+  }
+  return total;
 }
 
 async function deleteRows(cfg, table, column, cutoffIso) {
