@@ -5,6 +5,15 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-28 Groq 300 resume (docs record): 135 →
+  177 non-error (188 recorded, 11 provider 503s preserved,
+  123 remain), exact 0.771 partial (145/188),
+  valid-only 0.868, macro F1 0.818 — availability-
+  confounded, not quotable as Groq accuracy. Stopped after
+  5 consecutive 503s despite backoff; benchmark cap
+  160/1000 at last success, not the blocker. See
+  `eval/RESULTS.md`.
+
 - 2026-12-28 prompt eval + revert: deployed
   `physical-observation-v1` paired-96 exact 0.844 (81/96),
   valid-only 0.880, macro F1 0.867, 0 provider failures —

@@ -83,8 +83,8 @@ guess from the UI.
   jurisdiction-aware routing change and 1.000 after it — a
   consistency check against the same sourced guides, not
   independent or photo accuracy.
-  Groq has no completed 300 run (142 recorded / 135 non-error,
-  exact 0.803 partial, still in progress 2026-12-27), so no
+  Groq has no completed 300 run (188 recorded / 177 non-error,
+  exact 0.771 partial, still in progress 2026-12-28), so no
   provider comparison is quoted. The
   `physical-observation-v1` prompt (2026-12-27) measured
   paired-96 exact 0.844 on 2026-12-28, below the prior

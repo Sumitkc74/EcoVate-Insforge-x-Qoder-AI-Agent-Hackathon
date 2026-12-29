@@ -127,7 +127,7 @@ accuracy from TrashNet, and do not pool it with human-labelled
 EcoVate fixtures. Verification false-accept/reject still needs
 real completed-project photos — no public dataset covers that.
 
-## Groq 300 (resumable, partial — 142 recorded / 135 non-error 2026-12-27)
+## Groq 300 (resumable, partial — 188 recorded / 177 non-error 2026-12-28)
 
 `scripts/run-groq-300.mjs` runs all 300 TrashNet fixtures
 through Groq on the deployed benchmark route, in the same
@@ -148,8 +148,8 @@ owner to temporarily raise it there (e.g. 340), redeploy, run,
 then remove it to restore 40 — the runner changes no env.
 Without that it stops at the 429 and resumes on later days
 (~8 days at 40/day); `--max-calls 40` chunks deliberately.
-Reconciled 2026-12-27: 142 recorded rows, 135 non-error,
-exact 0.803 partial (114/142, availability-confounded; 7
+Reconciled 2026-12-28: 188 recorded rows, 177 non-error,
+exact 0.771 partial (145/188, availability-confounded; 11
 provider failures) — still in progress, stopped on Groq 503s;
 see `eval/RESULTS.md`. Score the in-progress file only with
 `--allow-partial` (the runner does); strict scoring rejects it
