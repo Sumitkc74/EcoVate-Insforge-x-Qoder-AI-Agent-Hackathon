@@ -185,6 +185,35 @@ export function validateBackup(backup) {
       fail('export_window is not a valid started_at <= finished_at interval');
     }
   }
+  // Snapshot consistency (newer exports): the route re-exports
+  // every table and requires identical per-table checksums
+  // (src/lib/backup/snapshot-consistency.ts). When the marker is
+  // present it must claim a verified second pass by the known
+  // method — an unverified/unknown marker is not evidence.
+  // Absence (older backup) is a warning: sequential export, a
+  // write mid-export may straddle tables undetected.
+  if (backup.snapshot_consistency !== undefined) {
+    const sc = backup.snapshot_consistency ?? {};
+    if (sc.method !== 'second-pass-checksum-recheck-v1') {
+      fail(`snapshot_consistency.method=${sc.method} is not second-pass-checksum-recheck-v1`);
+    }
+    if (sc.second_pass_verified !== true) {
+      fail('snapshot_consistency.second_pass_verified is not true; export straddled a write');
+    }
+    if (!Number.isInteger(sc.attempts) || sc.attempts < 1 || sc.attempts > 2) {
+      fail(`snapshot_consistency.attempts=${sc.attempts} is not 1 or 2`);
+    }
+    if (!Array.isArray(sc.changed_tables_on_retry) ||
+        sc.changed_tables_on_retry.some((t) => !(t in BACKUP_PRIMARY_KEYS))) {
+      fail('snapshot_consistency.changed_tables_on_retry is not a list of known tables');
+    }
+    if (sc.attempts === 1 && Array.isArray(sc.changed_tables_on_retry) &&
+        sc.changed_tables_on_retry.length > 0) {
+      fail('snapshot_consistency claims attempt 1 but lists changed tables');
+    }
+  } else if (backup.checksums !== undefined) {
+    warnings.push('snapshot_consistency absent: sequential export without second-pass recheck; a mid-export write may straddle tables');
+  }
   // Referential sanity a restore would depend on.
   const userIds = new Set((tables.users ?? []).map((r) => r.id));
   const scanIds = new Set((tables.scans ?? []).map((r) => r.id));
@@ -277,6 +306,9 @@ function main() {
   console.log(backup.checksums
     ? '  checksums: per-table + overall SHA-256 verified'
     : '  checksums: ABSENT (older backup) — counts/relationships only, weaker guarantee');
+  console.log(backup.snapshot_consistency
+    ? `  snapshot: second-pass recheck verified (attempts=${backup.snapshot_consistency.attempts})`
+    : '  snapshot: no second-pass recheck marker (older backup) — sequential-export seam unchecked');
   console.log(`  ${photos} row(s) carry a storage_key (photos restore separately from the ZIP export)`);
   console.log('  Nothing was written. Real restore: scratch project first, see docs/ops-monitoring.md.');
 }

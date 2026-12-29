@@ -86,6 +86,13 @@ during an incident.
   guest/unverified/duplicate untouched), in-memory relink
   application and re-validation. This proves the offline
   logic composes; it is not a live restore.
+- Prepared, still not proven: `scripts/staging-photo-restore-prep.mjs`
+  turns the encrypted photos backup (+ decrypted ZIP, row plan,
+  existing-bucket listing) into a batched staging upload plan
+  with conflict blocking and post-verify steps (no upload/secrets);
+  `scripts/isolation-multi-auth-dry-run.mjs` exercises multi-user
+  relink + per-account isolation predicates on synthetic rows.
+  Both are offline substitutes/prep — neither is a live restore.
 - Not proven: a full scratch-project restore with photos
   uploaded and opened through the app, relink/sign-in for the
   other restored users, guest-history migration, and

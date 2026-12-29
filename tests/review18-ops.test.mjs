@@ -80,7 +80,8 @@ dupEmail.counts.users += 1;
 dupEmail.checksums = jsChecksums(dupEmail.tables);
 const dupResult = validateBackup(dupEmail);
 check('13 duplicate normalized email warns, does not block restore',
-  dupResult.failures.length === 0 && dupResult.warnings.length === 1);
+  dupResult.failures.length === 0 &&
+  dupResult.warnings.some((w) => w.includes('share normalized email')));
 
 // --- 14: synthetic restore + auth relink rehearsal ---
 const rehearsal = runRehearsal();

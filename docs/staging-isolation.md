@@ -167,6 +167,23 @@ All live requests time out after 30s and never follow
 redirects, so credentials only ever go to the allowlisted
 host itself.
 
+## Offline substitute (not a live proof)
+
+`node scripts/isolation-multi-auth-dry-run.mjs` is a synthetic,
+offline stand-in for the two live proofs still owed — signed-in
+isolation against restored data and relink for more than the
+owner. On invented rows it runs the real relink planner for
+several users at once (verified mapped; guest, duplicate-email,
+unverified, and never-returned left untouched), applies the
+remap in memory, and evaluates isolation predicates per account
+before and after (history/actions/users visibility, by-id
+lookups, photo-proxy owner-200/other-404, delete-other-404,
+storage keys unchanged, no orphaned children). No network, env,
+or secrets; there is no `--live` flag. It proves the logic
+composes — it does **not** prove staging RLS, the deployed
+photo proxy, or Google sign-in, and must be quoted that way.
+The live check above remains the proof.
+
 ## Concurrency races on staging
 
 `scripts/concurrency-staging.mjs` is the companion live check:

@@ -83,8 +83,8 @@ guess from the UI.
   jurisdiction-aware routing change and 1.000 after it — a
   consistency check against the same sourced guides, not
   independent or photo accuracy.
-  Groq has no completed 300 run (177/300 non-error, 188
-  recorded, exact 0.771 partial, still in progress
+  Groq has no completed 300 run (182/300 non-error, 189
+  recorded, exact 0.783 partial, still in progress
   2026-12-28), so no provider comparison is quoted. The
   `physical-observation-v1` prompt (2026-12-27) measured
   paired-96 exact 0.844 on 2026-12-28, below the prior
@@ -104,7 +104,22 @@ guess from the UI.
   `docs/eval/acceptance-thresholds.md`) and it is **unmet**:
   no independent human-labelled disposal dataset exists yet,
   and no fresh untouched dataset has been collected for the
-  shipped prompt. The 117-case oracle result and the
+  shipped prompt. An online search on 2026-12-28
+  (`eval/disposal-reserve/README.md`) found no downloadable
+  photo dataset with a clear licence, per-photo
+  jurisdiction-based disposal-route labels, and labelling
+  independent of EcoVate — the closest candidate, a
+  Seattle-guideline-based recycle/trash/compost/specialized
+  model card, publishes no licensed dataset and its labels
+  are class-level remappings without condition. A fresh
+  untouched TrashNet reserve (150 unused images, 25/class,
+  coarse-label proxy only, never evaluated) is specified in
+  `eval/disposal-reserve/` but not yet frozen: its hash
+  manifest still has to be generated and overlap verified
+  before any evaluation, and even then it is a proxy
+  regression check with no jurisdiction and only
+  recycle/general-waste routes, not independent disposal
+  accuracy. The 117-case oracle result and the
   coarse-label photo proxy above are consistency/proxy
   checks, not substitutes. Verification false-accept/reject
   rates on real photos and physical weighings are likewise

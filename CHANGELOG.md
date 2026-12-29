@@ -17,7 +17,7 @@ Dates are when the change landed on `main`.
   release-gate wording (2026-12-28), no longer merely
   proposed — and unmet, with no independent dataset.
   Still partial/blocked, named: independent disposal
-  dataset (none), Groq 177/300 non-error, real verify
+  dataset (none), Groq 182/300 non-error, real verify
   photos (0 labelled rows), fresh untouched dataset
   (none), staging photo-file restore/open (unproven),
   multi-account auth (owner only proven), snapshot
@@ -243,8 +243,8 @@ Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 TrashNet Gemini run is done and corrected (exact 0.777, macro
 F1 0.737, trash recall 0.00), the fixed prompt measured
 held-out at exact 0.913 and Garbage v2 indoor at 0.767, Groq
-300 is still in progress (177/300 non-error, 188 recorded,
-exact 0.771 partial, no completed run
+300 is still in progress (182/300 non-error, 189 recorded,
+exact 0.783 partial, no completed run
 or quotable comparison), independent disposal accuracy is a
 mandatory gate with adopted thresholds and no independent
 dataset (unmet), and verification thresholds are still

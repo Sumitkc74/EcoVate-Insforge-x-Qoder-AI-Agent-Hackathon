@@ -54,8 +54,8 @@ does not identify the prompt.
 
 ## Warnings (updated 2026-12-27)
 
-- **Groq 300 partial:** reconciled 2026-12-28 at 188 recorded
-  rows / 177 non-error, exact 0.771 partial (145/188,
+- **Groq 300 partial:** reconciled 2026-12-28 at 189 recorded
+  rows / 182 non-error, exact 0.783 partial (148/189,
   availability-confounded) in `eval/RESULTS.md`. The local
   `eval/predictions-groq-300.jsonl` keeps changing while the
   resume runs, so its hash/count drift from the committed

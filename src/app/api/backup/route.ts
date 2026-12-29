@@ -32,6 +32,7 @@ import {
   fetchAllRowsVerified,
 } from '@/lib/backup/paginated-export';
 import { backupChecksums } from '@/lib/backup/checksums';
+import { exportWithSecondPassCheck } from '@/lib/backup/snapshot-consistency';
 
 export const runtime = 'edge';
 
@@ -63,19 +64,25 @@ export async function GET(request: NextRequest) {
     // Sequential per-table export, NOT one transaction: the
     // window below makes the cross-table seam visible instead
     // of implying a point-in-time snapshot (checksums.ts).
+    // Second-pass recheck (snapshot-consistency.ts): every table
+    // is exported twice and per-table checksums must match, with
+    // one whole-export retry; still changing = fail, no backup
+    // file that straddles a write. export_window covers all
+    // passes, so its width is the honest seam width.
     const exportStartedAt = new Date().toISOString();
-    const tables: Record<string, unknown[]> = {};
-    for (const { name: table, orderBy } of TABLES) {
-      const exported = await fetchAllRowsVerified<Record<string, unknown>>(
-        table,
-        async (from, to) => {
-          let query = serverDb.from(table).select('*', { count: 'exact' });
-          for (const column of orderBy) query = query.order(column, { ascending: true });
-          const { data, count, error } = await query.range(from, to);
-          return {
-            data: (data ?? null) as Record<string, unknown>[] | null,
-            count,
-            error,
+    const exportOnce = async () => {
+      const tables: Record<string, unknown[]> = {};
+      for (const { name: table, orderBy } of TABLES) {
+        const exported = await fetchAllRowsVerified<Record<string, unknown>>(
+          table,
+          async (from, to) => {
+            let query = serverDb.from(table).select('*', { count: 'exact' });
+            for (const column of orderBy) query = query.order(column, { ascending: true });
+            const { data, count, error } = await query.range(from, to);
+            return {
+              data: (data ?? null) as Record<string, unknown>[] | null,
+              count,
+              error,
           };
         },
         (row) => orderBy.map((column) => String(row[column] ?? '')).join('\u0000'),
@@ -91,6 +98,10 @@ export async function GET(request: NextRequest) {
         return r;
       });
     }
+    return { tables, checksums: await backupChecksums(tables) };
+    };
+    const { tables, checksums, consistency } =
+      await exportWithSecondPassCheck(exportOnce);
 
     const exportedAt = new Date().toISOString();
     const date = exportedAt.slice(0, 10);
@@ -99,7 +110,11 @@ export async function GET(request: NextRequest) {
       export_window: { started_at: exportStartedAt, finished_at: exportedAt },
       // Per-table + overall SHA-256 over canonical JSON; the
       // offline validator recomputes and refuses a mismatch.
-      checksums: await backupChecksums(tables),
+      checksums,
+      // Second-pass checksum recheck result; absence on older
+      // backups = sequential export with no recheck (validator
+      // flags it as the weaker guarantee).
+      snapshot_consistency: consistency,
       counts: Object.fromEntries(
         Object.entries(tables).map(([name, rows]) => [name, rows.length]),
       ),

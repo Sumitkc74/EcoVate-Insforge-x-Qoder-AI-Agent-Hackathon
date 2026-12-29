@@ -54,16 +54,27 @@ A weekly backup is a pair of files from the same date:
 
   Snapshot limit: tables export sequentially, not in one
   database transaction, so this is **not** a point-in-time
-  snapshot. A write landing mid-export can appear in a later
-  table but not an earlier one; per-page counts fail the
-  export if a table changes size mid-pagination, the
-  `export_window` shows the seam width, and validator
-  relationship checks (including cross-user action/checklist
-  mismatches and extra-table orphans) catch orphans at the
-  seam. For a transactional snapshot use a database-level
-  backup (Supabase PITR, or `pg_dump` inside a REPEATABLE
-  READ transaction) — the JSON export complements it (portable
-  rows + photo keys), it does not replace it.
+  snapshot. Mitigation (local/unpushed at writing — verify
+  against the deployed route): the route exports every table
+  **twice** and requires identical per-table checksums
+  (`src/lib/backup/snapshot-consistency.ts`,
+  `snapshot_consistency.method: second-pass-checksum-recheck-v1`
+  in the file, with `attempts` and `changed_tables_on_retry`).
+  A write landing mid-export changes at least one table between
+  its two reads, so the export retries once and then fails
+  loudly instead of handing out a backup that straddles a
+  write; per-page counts also fail the export if a table
+  changes size mid-pagination, `export_window` (covering all
+  passes) shows the seam width, and validator relationship
+  checks catch orphans at the seam. The validator refuses an
+  unverified/unknown consistency marker and warns when it is
+  absent (older backup). Limits: write-then-revert to identical
+  bytes between reads is invisible (harmless — bytes match),
+  and the photos ZIP is a separate request, so the JSON/ZIP
+  pair seam remains. For a transactional snapshot use a
+  database-level backup (Supabase PITR, or `pg_dump` inside a
+  REPEATABLE READ transaction) — the JSON export complements
+  it (portable rows + photo keys), it does not replace it.
 - `ecovate-photos-<date>.zip` (age-encrypted at rest) — every
   file in the private `user-uploads` bucket from
   `GET /api/backup/photos`. The first entry is `manifest.json`
@@ -184,7 +195,30 @@ Pointed at a still-encrypted `.zip.age` it only reports size +
 SHA-256 and exits 2: the manifest inside cannot be verified
 without decrypting, and no script here handles the private key.
 The `--out` plan contains storage keys (user ids) — keep it
-local, never commit it. Manual equivalent:
+local, never commit it.
+
+For the **staging** photo restore specifically, prep the whole
+owner run first with `scripts/staging-photo-restore-prep.mjs`
+(no upload, no network, no secrets, no `--apply`): pointed at
+the encrypted backup alone it records size + SHA-256 and emits
+a `blocked-on-owner-decrypt` plan with the exact decrypt +
+re-run steps (exit 2); after decrypting locally, re-run with
+`--decrypted`, `--plan restore-plan.json`, `--target staging`
+(production-looking targets are refused), and optionally
+`--existing staging-bucket-listing.json` (a local JSON listing
+of objects already in the staging bucket). It cross-checks
+missing keys and backup-pair dates, classifies existing objects
+as skip-identical vs conflict (present-but-different or
+unverifiable blocks the plan — never overwrite silently), and
+emits deterministic upload batches with per-batch SHA-256 so a
+resumed run re-preps from a fresh listing instead of
+re-uploading blind. Only a `ready-to-upload` plan may be
+uploaded from, batch by batch, under exact keys with no
+upsert; the plan's post-verify list (bucket count, owner opens
+scan/verification/avatar, second-account/anon 404, leaderboard,
+delete decrypted copies) closes the run. This prep is not
+proof: photo files restored into staging and opened through
+the app remain unproven until the owner runs it. Manual equivalent:
 
 ```powershell
 Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos
