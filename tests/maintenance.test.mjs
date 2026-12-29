@@ -12,7 +12,7 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
 
 const {
   orphanCandidates, storageKeyFromUrl, parseArgs, retentionCutoff,
-  RETENTION, ORPHAN_GRACE_DAYS, resolveTargetHost,
+  RETENTION, ORPHAN_GRACE_DAYS, resolveTargetHost, isMissingObjectResponse,
 } = await import('../scripts/maintenance.mjs');
 
 const now = Date.parse('2026-12-25T00:00:00Z');
@@ -75,6 +75,16 @@ check('explicit host target passes through, unknown stays refused',
     'bbjyzqowxnanwpplxogl.supabase.co' &&
   resolveTargetHost('prod') === 'prod');
 
+check('missing table 404 (PGRST205) tolerated for rate_limit_buckets',
+  isMissingObjectResponse(404, { code: 'PGRST205', message: "Could not find the table 'public.rate_limit_buckets'" }));
+check('missing prune RPC 404 (PGRST202) tolerated',
+  isMissingObjectResponse(404, { code: 'PGRST202', message: 'Could not find the function public.prune_rate_limit_buckets' }));
+check('bare 404 without missing-object body stays a hard failure',
+  !isMissingObjectResponse(404, null) && !isMissingObjectResponse(404, { message: 'not found' }));
+check('non-404 errors never tolerated as missing',
+  !isMissingObjectResponse(500, { code: 'PGRST205' }) &&
+  !isMissingObjectResponse(401, { code: 'PGRST205' }));
+
 check('limit bounds enforced',
   Boolean(parseArgs(['--limit=0']).error) &&
   Boolean(parseArgs(['--limit=1001']).error) &&
@@ -90,6 +100,9 @@ check('limit bounds enforced',
     script.includes('ECOVATE_MAINTENANCE_CONFIRM'));
   check('rate-limit buckets pruned via existing RPC',
     script.includes('/rest/v1/rpc/prune_rate_limit_buckets'));
+  check('missing 0009 warns and continues, other errors abort',
+    script.includes('migration 0009 not run') &&
+    script.includes('if (!err.missingObject) throw err;'));
   check('drift check runs all offline verifiers',
     script.includes('verify-migrations.mjs') &&
     script.includes('verify-migrations-0008-0014.mjs') &&

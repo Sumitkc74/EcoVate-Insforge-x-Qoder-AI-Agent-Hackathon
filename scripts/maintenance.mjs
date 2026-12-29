@@ -285,6 +285,25 @@ async function rest(cfg, method, suffix, { body, headers = {} } = {}) {
   return { status: res.status, data, range: res.headers.get('content-range') };
 }
 
+/** PostgREST "object does not exist" 404 (missing table
+ * PGRST205/42P01, missing function PGRST202/42883). A bare
+ * 404 without that body is NOT tolerated: it can mean a wrong
+ * URL, which must stay a hard failure. Mirrors
+ * isMissingObjectError in src/lib/migration-status.ts. */
+export function isMissingObjectResponse(status, data) {
+  if (status !== 404) return false;
+  const text = [data?.code, data?.message, data?.details, data?.hint]
+    .filter(Boolean).join(' ');
+  return /PGRST202|PGRST205|42P01|42883|does not exist|Could not find the (table|function)/i
+    .test(text);
+}
+
+function httpError(label, res) {
+  const err = new Error(`${label}: HTTP ${res.status}`);
+  err.missingObject = isMissingObjectResponse(res.status, res.data);
+  return err;
+}
+
 function countFromRange(range) {
   const total = Number(String(range || '').split('/')[1]);
   return Number.isFinite(total) ? total : null;
@@ -294,7 +313,7 @@ async function countRows(cfg, table, column, cutoffIso) {
   const res = await rest(cfg, 'GET',
     `/rest/v1/${table}?select=${column}&${column}=lt.${encodeURIComponent(cutoffIso)}&limit=1`,
     { headers: { Prefer: 'count=exact' } });
-  if (res.status !== 200) throw new Error(`count ${table}: HTTP ${res.status}`);
+  if (res.status !== 200) throw httpError(`count ${table}`, res);
   return countFromRange(res.range);
 }
 
@@ -369,15 +388,25 @@ async function runLive(mode, limit) {
   console.log(`maintenance --${mode} on ${cfg.host} (counts only)`);
   try {
     // Rate-limit buckets: the RPC deletes, so --report can only
-    // count idle rows; --apply calls the RPC itself.
+    // count idle rows; --apply calls the RPC itself. Migration
+    // 0009 is optional-until-run (the app falls back to the
+    // in-memory limiter and alerts via migration-status), so a
+    // missing table/function means nothing to prune: warn
+    // loudly and continue with the rest, never fail the whole
+    // run. Any other error still aborts.
     const idleCutoff = retentionCutoff(now, 1);
-    if (mode === 'report') {
-      const n = await countRows(cfg, 'rate_limit_buckets', 'updated_at', idleCutoff);
-      console.log(`- rate_limit_buckets idle > 1 day: ${n ?? 'unknown'}`);
-    } else {
-      const res = await rest(cfg, 'POST', '/rest/v1/rpc/prune_rate_limit_buckets', { body: {} });
-      if (res.status !== 200) throw new Error(`prune_rate_limit_buckets: HTTP ${res.status}`);
-      console.log(`- rate_limit_buckets pruned: ${typeof res.data === 'number' ? res.data : 'unknown'}`);
+    try {
+      if (mode === 'report') {
+        const n = await countRows(cfg, 'rate_limit_buckets', 'updated_at', idleCutoff);
+        console.log(`- rate_limit_buckets idle > 1 day: ${n ?? 'unknown'}`);
+      } else {
+        const res = await rest(cfg, 'POST', '/rest/v1/rpc/prune_rate_limit_buckets', { body: {} });
+        if (res.status !== 200) throw httpError('prune_rate_limit_buckets', res);
+        console.log(`- rate_limit_buckets pruned: ${typeof res.data === 'number' ? res.data : 'unknown'}`);
+      }
+    } catch (err) {
+      if (!err.missingObject) throw err;
+      console.log('- WARNING rate_limit_buckets missing: migration 0009 not run on this project, durable rate limiting inactive (in-memory fallback), nothing to prune. Run supabase/migrations/0009_durable_rate_limit.sql.');
     }
     for (const r of RETENTION) {
       const cutoff = retentionCutoff(now, r.days);

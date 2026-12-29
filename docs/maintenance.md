@@ -92,6 +92,19 @@ reviewable batches.
 | `provider_circuit` | `open_until` > 7 days past | Breaker long closed |
 | Orphan images | unreferenced + owner row gone + older than 7 days | See below |
 
+If migration 0009 has not run on the target project,
+`rate_limit_buckets` / `prune_rate_limit_buckets()` answer
+404 (PGRST205/PGRST202): the run prints a WARNING that
+durable rate limiting is inactive (the app's in-memory
+fallback is deciding, and `/api/metrics` migration status
+shows it missing), skips only that prune, and continues —
+an absent optional table has nothing to clean and must not
+fail the whole report. A bare 404 without the
+missing-object body, and every other error, still aborts.
+Fix the root cause by running
+`supabase/migrations/0009_durable_rate_limit.sql` (idempotent)
+in that project's SQL editor.
+
 User content — `users`, `scans`, `user_actions`, checklists,
 supplies — has **no** age retention here. Deleting it is the
 user's decision (History/account delete) or the guest-expiry
