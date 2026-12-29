@@ -105,6 +105,19 @@ Fix the root cause by running
 `supabase/migrations/0009_durable_rate_limit.sql` (idempotent)
 in that project's SQL editor.
 
+If 0009 has run but the count answers HTTP 401 (seen in
+production 2026-12-28 after run-once SQL 11, other tables
+counting fine), the `service_role` grants are missing or
+PostgREST has not reloaded: run
+`supabase/migrations/0019_rate_limit_service_role_grants.sql`
+(run-once SQL 12, includes `NOTIFY pgrst, 'reload schema'`
+and privilege verify queries). 0009 already contains these
+grants; 0019 re-asserts them. If it still 401s with the
+verify row showing `service_table=true`, the
+`SUPABASE_SERVICE_ROLE_KEY` secret is not a service-role
+key — replace the secret, never grant `anon`/
+`authenticated` on this table.
+
 User content — `users`, `scans`, `user_actions`, checklists,
 supplies — has **no** age retention here. Deleting it is the
 user's decision (History/account delete) or the guest-expiry
