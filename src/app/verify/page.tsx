@@ -142,7 +142,10 @@ function VerifyContent() {
   const [isComplete, setIsComplete] = useState(false);
   const [result, setResult] = useState<{
     verified: boolean;
-    confidence: number;
+    // Null when the check returned a malformed confidence: no
+    // percentage is shown for a number the model never validly
+    // gave (never a clamped or invented 0%/8500%).
+    confidence: number | null;
     feedback: string;
     impactScore: number;
     approved?: boolean;
@@ -576,11 +579,13 @@ function VerifyContent() {
             </h1>
             <p className="text-gray-600 mb-4">{result.feedback}</p>
             <p className="text-sm text-gray-500 mb-6">
-              {inconclusive
-                ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — too uncertain to call. ${result.retryGuidance ?? ''}`
-                : result.verified
-                  ? `The AI is ${Math.floor(result.confidence * 100)}% confident this shows your project.`
-                  : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%.`}
+              {result.confidence === null
+                ? `${result.failureReason ?? 'Inconclusive — the check returned an unreadable result.'} ${result.retryGuidance ?? ''}`.trim()
+                : inconclusive
+                  ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — too uncertain to call. ${result.retryGuidance ?? ''}`
+                  : result.verified
+                    ? `The AI is ${Math.floor(result.confidence * 100)}% confident this shows your project.`
+                    : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%.`}
             </p>
             <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 mb-6">
               Feedback only — no points. Use camera + code for points.
@@ -663,7 +668,10 @@ function VerifyContent() {
                   )}
                 </div>
                 <div className="bg-amber-50 rounded-xl p-4">
-                  <p className="text-2xl font-bold text-amber-700">{Math.floor(result.confidence * 100)}%</p>
+                  {/* Approval requires a valid confidence, so it
+                      is never null here; the fallback only
+                      satisfies the type. */}
+                  <p className="text-2xl font-bold text-amber-700">{Math.floor((result.confidence ?? 0) * 100)}%</p>
                   <p className="text-xs text-amber-800">match confidence</p>
                 </div>
               </div>
@@ -703,13 +711,15 @@ function VerifyContent() {
                   confidence line. */}
               {!result.verificationUnavailable && (
                 <p className="text-sm text-gray-500 mb-6">
-                  {inconclusive
-                    ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — 85%+ with the correct code is needed for points. ${result.retryGuidance ?? ''}`
-                    : codeFailed
-                      ? `Project match confidence: ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`
-                      : result.verified
-                        ? `The AI thinks this may be complete, but is only ${Math.floor(result.confidence * 100)}% confident — 85%+ is needed for automatic approval.`
-                        : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`}
+                  {result.confidence === null
+                    ? (result.retryGuidance ?? '')
+                    : inconclusive
+                      ? `The AI puts the chance this shows your finished project at ${Math.floor(result.confidence * 100)}% — 85%+ with the correct code is needed for points. ${result.retryGuidance ?? ''}`
+                      : codeFailed
+                        ? `Project match confidence: ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`
+                        : result.verified
+                          ? `The AI thinks this may be complete, but is only ${Math.floor(result.confidence * 100)}% confident — 85%+ is needed for automatic approval.`
+                          : `The AI puts the chance this shows your finished project at only ${Math.floor(result.confidence * 100)}%. ${result.retryGuidance ?? ''}`}
                 </p>
               )}
             </>

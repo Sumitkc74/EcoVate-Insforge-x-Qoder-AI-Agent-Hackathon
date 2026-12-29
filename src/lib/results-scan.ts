@@ -13,7 +13,7 @@
  */
 import { derivePrimaryMaterial, materialCompositionNote } from './primary-material';
 import type { DIYIdea, ScanResult } from '@/lib/data/supabase';
-import { assessDisposal, parseMaterialConditionValue } from './disposal';
+import { assessCanonicalDisposal, parseCanonicalDisposalInput, parseMaterialConditionValue } from './disposal';
 
 export function isSavedScanId(scanId: string | null | undefined): boolean {
   return !!scanId && !scanId.startsWith('temp_');
@@ -32,6 +32,7 @@ interface StoredScanRow {
   scan_source?: string | null;
   material_condition?: string | null;
   disposal_recommendation?: string | null;
+  disposal_input?: unknown;
   packaging_size_band?: string | null;
 }
 
@@ -71,7 +72,12 @@ export function scanResultFromStored(result: {
       scan.carbon_footprint === null || scan.carbon_footprint === undefined
         ? (research?.carbon_footprint_kg ?? null)
         : Number(scan.carbon_footprint),
-    recyclability_score: scan.recyclability_score ?? research?.recyclability_score ?? null,
+    // Material score, independent of disposal: prefer the
+    // recomputed research score (it reflects any corrected
+    // material shares and repairs legacy rows whose stored
+    // score was zeroed by a non-recycle disposal route); the
+    // stored score is only a fallback when research has none.
+    recyclability_score: research?.recyclability_score ?? scan.recyclability_score ?? null,
     estimated_weight_kg: research?.estimated_weight_kg ?? null,
     weight_estimate: research?.weight_estimate ?? null,
     packaging_size_band: research?.packaging_size_band, 
@@ -107,7 +113,16 @@ export function scanResultFromStored(result: {
         (research?.material_breakdown || []).length,
       ),
     material_condition: parseMaterialConditionValue(scan.material_condition),
-    disposal: assessDisposal(derivePrimaryMaterial(Array.isArray(scan.materials) ? scan.materials : null, result.packagingType), parseMaterialConditionValue(scan.material_condition), { item: scan.product_name, packagingType: result.packagingType }),
+    disposal_input: parseCanonicalDisposalInput(scan.disposal_input) ?? {
+      physical_material: derivePrimaryMaterial(Array.isArray(scan.materials) ? scan.materials : null, result.packagingType),
+      contamination: parseMaterialConditionValue(scan.material_condition),
+      item: scan.product_name, packaging_type: result.packagingType ?? null,
+    },
+    disposal: assessCanonicalDisposal(parseCanonicalDisposalInput(scan.disposal_input) ?? {
+      physical_material: derivePrimaryMaterial(Array.isArray(scan.materials) ? scan.materials : null, result.packagingType),
+      contamination: parseMaterialConditionValue(scan.material_condition),
+      item: scan.product_name, packaging_type: result.packagingType ?? null,
+    }),
     diy_ideas: Array.isArray(result.diyIdeas) ? result.diyIdeas : [],
   };
 }

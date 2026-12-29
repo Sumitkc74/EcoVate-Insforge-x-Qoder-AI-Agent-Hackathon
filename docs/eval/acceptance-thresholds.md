@@ -10,13 +10,18 @@ apart:
    of truth; the mirror never overrides it, and changing a shipped
    value is a `src/lib` change, not an edit to the mirror.
 2. **Acceptance gates** — pass/fail bars for evaluation results.
-   **None is owner-approved or enforced today** (release notes:
-   "no accuracy pass mark has been set"). The gates below are
-   proposed in `eval/thresholds.mjs` (`PROPOSED_ACCEPTANCE_GATES`)
-   so the owner can adopt, adjust or reject them as a set. Until
-   adopted, report "proposed gate: met / not met", never a release
-   verdict. Adoption = owner decision recorded here with a date;
-   enforcement (CI/script) is a separate change after that.
+   The **disposal-route thresholds below were adopted
+   2026-12-28 as a mandatory v1.0.0 release gate** (see
+   "Disposal routes" and gate 12 in
+   `docs/release-notes-v1.0.0.md`). Adopted is not met: no
+   independent human-labelled disposal dataset exists yet, so
+   that gate is **unmet** and no independent disposal accuracy
+   may be quoted. The other gates below remain proposed in
+   `eval/thresholds.mjs` (`PROPOSED_ACCEPTANCE_GATES`) until
+   separately adopted; report those as "proposed gate: met /
+   not met", never a release verdict. Adoption recorded here
+   is a release-gate decision; CI/script enforcement is a
+   separate change and is not claimed as live here.
 
 ## Shipped constants (mirror, 2026-12-26)
 
@@ -61,7 +66,7 @@ providers is not scored against these gates at all — it is
 reported as counts with intervals and labelled preliminary.
 Groq has no completed 300, so no Groq gate verdict exists; the
 partial file (188 recorded / 177 non-error, exact 0.771
-partial, 2026-12-27 — see artifacts-manifest.md) must not be
+partial, 2026-12-28 — see artifacts-manifest.md) must not be
 gate-scored. The disposal-prompt held-out re-run (exact 0.887,
 266/300) reuses the held-out fixtures a second time, so it is
 a prompt-regression measurement, not a fresh held-out gate
@@ -100,7 +105,7 @@ reported as a count, not hidden in a rate), false-accept Wilson
 never "0% false accepts"), legit-not-approved ≤ 0.20,
 legit inconclusive ≤ 0.20. Synthetic rows are never gate-scored.
 
-### Disposal routes (proposed 2026-12-27, not owner-approved)
+### Disposal routes (adopted 2026-12-28 — mandatory v1 gate, unmet)
 
 Route taxonomy: `recycle`, `compost`, `general_waste`,
 `retail_drop_off`, `specialist_collection`, `check_local_rules`,
@@ -122,7 +127,7 @@ scored miss. Two dataset kinds, never pooled:
    support per definitive route (recycle/compost/general_waste/
    retail_drop_off/specialist_collection), or 3 jurisdictions,
    publish counts/intervals only, no gate verdict. At/above the
-   floor, proposed: route exact ≥ 0.90 with Wilson 95% lower
+   floor, the adopted gate is: route exact ≥ 0.90 with Wilson 95% lower
    ≥ 0.85; recyclable exact ≥ 0.95; **false-recyclable = 0**
    (Wilson 95% upper ≤ 0.02 — say "bounded", never "0% risk");
    specialist recall ≥ 0.95; per-route recall ≥ 0.85 where
@@ -132,13 +137,14 @@ scored miss. Two dataset kinds, never pooled:
 
 Checker: `node eval/check-disposal-thresholds.mjs <labels.jsonl>
 <predictions.jsonl> --dataset-kind oracle|independent`
-(warn-only; `--enforce` exits 1 on a failed gate, only after
-owner adoption recorded here with a date). Malformed sets —
-duplicate/unknown/missing ids, routes outside the taxonomy,
-`recyclable` not boolean|null — are rejected with exit 2 and no
-verdict. Current state: oracle gate met (117/117, 0
-false-recyclable); independent gate has no dataset, so no
-reliability claim exists yet.
+(warn-only by default; `--enforce` exits 1 on a failed gate).
+Malformed sets — duplicate/unknown/missing ids, routes
+outside the taxonomy, `recyclable` not boolean|null — are
+rejected with exit 2 and no verdict. Current state
+2026-12-28: oracle regression bar met (117/117, 0
+false-recyclable); the adopted independent gate is **unmet**
+— it has no dataset, so no reliability claim exists yet and
+v1.0.0 must not ship on the oracle or proxy numbers instead.
 
 ### Assumed weights
 
@@ -153,7 +159,7 @@ Every verdict ships: metric, raw count/denominator, Wilson 95%
 interval for proportions, dataset + seed/split, provider/model,
 date, deployed commit (or "not recorded"), manifest check result
 (`node scripts/eval-manifest.mjs --check`), and gate status
-(proposed vs adopted + date). A bare "passed" without those is
+(proposed, or adopted + date; disposal adopted 2026-12-28, unmet). A bare "passed" without those is
 not a result. Never compare two providers/thresholds on point
 estimates whose intervals overlap heavily and call one better.
 

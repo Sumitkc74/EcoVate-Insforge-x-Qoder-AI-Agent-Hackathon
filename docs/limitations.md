@@ -83,9 +83,9 @@ guess from the UI.
   jurisdiction-aware routing change and 1.000 after it — a
   consistency check against the same sourced guides, not
   independent or photo accuracy.
-  Groq has no completed 300 run (188 recorded / 177 non-error,
-  exact 0.771 partial, still in progress 2026-12-28), so no
-  provider comparison is quoted. The
+  Groq has no completed 300 run (177/300 non-error, 188
+  recorded, exact 0.771 partial, still in progress
+  2026-12-28), so no provider comparison is quoted. The
   `physical-observation-v1` prompt (2026-12-27) measured
   paired-96 exact 0.844 on 2026-12-28, below the prior
   prompt's 0.927 on the same ids (McNemar p=0.039), and was
@@ -99,3 +99,23 @@ guess from the UI.
   How runs are recorded is in
   `docs/benchmark-reproducibility.md`; location coverage and
   its expansion rules are in `docs/location-guidance-plan.md`.
+- Independent disposal accuracy is a mandatory v1.0.0 gate
+  (thresholds adopted 2026-12-28,
+  `docs/eval/acceptance-thresholds.md`) and it is **unmet**:
+  no independent human-labelled disposal dataset exists yet,
+  and no fresh untouched dataset has been collected for the
+  shipped prompt. The 117-case oracle result and the
+  coarse-label photo proxy above are consistency/proxy
+  checks, not substitutes. Verification false-accept/reject
+  rates on real photos and physical weighings are likewise
+  still unmeasured (0 real labelled verify rows, 0 physical
+  weighings).
+- Restore proof is partial: staging holds restored
+  production rows and the owner account was relinked and
+  signed in there (2026-12-27), but staging photo files have
+  not been restored or opened through the app, and
+  multi-account auth (other users' relink plus signed-in
+  cross-account isolation on restored data) is unproven.
+  The JSON backup export is sequential across tables, not a
+  point-in-time snapshot, so snapshot consistency is not
+  guaranteed by it (`docs/backup-restore.md`).

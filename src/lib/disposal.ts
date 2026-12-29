@@ -110,6 +110,45 @@ export interface DisposalContext {
   place?: string | null;
 }
 
+/** Canonical disposal input persisted with the scan (migration
+ * 0020) so fresh, reopened and location-refined assessments all
+ * recompute from the same observations. Place/jurisdiction are
+ * deliberately excluded: place stays in the browser. */
+export interface CanonicalDisposalInput {
+  physical_material: string | null;
+  contamination: MaterialCondition | null;
+  item: string | null;
+  packaging_type: string | null;
+}
+export function parseCanonicalDisposalInput(v: unknown): CanonicalDisposalInput | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown) => typeof x === 'string' && x.trim() ? x.slice(0, 300) : null;
+  return {
+    physical_material: str(o.physical_material),
+    contamination: parseMaterialConditionValue(o.contamination),
+    item: str(o.item),
+    packaging_type: str(o.packaging_type),
+  };
+}
+export function assessCanonicalDisposal(input: CanonicalDisposalInput, place?: string | null): DisposalAssessment {
+  return assessDisposal(input.physical_material, input.contamination, {
+    item: input.item, packagingType: input.packaging_type, place,
+  });
+}
+/** Targeted clarification for ambiguous items instead of a new
+ * prompt: one plain question, or null when route is settled. */
+export function disposalClarificationQuestion(a: DisposalAssessment | null | undefined): string | null {
+  if (!a) return null;
+  if (a.uncertainties.includes('material_unknown') || a.disposal_recommendation === 'unknown')
+    return 'What is this mainly made of?';
+  if (a.uncertainties.includes('condition_unknown'))
+    return 'Is it clean and dry, or dirty/wet?';
+  if (a.disposal_recommendation === 'check_local_rules')
+    return 'Can the parts be separated, or is it one mixed piece?';
+  return null;
+}
+
 export interface DisposalAssessment {
   physical_material: string | null;
   contamination: MaterialCondition | null;
@@ -901,20 +940,27 @@ export function assessDisposal(
  * Whether the material recycling CO2e potential may count as a
  * saving for this item here. The potential figure is a
  * material-based hypothetical (stable across places); it only
- * counts when the route here is recycling and the item is
- * actually recycled. Compost/general/retail/specialist routes
- * make it hypothetical-only, not a saving and not "unavailable
+ * counts when local eligibility is confirmed accepted
+ * (`accepted_curbside` — a sourced jurisdiction accepts this
+ * item as presented), the route here is recycling, and the
+ * item is actually recycled. A generic/jurisdiction-blind
+ * recycle route (`local_eligibility: 'unconfirmed'`) is not
+ * confirmed local acceptance, so it stays hypothetical-only,
+ * as do compost/general/retail/specialist routes for a
+ * recyclable material — not a saving and not "unavailable
  * because no factor exists".
  */
 export function recyclingBenefitStatus(
   a: DisposalAssessment | null | undefined,
 ): 'countable_if_recycled' | 'hypothetical_only' | 'not_applicable' {
   if (!a) return 'not_applicable';
-  if (a.disposal_recommendation === 'recycle' && a.recyclable === true) {
+  if (a.disposal_recommendation === 'recycle' && a.recyclable === true
+    && a.local_eligibility === 'accepted_curbside') {
     return 'countable_if_recycled';
   }
   if (a.material_recyclability === 'commonly_recyclable'
-    || a.material_recyclability === 'limited_recyclability') {
+    || a.material_recyclability === 'limited_recyclability'
+    || (a.disposal_recommendation === 'recycle' && a.recyclable === true)) {
     return 'hypothetical_only';
   }
   return 'not_applicable';

@@ -5,6 +5,27 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-28 rate-limit verification + v1 gate wording
+  (docs record): run-once SQL 11 and SQL 12 (migration
+  0019) ran in production, the GitHub
+  `SUPABASE_SERVICE_ROLE_KEY` secret was replaced with an
+  `sb_secret…` key (value not recorded), and Maintenance
+  workflow run #7 completed green at `d571411`
+  (`docs/maintenance.md`). Independent disposal accuracy
+  is now a mandatory v1.0.0 gate: the disposal thresholds
+  in `docs/eval/acceptance-thresholds.md` are adopted
+  release-gate wording (2026-12-28), no longer merely
+  proposed — and unmet, with no independent dataset.
+  Still partial/blocked, named: independent disposal
+  dataset (none), Groq 177/300 non-error, real verify
+  photos (0 labelled rows), fresh untouched dataset
+  (none), staging photo-file restore/open (unproven),
+  multi-account auth (owner only proven), snapshot
+  consistency (sequential export, not point-in-time),
+  physical weighings (0), benchmark cap 1000 → 40 (after
+  Groq). Code fixes in the current local batch are
+  pending push/deploy/verification, not done/live.
+
 - 2026-12-28 Groq 300 resume (docs record): 135 →
   177 non-error (188 recorded, 11 provider 503s preserved,
   123 remain), exact 0.771 partial (145/188),
@@ -74,10 +95,11 @@ Dates are when the change landed on `main`.
   glass/carton preparation, scrap/rigid size missing, wrong
   material, uncertain specialist) and negation/ambiguous-name
   handling ("not a battery", "glass-look", "not compostable").
-  Proposed disposal reliability thresholds + checker
+  Disposal reliability thresholds + checker
   (`eval/check-disposal-thresholds.mjs`, oracle regression bar
   met; independent human-labelled set does not exist yet, so
-  no reliability claim). Migration 0018 must run for stored
+  no reliability claim — thresholds adopted 2026-12-28 as a
+  mandatory v1 gate, unmet; see entry above). Migration 0018 must run for stored
   disposal to persist under the new taxonomy on a DB that ran
   the original 0016 (inserts fall back safely until then).
 
@@ -221,9 +243,11 @@ Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 TrashNet Gemini run is done and corrected (exact 0.777, macro
 F1 0.737, trash recall 0.00), the fixed prompt measured
 held-out at exact 0.913 and Garbage v2 indoor at 0.767, Groq
-300 is still in progress (142 recorded / 135 non-error,
-exact 0.803 partial, no completed run
-or quotable comparison), and verification thresholds are still
+300 is still in progress (177/300 non-error, 188 recorded,
+exact 0.771 partial, no completed run
+or quotable comparison), independent disposal accuracy is a
+mandatory gate with adopted thresholds and no independent
+dataset (unmet), and verification thresholds are still
 calibrated on synthetic cases only, with no real labelled
 completed-project photos. Draft notes and the full blockers
 checklist: `docs/release-notes-v1.0.0.md`. When released, this

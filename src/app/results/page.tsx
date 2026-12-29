@@ -23,7 +23,7 @@ import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/loc
 import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
 import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, formatWeightEstimate, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
 import UserMenu from '@/components/UserMenu';
-import { assessDisposal, disposalLabel, localEligibilityLabel, materialRecyclabilityLabel, recyclingBenefitStatus } from '@/lib/disposal';
+import { assessCanonicalDisposal, assessDisposal, disposalClarificationQuestion, disposalLabel, localEligibilityLabel, materialRecyclabilityLabel, recyclingBenefitStatus } from '@/lib/disposal';
 import { materialCompositionNote, normalizeMaterialShares } from '@/lib/primary-material';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -265,13 +265,16 @@ function ResultsContent() {
   // browser) plus the item form. The server-side assessment
   // has no place, so it stays jurisdiction-blind fail-safe;
   // typing a covered city/ZIP above refines the route live.
-  const effectiveDisposal = scanData?.disposal
-    ? assessDisposal(scanData.disposal.physical_material, scanData.material_condition ?? scanData.disposal.contamination, {
-        item: scanData.product_name,
-        packagingType: scanData.packaging_type,
-        place: recycleCity,
-      })
-    : scanData?.disposal;
+  const effectiveDisposal = scanData?.disposal_input
+    ? assessCanonicalDisposal(scanData.disposal_input, recycleCity)
+    : scanData?.disposal
+      ? assessDisposal(scanData.disposal.physical_material, scanData.material_condition ?? scanData.disposal.contamination, {
+          item: scanData.product_name,
+          packagingType: scanData.packaging_type,
+          place: recycleCity,
+        })
+      : scanData?.disposal;
+  const clarificationQuestion = disposalClarificationQuestion(effectiveDisposal);
   // Material recycling potential: a material-based hypothetical
   // (published factor table, estimated weight/split) that does
   // NOT change when the place changes. Whether it may count as
@@ -1558,9 +1561,10 @@ function ResultsContent() {
                       {benefitStatus === 'countable_if_recycled'
                         ? 'the material potential on the Impact tab counts only if this item is actually recycled.'
                         : benefitStatus === 'hypothetical_only'
-                          ? 'the material potential on the Impact tab is hypothetical for this item here — the route above is not recycling, so it is not a saving unless a program accepts and recycles it.'
+                          ? 'the material potential on the Impact tab is hypothetical for this item here — local recycling acceptance is not confirmed for this route, so it is not a saving unless a program accepts and recycles it.'
                           : 'no recycling saving applies to this material.'}
                     </p>
+                    {clarificationQuestion && <p className="text-sm text-gray-600">To be sure: {clarificationQuestion} You can correct the details above and scan again.</p>}
                     {scanData.material_condition && <p className="text-sm text-gray-600">Condition seen: {scanData.material_condition.replace('_',' ')}.</p>}
                   </div>
                 )}

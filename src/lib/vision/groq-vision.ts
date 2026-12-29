@@ -9,6 +9,9 @@
  */
 
 import { matchAsk, physicalSceneAsk } from '../verify/verify-prompts';
+import { parseChallengeVerdict, parseMatchVerdict, type ChallengeVerdict } from '../verify/parse-verdict';
+
+export type { ChallengeVerdict };
 import { constraintsPromptNote, NO_FILTERS, type DiyFilters } from '../diy-filters';
 import { clearGroqBackoff, isGroqBackedOff, noteGroqRateLimit } from './groq-backoff';
 import { UNTRUSTED_TEXT_RULE, quoteUntrusted, quoteUntrustedList } from '../prompt-guard';
@@ -294,23 +297,13 @@ export async function checkDetailsWithGroq(
   };
 }
 
-export type ChallengeVerdict = {
-  projectMatch: boolean;
-  projectMatchConfidence: number;
-  codeSeen: string | null;
-  codeVisible: boolean;
-  physicalScene: boolean;
-  physicalSceneConfidence: number;
-  feedback: string;
-};
-
-// Points-path verdict from Groq. Two separate judgements, as the
-// award needs both: does the photo show the selected DIY project
-// made from the scanned packaging, and is the challenge code
-// readable in it? The code is read, never guessed — if it cannot be
-// read clearly, codeSeen is null and the submission fails with a
-// retake message, not a guess. No AI-generated judgement: the
-// evidence check (the code) replaces it.
+// Points-path verdict from Groq. Three separate judgements, as
+// the award needs all of them: does the photo show the selected
+// DIY project made from the scanned packaging, is the challenge
+// code readable in it, and is it a real physical scene? The code
+// is read, never guessed — if it cannot be read clearly, codeSeen
+// is null and the submission fails with a retake message, not a
+// guess. How the three combine is classifyVerifyOutcome's call.
 export async function verifyChallengeWithGroq(
   imageDataUrl: string,
   packagingType: string,
@@ -327,16 +320,9 @@ export async function verifyChallengeWithGroq(
     scanImageDataUrl ?? undefined,
   );
   if (!parsed) return null;
-  const codeSeen = typeof parsed.codeSeen === 'string' && parsed.codeSeen.trim() !== '' ? parsed.codeSeen.trim() : null;
-  return {
-    projectMatch: Boolean(parsed.projectMatch),
-    projectMatchConfidence: Math.min(1, Math.max(0, Number(parsed.projectMatchConfidence) || 0)),
-    codeSeen,
-    codeVisible: Boolean(parsed.codeVisible) && codeSeen !== null,
-    physicalScene: parsed.physicalScene !== false,
-    physicalSceneConfidence: Math.min(1, Math.max(0, Number(parsed.physicalSceneConfidence) || 0)),
-    feedback: String(parsed.feedback || 'No feedback provided'),
-  };
+  // Strict shared parser: out-of-range confidences become a
+  // malformed verdict, never clamped into approval.
+  return parseChallengeVerdict(parsed);
 }
 
 // Feedback-only match check from Groq: gallery uploads show whether
@@ -357,9 +343,5 @@ export async function verifyMatchWithGroq(
     scanImageDataUrl ?? undefined,
   );
   if (!parsed) return null;
-  return {
-    verified: Boolean(parsed.verified),
-    confidence: Math.min(1, Math.max(0, Number(parsed.confidence) || 0)),
-    feedback: String(parsed.feedback || 'No feedback provided'),
-  };
+  return parseMatchVerdict(parsed);
 }

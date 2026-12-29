@@ -8,25 +8,41 @@
  * (0–1) that the photo DOES show the completed project. Below
  * 0.5 means it probably does not.
  *
+ * Confidence validation is strict (review point 5): a confidence
+ * is only usable as a finite number inside 0–1. Anything else —
+ * a percent-scale 85, 1.2, -0.1, NaN, Infinity, a string, a
+ * missing field — is a malformed verdict, never clamped into
+ * range: clamping 85 to 1.0 used to turn a broken payload into
+ * an approval. Malformed is inconclusive, no points.
+ *
  * Outcomes:
  * - approved: match at 0.85+, the issued code visibly read back
  *   from the photo (codeVisible AND codeOk — a code cannot match
- *   without being seen), finite confidences, and no confident
- *   non-physical-scene verdict. This is
- *   the only outcome that earns points; the criteria are exactly
- *   the ones the award has always required.
- * - inconclusive: the evidence is genuinely uncertain — match
- *   confidence 0.5–0.85 (including "code is fine but the match
- *   is uncertain"), a match boolean that contradicts its own
- *   confidence, or a possibly non-physical scene below the
- *   blocking threshold. No points, no failure verdict on the
- *   project: retry guidance and a fresh code. Stored as
- *   diy_pending (the existing action_type set has no
- *   inconclusive value, and History/caps already understand
- *   pending); the API response carries the precise outcome.
- * - failed: match confidence under 0.5, a confident
- *   non-physical scene, or a strong match whose code is missing
- *   or wrong. No points; the reason says which.
+ *   without being seen), valid confidences, and strong positive
+ *   physical-scene evidence: physicalScene true at
+ *   PHYSICAL_SCENE_APPROVAL_CONFIDENCE or above. Absence of a
+ *   confident non-physical verdict is NOT enough — a weak
+ *   positive (true at 0.3) or a low-confidence negative (false
+ *   at 0.3) proves nothing about the scene and cannot approve.
+ *   This is the only outcome that earns points.
+ * - inconclusive: the evidence is genuinely uncertain — a
+ *   malformed confidence, match confidence 0.5–0.85 (including
+ *   "code is fine but the match is uncertain"), a match boolean
+ *   that contradicts its own confidence, or a scene verdict
+ *   that is neither strong-positive nor confident-negative.
+ *   No points, no failure verdict on the project: retry
+ *   guidance and a fresh code. Stored as diy_pending (the
+ *   existing action_type set has no inconclusive value, and
+ *   History/caps already understand pending); the API response
+ *   carries the precise outcome.
+ * - failed: a confident negative on a required dimension — a
+ *   confident non-physical scene (false at the scene threshold
+ *   or above), a clear no-match (match denied under 0.5), or a
+ *   strong match whose code is missing or wrong. No points;
+ *   the reason says which. Confident negatives are decided
+ *   before uncertain evidence, except the code: an uncertain
+ *   match or scene stays inconclusive even with a bad code,
+ *   because the retry needs a fresh code either way.
  * - unavailable: both AI providers failed. Pending, not a
  *   verdict — never shown as 0% confidence.
  */
@@ -59,6 +75,32 @@ export interface VerifyClassification {
 
 export const APPROVAL_CONFIDENCE = 0.85;
 export const INCONCLUSIVE_FLOOR = 0.5;
+/**
+ * Scene evidence needed to approve: physicalScene must be true
+ * at this confidence or above. The same value, read the other
+ * way, is a confident non-physical verdict (false at this
+ * confidence or above fails). Everything between — weak
+ * positive, low-confidence negative — is inconclusive. Named
+ * separately from APPROVAL_CONFIDENCE so the scene bar can move
+ * without moving the match bar.
+ */
+export const PHYSICAL_SCENE_APPROVAL_CONFIDENCE = 0.85;
+
+/** A confidence is usable only as a finite number inside 0–1. */
+export function isValidConfidence(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+/**
+ * Parse a provider-supplied confidence strictly: a valid 0–1
+ * number passes through unchanged; anything else (out of range,
+ * non-finite, string, boolean, null, missing) becomes NaN, which
+ * the classifiers below treat as a malformed verdict. Never
+ * clamp — 85 is a broken payload, not 100% confidence.
+ */
+export function strictConfidence(value: unknown): number {
+  return isValidConfidence(value) ? value : NaN;
+}
 
 export function classifyVerifyOutcome(verdict: VerifyVerdictInput): VerifyClassification {
   if (verdict.verificationUnavailable) {
@@ -72,16 +114,17 @@ export function classifyVerifyOutcome(verdict: VerifyVerdictInput): VerifyClassi
     };
   }
 
-  // Malformed verdict guard (review18 item 8, synthetic fraud
-  // cases): a non-finite confidence (NaN/Infinity from a broken
-  // provider payload) must never reach the approval branch —
-  // NaN comparisons are all false, so a NaN scene confidence
-  // previously slipped past both non-physical checks and a
-  // strong match + code could still approve. Inconclusive, no
-  // points, fresh code: the photo proved nothing either way.
+  // Malformed verdict guard (review18 item 8; strict range
+  // validation, review point 5): a confidence that is not a
+  // finite number inside 0–1 must never reach the approval
+  // branch. NaN comparisons are all false, so a NaN scene
+  // confidence once slipped past both non-physical checks; a
+  // finite 85 or 1.2 was clamped to 1.0 by the parsers and
+  // approved as certainty. Inconclusive, no points, fresh
+  // code: the photo proved nothing either way.
   if (
-    !Number.isFinite(verdict.projectMatchConfidence) ||
-    !Number.isFinite(verdict.physicalSceneConfidence)
+    !isValidConfidence(verdict.projectMatchConfidence) ||
+    !isValidConfidence(verdict.physicalSceneConfidence)
   ) {
     return {
       outcome: 'inconclusive',
@@ -94,13 +137,21 @@ export function classifyVerifyOutcome(verdict: VerifyVerdictInput): VerifyClassi
     };
   }
 
-  const confidence = Math.min(1, Math.max(0, verdict.projectMatchConfidence));
-  const nonPhysical = !verdict.physicalScene && verdict.physicalSceneConfidence >= APPROVAL_CONFIDENCE;
-  const possiblyNonPhysical =
-    !verdict.physicalScene && verdict.physicalSceneConfidence >= INCONCLUSIVE_FLOOR && !nonPhysical;
+  const confidence = verdict.projectMatchConfidence;
+  // Scene evidence, three ways: strong positive (the only kind
+  // that can approve), confident negative (fails), and
+  // everything else — weak positive or low-confidence negative
+  // — which is uncertain and can do neither.
+  const strongPhysicalScene =
+    verdict.physicalScene &&
+    verdict.physicalSceneConfidence >= PHYSICAL_SCENE_APPROVAL_CONFIDENCE;
+  const nonPhysical =
+    !verdict.physicalScene &&
+    verdict.physicalSceneConfidence >= PHYSICAL_SCENE_APPROVAL_CONFIDENCE;
+  const sceneUncertain = !strongPhysicalScene && !nonPhysical;
   const strongMatch = verdict.projectMatch && confidence >= APPROVAL_CONFIDENCE;
 
-  if (strongMatch && verdict.codeVisible && verdict.codeOk && !nonPhysical && !possiblyNonPhysical) {
+  if (strongMatch && verdict.codeVisible && verdict.codeOk && strongPhysicalScene) {
     return {
       outcome: 'approved',
       isApproved: true,
@@ -122,33 +173,56 @@ export function classifyVerifyOutcome(verdict: VerifyVerdictInput): VerifyClassi
     };
   }
 
-  // Uncertain match: the 0.5–0.85 band, or a boolean that
-  // contradicts its confidence (match claimed under 0.5, or
-  // match denied at 0.85+). Either way the photo has not proved
-  // or disproved the project, whatever the code says.
+  // Clear no-match: the match is denied below the inconclusive
+  // floor. That is a confident negative on the project itself,
+  // so it fails even when the scene evidence is uncertain —
+  // scene uncertainty cannot make an absent project uncertain.
+  if (!verdict.projectMatch && confidence < INCONCLUSIVE_FLOOR) {
+    return {
+      outcome: 'failed',
+      isApproved: false,
+      actionType: 'diy_failed',
+      reasonCode: 'project_not_shown',
+      failureReason: 'This photo does not show the completed project yet.',
+      retryGuidance: 'Finish the project, then retake showing the whole project and the fresh code beside it.',
+    };
+  }
+
+  // Uncertain evidence: the match is in the 0.5–0.85 band, its
+  // boolean contradicts its confidence (match claimed under
+  // 0.5, or match denied at 0.85+), or the scene verdict is
+  // neither strong-positive nor confident-negative. Either way
+  // the photo has not proved the project, whatever the code
+  // says — and the retry needs a fresh code regardless.
   const uncertainMatch =
     (confidence >= INCONCLUSIVE_FLOOR && confidence < APPROVAL_CONFIDENCE) ||
     (verdict.projectMatch && confidence < INCONCLUSIVE_FLOOR) ||
     (!verdict.projectMatch && confidence >= APPROVAL_CONFIDENCE);
-  if (uncertainMatch || possiblyNonPhysical) {
+  if (uncertainMatch || sceneUncertain) {
     const codeNote = !verdict.codeVisible
       ? ' The code also could not be read.'
       : !verdict.codeOk
         ? ' The code in the photo also did not match.'
         : '';
+    const uncertainWhat =
+      uncertainMatch && sceneUncertain
+        ? 'the photo does not clearly show the finished project, and it is not clear it is a photo of a real scene'
+        : sceneUncertain
+          ? 'it is not clear this is a photo of a real scene'
+          : 'the photo does not clearly show the finished project yet';
     return {
       outcome: 'inconclusive',
       isApproved: false,
       actionType: 'diy_pending',
-      reasonCode: possiblyNonPhysical && !uncertainMatch ? 'scene_uncertain' : 'match_uncertain',
-      failureReason: `Inconclusive — the photo does not clearly show the finished project yet.${codeNote}`,
+      reasonCode: sceneUncertain && !uncertainMatch ? 'scene_uncertain' : 'match_uncertain',
+      failureReason: `Inconclusive — ${uncertainWhat}.${codeNote}`,
       retryGuidance:
         'No points yet, and this is not a failure. Retake in good light showing the whole project and the fresh code on paper beside it.',
     };
   }
 
-  // From here the match is either strong (so the code is the
-  // problem) or clearly absent.
+  // From here the match is strong and the scene is strong
+  // positive, so the code is the only problem left.
   if (strongMatch && !verdict.codeVisible) {
     return {
       outcome: 'failed',
@@ -181,15 +255,24 @@ export function classifyVerifyOutcome(verdict: VerifyVerdictInput): VerifyClassi
 
 /**
  * Feedback-only (gallery) classification: no code, no points.
- * Same confidence bands, so a gallery check and a points check
- * describe the same photo the same way.
+ * Same confidence bands and the same strict validation, so a
+ * gallery check and a points check describe the same photo the
+ * same way: an out-of-range or non-finite confidence is
+ * inconclusive, never clamped into a match.
  */
 export function classifyMatchOnly(verified: boolean, confidence: number): {
   outcome: 'match' | 'inconclusive' | 'no_match';
   failureReason: string | null;
   retryGuidance: string | null;
 } {
-  const value = Math.min(1, Math.max(0, confidence));
+  if (!isValidConfidence(confidence)) {
+    return {
+      outcome: 'inconclusive',
+      failureReason: 'Inconclusive — the check returned an unreadable result.',
+      retryGuidance: 'Try again with a clearer photo in good light showing the whole project.',
+    };
+  }
+  const value = confidence;
   const uncertain =
     (value >= INCONCLUSIVE_FLOOR && value < APPROVAL_CONFIDENCE) ||
     (verified && value < INCONCLUSIVE_FLOOR) ||

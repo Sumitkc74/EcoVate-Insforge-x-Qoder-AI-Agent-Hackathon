@@ -118,6 +118,15 @@ verify row showing `service_table=true`, the
 key — replace the secret, never grant `anon`/
 `authenticated` on this table.
 
+**Verified 2026-12-28 (production):** run-once SQL 11 and
+SQL 12 (migration 0019, above) were run in production, the
+GitHub `SUPABASE_SERVICE_ROLE_KEY` secret was replaced with
+an `sb_secret…` key (value not recorded here), and
+Maintenance workflow run #7 completed green at `d571411`.
+That is the rate-limit verification evidence for production.
+It does not by itself prove the manual `--apply` delete
+path, which remains manual-only as described above.
+
 User content — `users`, `scans`, `user_actions`, checklists,
 supplies — has **no** age retention here. Deleting it is the
 user's decision (History/account delete) or the guest-expiry

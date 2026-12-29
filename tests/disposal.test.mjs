@@ -7,7 +7,9 @@
 // vision score.
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-const { assessDisposal, disposalJurisdictionForPlace, DISPOSAL_ROUTES, DISPOSAL_RULES, recyclingBenefitStatus } = await import('../src/lib/disposal.ts');
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const { assessDisposal, assessCanonicalDisposal, parseCanonicalDisposalInput, disposalClarificationQuestion, disposalJurisdictionForPlace, DISPOSAL_ROUTES, DISPOSAL_RULES, recyclingBenefitStatus } = await import('../src/lib/disposal.ts');
 const route = (material, condition, context) =>
   assessDisposal(material, condition, context).disposal_recommendation;
 
@@ -105,9 +107,9 @@ assert.equal(route('plastic film', 'clean', { item: 'plastic bag', place: 'King 
 // --- Production wiring: callers pass item/packaging; the
 // results page passes the browser-only place ---
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-assert.match(read('src/lib/agents/coordinator-agent.ts'), /item: \[partialData\.product_name, disposalItemContext\][\s\S]*?packagingType: partialData\.packaging_type/);
-assert.match(read('src/lib/results-scan.ts'), /item: scan\.product_name, packagingType: result\.packagingType/);
-assert.match(read('src/lib/scan-dedupe.ts'), /packagingType: storedPackagingType/);
+assert.match(read('src/lib/agents/coordinator-agent.ts'), /disposal_input = \{[\s\S]*?item: \[partialData\.product_name, disposalItemContext\]/);
+assert.match(read('src/lib/results-scan.ts'), /parseCanonicalDisposalInput\(scan\.disposal_input\)/);
+assert.match(read('src/lib/scan-dedupe.ts'), /parseCanonicalDisposalInput\(stored\.disposal_input\)/);
 assert.match(read('src/app/results/page.tsx'), /place: recycleCity/);
 assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
 
@@ -132,6 +134,21 @@ assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
   assert.equal(bottleHere.local_eligibility, 'accepted_curbside');
   assert.equal(bottleNoPlace.local_eligibility, 'unconfirmed');
   assert.equal(recyclingBenefitStatus(bottleHere), 'countable_if_recycled');
+  // Generic/jurisdiction-blind recycle route: local eligibility
+  // is unconfirmed, so the benefit is hypothetical-only even
+  // though the route says recycle. Countable needs BOTH
+  // confirmed local acceptance and the recycle route.
+  assert.equal(bottleNoPlace.disposal_recommendation, 'recycle');
+  assert.equal(recyclingBenefitStatus(bottleNoPlace), 'hypothetical_only');
+  assert.equal(recyclingBenefitStatus(
+    { ...bottleHere, disposal_recommendation: 'check_local_rules' }),
+    'hypothetical_only', 'accepted eligibility without recycle route');
+  assert.equal(recyclingBenefitStatus(
+    { ...bottleNoPlace, material_recyclability: 'unknown' }),
+    'hypothetical_only', 'generic recycle route, unsupported material class');
+  assert.equal(recyclingBenefitStatus(
+    { ...bottleHere, local_eligibility: 'not_accepted_curbside' }),
+    'hypothetical_only', 'recycle route but not accepted here');
   // Contaminated cardboard: recyclable material, ineligible item.
   const soiled = assessDisposal('cardboard', 'contaminated', { item: 'pizza box, food-soiled', jurisdiction: 'seattle' });
   assert.equal(soiled.material_recyclability, 'commonly_recyclable');
@@ -287,6 +304,42 @@ assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
   const brokenResult = evaluateDisposalThresholds(labels, broken, 'oracle');
   assert.equal(brokenResult.verdict, 'not_met');
   assert.equal(brokenResult.metrics.confusion['compost->general_waste'], 1);
+  // Documented CLI invocations as subprocesses (arg parsing:
+  // --dataset-kind omitted must not drop the labels path).
+  const checker = fileURLToPath(new URL('../eval/check-disposal-thresholds.mjs', import.meta.url));
+  const labelsPath = fileURLToPath(new URL('../eval/disposal/labels.jsonl', import.meta.url));
+  const predsPath = fileURLToPath(new URL('../eval/disposal/predictions-assessdisposal-oracle.jsonl', import.meta.url));
+  const runChecker = (args) => spawnSync(process.execPath, [checker, ...args],
+    { encoding: 'utf8' });
+  for (const [args, status, verdict] of [
+    [[labelsPath, predsPath], 0, 'proposed disposal gates (oracle): met'],
+    [[labelsPath, predsPath, '--dataset-kind', 'oracle'], 0, 'proposed disposal gates (oracle): met'],
+    [[labelsPath, predsPath, '--dataset-kind', 'independent'], 0, 'proposed disposal gates (independent): reporting_only'],
+    [[labelsPath, predsPath, '--enforce'], 0, 'proposed disposal gates (oracle): met'],
+    [[labelsPath, predsPath, '--dataset-kind', 'oracle', '--enforce'], 0, 'proposed disposal gates (oracle): met'],
+    [[labelsPath, predsPath, '--dataset-kind', 'independent', '--enforce'], 1, 'proposed disposal gates (independent): reporting_only'],
+  ]) {
+    const r = runChecker(args);
+    assert.equal(r.status, status, `checker ${args.join(' ')}: ${r.stderr}`);
+    assert.ok(r.stdout.includes(verdict), `checker ${args.join(' ')} stdout: ${r.stdout}`);
+  }
+  // Missing paths / dangling flag value still refuse with usage.
+  for (const args of [[], [labelsPath], [labelsPath, predsPath, '--dataset-kind']]) {
+    const r = runChecker(args);
+    assert.equal(r.status, 2, `checker ${args.join(' ')}`);
+    assert.match(r.stderr, /usage: node eval\/check-disposal-thresholds\.mjs/);
+  }
+}
+
+// Canonical disposal input: same observations, place-only change.
+{
+  const input = parseCanonicalDisposalInput({ physical_material: 'plastic', contamination: 'clean', item: 'water bottle, inseparable composite with metal', packaging_type: 'bottle', place: 'Seattle' });
+  assert.ok(input && !('place' in input));
+  assert.equal(assessCanonicalDisposal(input).disposal_recommendation,
+    assessDisposal('plastic', 'clean', { item: input.item, packagingType: 'bottle' }).disposal_recommendation);
+  assert.equal(parseCanonicalDisposalInput('nope'), null);
+  assert.match(disposalClarificationQuestion(assessDisposal(null, null, {})) ?? '', /made of/);
+  assert.equal(disposalClarificationQuestion(assessDisposal('plastic', 'clean', { item: 'water bottle', packagingType: 'bottle', place: 'Seattle' })), null);
 }
 
 console.log('disposal: all passed (oracle 117/117 route, 117/117 recyclable, 0 false-recyclable)');

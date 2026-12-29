@@ -9,7 +9,7 @@ in this folder turns a protocol into a result.
 | Doc | Covers | Status |
 | --- | --- | --- |
 | [artifacts-manifest.md](artifacts-manifest.md) | Hashes/counts identifying fixtures + predictions without committing them | Tooling live: `scripts/eval-manifest.mjs`, `eval/artifacts-manifest.json` |
-| [acceptance-thresholds.md](acceptance-thresholds.md) | Shipped lib constants (mirror) + proposed pass/fail gates | Constants measured from `src/lib` 2026-12-26; gates **proposed, not owner-approved** |
+| [acceptance-thresholds.md](acceptance-thresholds.md) | Shipped lib constants (mirror) + pass/fail gates | Constants measured from `src/lib` 2026-12-26; disposal thresholds **adopted 2026-12-28 as a mandatory v1 gate, unmet** (no independent dataset); other gates proposed |
 | [household-smartphone-protocol.md](household-smartphone-protocol.md) | Real phone-photo dataset: quotas, labelling, splits, gates | **Protocol only — dataset does not exist**; collection kit in `eval/collection-kit/` (templates/checklist/validator, synthetic dry run only) |
 | [weights-validation-protocol.md](weights-validation-protocol.md) | Measuring assumed packaging weights | **Protocol only — no measured weights exist**; entry template + weigh list + validator in `eval/collection-kit/weights/` |
 
@@ -35,4 +35,6 @@ Rules that apply to every number quoted from these docs:
    and counts (`eval/artifacts-manifest.json`), never the rows.
 4. Synthetic data (`eval/verify/`) never sets or justifies a
    threshold. Proposed gates never read as release verdicts until
-   the owner adopts them.
+   the owner adopts them. The disposal thresholds are adopted
+   (2026-12-28, mandatory for v1.0.0) and unmet: adoption is the
+   release-gate wording, not evidence the gate passes.

@@ -218,7 +218,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     // the stored scan with no AI call and no attempt spent.
     // Product/packaging/materials changes invalidate it (fresh
     // analysis); a condition or size change recalculates the
-    // deterministic parts (disposal, score gate, weight/CO2e)
+    // deterministic parts (disposal, material score, weight/CO2e)
     // and persists them — see lib/scan-dedupe.ts. The disposal
     // columns need migration 0016 and packaging_size_band
     // 0017; until they exist the select falls back to the older
@@ -235,9 +235,9 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         .limit(1)
         .maybeSingle();
       let { data: existing, error: dedupeError } = await dedupeSelect(
-        'id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error, material_condition, disposal_recommendation, packaging_size_band',
+        'id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error, material_condition, disposal_recommendation, packaging_size_band, disposal_input',
       );
-      if (dedupeError && /material_condition|disposal_recommendation|packaging_size_band|42703|PGRST204/.test(
+      if (dedupeError && /material_condition|disposal_recommendation|packaging_size_band|disposal_input|42703|PGRST204/.test(
         `${(dedupeError as { code?: string }).code || ''} ${dedupeError.message || ''}`,
       )) {
         ({ data: existing, error: dedupeError } = await dedupeSelect(
@@ -268,9 +268,10 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
           materialUnknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
           sizeBand: effectiveSize,
         });
-        // Re-decide with the recomputed research score so a
-        // condition correction back to clean never serves the
-        // stale 0 the contaminated state persisted.
+        // Re-decide with the recomputed research score: the
+        // material score is independent of condition/disposal,
+        // and recomputing repairs legacy rows whose stored
+        // score was zeroed by a non-recycle disposal route.
         const finalDecision = decideScanDedupe(row, packagingType, {
           productName: submittedProduct,
           packagingType: submittedPackaging,
@@ -286,6 +287,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
           const update: Record<string, unknown> = {
             material_condition: decision.materialCondition,
             disposal_recommendation: decision.disposal.disposal_recommendation,
+            disposal_input: decision.disposalInput,
             recyclability_score: finalDecision.recyclabilityScore,
             carbon_footprint: research.result?.carbon_footprint_kg ?? row.carbon_footprint,
           };
@@ -321,6 +323,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
             packaging_size_band: effectiveSize,
             material_condition: decision.materialCondition,
             disposal: decision.disposal,
+            disposal_input: decision.disposalInput,
             material_breakdown: research.result?.material_breakdown ?? [],
             material_breakdown_basis: research.result?.material_breakdown_basis ?? 'unknown',
             material_breakdown_estimated: research.result?.material_breakdown_estimated ?? false,
@@ -623,6 +626,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       diy_ideas: coordinatorResult.data!.diy_ideas || [],
       material_condition: coordinatorResult.data!.material_condition ?? null,
       disposal_recommendation: coordinatorResult.data!.disposal?.disposal_recommendation ?? null,
+      disposal_input: coordinatorResult.data!.disposal_input ?? null,
       ...(submittedSize !== 'unknown' ? { packaging_size_band: submittedSize } : {}),
       image_hash: imageHash,
       ...(coordinatorResult.data!.scan_source
@@ -639,10 +643,10 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         .select()
         .single();
 
-      if (dbError && /diy_ideas|scan_source|image_hash|material_condition|disposal_recommendation|packaging_size_band|42703/.test(
+      if (dbError && /diy_ideas|scan_source|image_hash|material_condition|disposal_recommendation|packaging_size_band|disposal_input|42703/.test(
         `${(dbError as { code?: string }).code || ''} ${(dbError as { message?: string }).message || ''}`,
       )) {
-        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, material_condition: _dc, disposal_recommendation: _dd, packaging_size_band: _ds, ...fallbackData } = scanData;
+        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, material_condition: _dc, disposal_recommendation: _dd, packaging_size_band: _ds, disposal_input: _di, ...fallbackData } = scanData;
         ({ data: scanRecord, error: dbError } = await serverDb
           .from('scans')
           .insert([fallbackData])

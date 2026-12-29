@@ -7,10 +7,11 @@ import { recordAiMetric, recordDbFailureAlert } from '@/lib/alerts';
  * Points mode (default): the photo must be taken with the in-app
  * camera and show the challenge code — issued by
  * /api/verify/challenge, written on paper beside the finished
- * project. The server decides the award from two separate results:
- * the project match and the visible evidence (the code). A visual
- * match alone earns nothing, and the model's guess about whether an
- * image is AI-generated is never an award input. Points are
+ * project. The server decides the award from three separate
+ * results: the project match, the visible evidence (the code),
+ * and strong positive evidence of a real physical scene — each
+ * with a strictly valid 0–1 confidence (see verify-outcome.ts).
+ * A visual match alone earns nothing. Points are
  * factor-based (scan materials + assumed weight x published
  * avoided-vs-landfill factors, base 10 + 20/kg capped at 1 kg);
  * the AI idea's own CO2 estimate never drives them.
@@ -28,7 +29,13 @@ import { recordAiMetric, recordDbFailureAlert } from '@/lib/alerts';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { serverDb, serverStorage } from '@/lib/data/supabase';
-import { verifyChallengeWithGroq, verifyMatchWithGroq, ChallengeVerdict } from '@/lib/vision/groq-vision';
+import { verifyChallengeWithGroq, verifyMatchWithGroq } from '@/lib/vision/groq-vision';
+import {
+  parseChallengeVerdict,
+  parseMatchVerdict,
+  type ChallengeVerdict,
+  type MatchVerdict,
+} from '@/lib/verify/parse-verdict';
 import { matchAsk, physicalSceneAsk } from '@/lib/verify/verify-prompts';
 import { uploadImage, storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
 import {
@@ -49,7 +56,7 @@ import { validateChallengeToken, normalizeCode } from '@/lib/verify/verify-chall
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
-import { classifyMatchOnly, classifyVerifyOutcome } from '@/lib/verify/verify-outcome';
+import { classifyMatchOnly, classifyVerifyOutcome, isValidConfidence } from '@/lib/verify/verify-outcome';
 import { withVerifyOutcome } from '@/lib/verify/outcome-store';
 import { duplicateLookupFilter, formatPhotoHashes, isDuplicatePhoto, parsePhotoHashes, resolvePhotoHashes } from '@/lib/verify/photo-hash';
 import { assessServerPhotoHashAsync } from '@/lib/verify/server-photo-hash';
@@ -60,8 +67,6 @@ import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { createHash } from 'node:crypto';
 import { isMissingObjectError, warnMissingMigration } from '@/lib/migration-status';
 import { invalidateLeaderboardCache } from '@/lib/leaderboard-cache';
-
-type MatchVerdict = { verified: boolean; confidence: number; feedback: string };
 
 async function downloadScanPhoto(scanImageUrl: string | null): Promise<string | null> {
   const key = storageKeyFromUrl(scanImageUrl ?? null);
@@ -81,27 +86,6 @@ async function downloadScanPhoto(scanImageUrl: string | null): Promise<string | 
     console.error('Scan photo download failed, skipping scan-match check:', err);
     return null;
   }
-}
-
-function parseChallengeVerdict(parsed: Record<string, unknown>): ChallengeVerdict {
-  const codeSeen = typeof parsed.codeSeen === 'string' && parsed.codeSeen.trim() !== '' ? parsed.codeSeen.trim() : null;
-  return {
-    projectMatch: Boolean(parsed.projectMatch),
-    projectMatchConfidence: Math.min(1, Math.max(0, Number(parsed.projectMatchConfidence) || 0)),
-    codeSeen,
-    codeVisible: Boolean(parsed.codeVisible) && codeSeen !== null,
-    physicalScene: parsed.physicalScene !== false,
-    physicalSceneConfidence: Math.min(1, Math.max(0, Number(parsed.physicalSceneConfidence) || 0)),
-    feedback: String(parsed.feedback || 'No feedback provided'),
-  };
-}
-
-function parseMatchVerdict(parsed: Record<string, unknown>): MatchVerdict {
-  return {
-    verified: Boolean(parsed.verified),
-    confidence: Math.min(1, Math.max(0, Number(parsed.confidence) || 0)),
-    feedback: String(parsed.feedback || 'No feedback provided'),
-  };
 }
 
 export async function POST(request: NextRequest) {
@@ -291,7 +275,9 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         success: true,
         feedbackOnly: true,
         verified: verdict.verified,
-        confidence: verdict.confidence,
+        // A malformed confidence is shown as no number at all,
+        // never as a clamped or invented percentage.
+        confidence: isValidConfidence(verdict.confidence) ? verdict.confidence : null,
         feedback: verdict.feedback,
         outcome: matchOutcome.outcome,
         inconclusive: matchOutcome.outcome === 'inconclusive',
@@ -650,21 +636,20 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       console.error('Image upload error:', uploadError);
     }
 
-    // Determine the award. Two separate results, both required:
-    // the project match, and the visible evidence — the code read
-    // from the photo must be the code issued for this attempt. A
-    // visual match alone earns nothing, and no judgement about
-    // whether the image looks AI-generated is consulted at all.
+    // Determine the award. Three separate results, all required:
+    // the project match, the visible evidence — the code read
+    // from the photo must be the code issued for this attempt —
+    // and strong positive evidence of a real physical scene. A
+    // visual match alone earns nothing.
     const codeOk = verdict.codeVisible
       && verdict.codeSeen !== null
       && normalizeCode(verdict.codeSeen) === normalizeCode(issuedCode);
     // One classifier decides approved / inconclusive / failed /
-    // unavailable (see lib/verify/verify-outcome.ts). The award
-    // criteria are unchanged — strong match, code read back, no
-    // confident non-physical verdict — but uncertain evidence
-    // (match confidence 0.5–0.85, code fine or not) is now an
-    // explicit inconclusive outcome with retry guidance, stored
-    // as diy_pending and earning no points, instead of being
+    // unavailable (see lib/verify/verify-outcome.ts): strong
+    // match, code read back, scene true at 0.85+, and strictly
+    // valid 0–1 confidences — anything else earns no points,
+    // with uncertain evidence an explicit inconclusive outcome
+    // (retry guidance, stored diy_pending) instead of being
     // split between pending and failed by the code result.
     const classification = classifyVerifyOutcome({
       projectMatch: verdict.projectMatch,
@@ -676,6 +661,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       verificationUnavailable,
     });
     const isApproved = classification.isApproved;
+    // Stored/shown match confidence: the model's number only
+    // when it was a valid 0–1 confidence. A malformed value
+    // (85, NaN, missing) is stored and shown as null — no
+    // clamped or invented percentage in History or on screen.
+    const displayConfidence = isValidConfidence(verdict.projectMatchConfidence)
+      ? verdict.projectMatchConfidence
+      : null;
     // The stored/shown feedback leads with the plain reason and
     // keeps the model's own explanation after it, so History
     // shows both why it did not pass and what the model saw.
@@ -766,7 +758,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       };
       const withVerdict = {
         ...withFeedback,
-        verify_match_confidence: verdict.projectMatchConfidence,
+        verify_match_confidence: displayConfidence,
         verify_code_seen: verdict.codeSeen,
         verify_code_ok: codeOk,
       };
@@ -857,7 +849,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       // Pending/Not-verified wording); `approved` is the award
       // (match + code) and is what earns points.
       verified: verdict.projectMatch,
-      confidence: verdict.projectMatchConfidence,
+      confidence: displayConfidence,
       outcome: classification.outcome,
       inconclusive: classification.outcome === 'inconclusive',
       failureReason: classification.failureReason,

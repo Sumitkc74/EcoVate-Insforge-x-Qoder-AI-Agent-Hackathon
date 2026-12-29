@@ -22,7 +22,10 @@ assert.equal(same.materialCondition, 'clean');
 assert.equal(same.disposal.disposal_recommendation, 'recycle');
 assert.equal(same.recyclabilityScore, 95);
 
-// Condition change: no invalidation, disposal + score recalculated.
+// Condition change: no invalidation, disposal recalculated.
+// The material score is independent of condition/disposal:
+// contaminated cardboard keeps its cardboard score (95), it is
+// NOT zeroed because the route here is not recycling.
 const dirty = decideScanDedupe(stored, 'box', {
   productName: '', packagingType: '', materials: [],
   materialCondition: 'contaminated',
@@ -32,18 +35,40 @@ assert.equal(dirty.conditionChanged, true);
 assert.equal(dirty.materialCondition, 'contaminated');
 assert.equal(dirty.disposal.disposal_recommendation, 'check_local_rules');
 assert.equal(dirty.disposal.recyclable, false);
-assert.equal(dirty.recyclabilityScore, 0);
+assert.equal(dirty.recyclabilityScore, 95);
+assert.equal(dirty.scoreStale, false);
+// Same with a recomputed research score supplied.
+assert.equal(decideScanDedupe(stored, 'box', {
+  productName: '', packagingType: '', materials: [],
+  materialCondition: 'contaminated',
+}, 95).recyclabilityScore, 95);
 
-// Back to clean from a zeroed stored score: disposal recovers,
-// score stays 0 and is flagged stale (cannot un-zero honestly).
+// Legacy row zeroed by the old disposal override, no recomputed
+// score: the suspect 0 is flagged stale and served as unknown
+// (null), never as the material score — whatever the condition.
 const cleaned = decideScanDedupe(
   { ...stored, material_condition: 'contaminated', recyclability_score: 0 },
   'box',
   { productName: '', packagingType: '', materials: [], materialCondition: 'clean' },
 );
 assert.equal(cleaned.disposal.disposal_recommendation, 'recycle');
-assert.equal(cleaned.recyclabilityScore, 0);
+assert.equal(cleaned.recyclabilityScore, null);
 assert.equal(cleaned.scoreStale, true);
+// No disposal-based score override anywhere in the scan paths.
+for (const f of ['src/lib/agents/coordinator-agent.ts', 'src/lib/scan-dedupe.ts',
+  'src/app/api/scan/route.ts', 'src/app/api/scan/retry/route.ts',
+  'src/app/api/scan-corrections/route.ts', 'src/lib/results-scan.ts']) {
+  assert.doesNotMatch(read(f), /recyclable === false[^\n]*recyclability_?[Ss]core\s*=\s*0|recyclability_?[Ss]core[^\n]*\?\s*0\s*:/,
+    `${f} must not zero the material score from disposal`);
+}
+// Stored-scan mapping prefers the recomputed material score
+// over a legacy disposal-zeroed stored score.
+const { scanResultFromStored } = await import('../src/lib/results-scan.ts');
+assert.equal(scanResultFromStored({
+  scan: { product_name: 'Box', materials: ['cardboard'], recyclability_score: 0, material_condition: 'contaminated' },
+  packagingType: 'box', diyIdeas: [],
+  research: { recyclability_score: 95, material_breakdown: [{ material: 'cardboard', percentage: 100 }] },
+}).recyclability_score, 95);
 
 // Missing stored disposal (pre-0016 row) is recalculated, not dropped.
 const legacy = decideScanDedupe(

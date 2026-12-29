@@ -7,15 +7,17 @@
  * invalidate dedupe (fresh analysis). A material-condition
  * change does not need new AI: disposal is a deterministic
  * function of material + condition (lib/disposal.ts), so the
- * deduped answer recalculates it (and the recyclability score
- * it gates) and the route persists the new condition/disposal
- * on the stored row. Before this, dedupe dropped the disposal
- * fields entirely and ignored condition, so a clean cardboard
- * box re-scanned as contaminated came back with no disposal
- * route and the old score.
+ * deduped answer recalculates it and the route persists the
+ * new condition/disposal on the stored row. The recyclability
+ * score is a material estimate, independent of condition and
+ * disposal route: contaminated cardboard keeps its cardboard
+ * score while its route changes. Before this, dedupe dropped
+ * the disposal fields entirely and ignored condition, so a
+ * clean cardboard box re-scanned as contaminated came back
+ * with no disposal route.
  */
 import { derivePrimaryMaterial } from './primary-material';
-import { assessDisposal, parseMaterialConditionValue, type DisposalAssessment } from './disposal';
+import { assessCanonicalDisposal, parseCanonicalDisposalInput, parseMaterialConditionValue, type CanonicalDisposalInput, type DisposalAssessment } from './disposal';
 import type { MaterialCondition } from './vision/material-prompt';
 
 export interface StoredScanForDedupe {
@@ -23,6 +25,7 @@ export interface StoredScanForDedupe {
   materials?: unknown;
   material_condition?: unknown;
   disposal_recommendation?: unknown;
+  disposal_input?: unknown;
   recyclability_score?: unknown;
 }
 
@@ -43,14 +46,27 @@ export interface DedupeDecision {
   conditionChanged: boolean;
   /** Disposal recalculated for materialCondition (never stale). */
   disposal: DisposalAssessment;
+  disposalInput: CanonicalDisposalInput;
   /**
-   * Recyclability score: 0 when disposal says not recyclable;
-   * when the condition changed, the route's recomputed research
-   * score (never a stale stored 0 left by the old condition);
-   * otherwise the stored score. `scoreStale` only when a
-   * condition change could not be recomputed.
+   * Material recyclability score, independent of condition and
+   * disposal route (never zeroed because the route here is not
+   * recycling). The route's recomputed research score wins
+   * whenever supplied — it also repairs legacy rows whose
+   * stored score was zeroed by the old disposal override.
+   * Without a recomputed score the stored score stands, except
+   * a suspect legacy 0 (see `scoreStale`), which is served as
+   * null (unknown) rather than as a material score.
    */
   recyclabilityScore: number | null;
+  /**
+   * True when the stored score is 0 for a commonly recyclable
+   * material and no recomputed material score was supplied:
+   * that 0 is indistinguishable from a legacy disposal-zeroed
+   * score, so it cannot be served as the material score. A
+   * genuine material 0 (film/foam/trash: limited/not
+   * recyclable) is not stale, and neither is any score once a
+   * recomputed material score is available.
+   */
   scoreStale: boolean;
 }
 
@@ -84,7 +100,11 @@ export function decideScanDedupe(
   // Always recalculate from material + effective condition: a
   // stored disposal_recommendation written under an older rule
   // (or missing, pre-0016 rows) must not be served as current.
-  const disposal = assessDisposal(derivePrimaryMaterial(materials, storedPackagingType), materialCondition, { item: typeof stored.product_name === 'string' ? stored.product_name : null, packagingType: storedPackagingType });
+  const storedInput = parseCanonicalDisposalInput(stored.disposal_input);
+  const disposalInput: CanonicalDisposalInput = storedInput
+    ? { ...storedInput, contamination: materialCondition }
+    : { physical_material: derivePrimaryMaterial(materials, storedPackagingType), contamination: materialCondition, item: typeof stored.product_name === 'string' ? stored.product_name : null, packaging_type: storedPackagingType };
+  const disposal = assessCanonicalDisposal(disposalInput);
 
   const storedScore =
     typeof stored.recyclability_score === 'number' &&
@@ -94,19 +114,20 @@ export function decideScanDedupe(
   const recomputed =
     typeof recomputedScore === 'number' && Number.isFinite(recomputedScore)
       ? recomputedScore : null;
-  const recyclabilityScore =
-    disposal.recyclable === false ? 0
-    : conditionChanged && recomputed !== null ? recomputed
-    : storedScore;
   const scoreStale =
-    conditionChanged && disposal.recyclable !== false &&
-    storedScore === 0 && recomputed === null;
+    recomputed === null && storedScore === 0 &&
+    disposal.material_recyclability === 'commonly_recyclable';
+  const recyclabilityScore =
+    recomputed !== null ? recomputed
+    : scoreStale ? null
+    : storedScore;
 
   return {
     invalidate,
     materialCondition,
     conditionChanged,
     disposal,
+    disposalInput,
     recyclabilityScore,
     scoreStale,
   };

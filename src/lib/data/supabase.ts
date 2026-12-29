@@ -268,6 +268,7 @@ export interface ScanResult {
   material_unknown?: boolean;
   material_condition?: 'clean'|'contaminated'|'mixed_materials'|'unknown'|null;
   disposal?: import('../disposal').DisposalAssessment;
+  disposal_input?: import('../disposal').CanonicalDisposalInput | null;
   // How the details were obtained: manual entry, AI vision, or
   // the on-device reading when vision failed. Shown as a tag.
   scan_source?: 'manual' | 'ai_vision' | 'on_device';

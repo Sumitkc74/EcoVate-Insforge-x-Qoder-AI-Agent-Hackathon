@@ -12,6 +12,20 @@ const cleaned = decideScanDedupe(
   'box', { productName: '', packagingType: '', materials: [], materialCondition: 'clean' }, 95);
 assert.equal(cleaned.recyclabilityScore, 95, 'recomputed score, not stale 0');
 assert.equal(cleaned.scoreStale, false);
+// Recomputed material score repairs a legacy zeroed row even
+// with no condition change, and a contaminated route does not
+// zero it; a genuine material 0 (plastic film) is not stale.
+const legacySame = decideScanDedupe(
+  { product_name: 'Box', materials: ['cardboard'], material_condition: 'contaminated', recyclability_score: 0 },
+  'box', { productName: '', packagingType: '', materials: [], materialCondition: null }, 95);
+assert.equal(legacySame.conditionChanged, false);
+assert.equal(legacySame.disposal.recyclable, false);
+assert.equal(legacySame.recyclabilityScore, 95);
+const film = decideScanDedupe(
+  { product_name: 'Bag', materials: ['plastic film'], material_condition: 'clean', recyclability_score: 0 },
+  'bag', { productName: '', packagingType: '', materials: [], materialCondition: null });
+assert.equal(film.recyclabilityScore, 0, 'genuine material 0 stands');
+assert.equal(film.scoreStale, false);
 const scanRoute = read('src/app/api/scan/route.ts');
 assert.match(scanRoute, /correctionSaved: false/);
 assert.match(scanRoute, /status: 503/);

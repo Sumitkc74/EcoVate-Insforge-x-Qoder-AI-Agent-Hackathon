@@ -256,7 +256,13 @@ export async function runCoordinatorAgent(
     // disposal. Record it as its own monitored error and answer
     // 'unknown / check local rules' instead of inventing a route.
     try {
-      partialData.disposal = assessDisposal(derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type), partialData.material_condition ?? null, { item: [partialData.product_name, disposalItemContext].filter(Boolean).join(', '), packagingType: partialData.packaging_type });
+      partialData.disposal_input = {
+        physical_material: derivePrimaryMaterial(partialData.detected_materials, partialData.packaging_type),
+        contamination: partialData.material_condition ?? null,
+        item: [partialData.product_name, disposalItemContext].filter(Boolean).join(', ') || null,
+        packaging_type: partialData.packaging_type ?? null,
+      };
+      partialData.disposal = assessDisposal(partialData.disposal_input.physical_material, partialData.disposal_input.contamination, { item: partialData.disposal_input.item, packagingType: partialData.disposal_input.packaging_type });
     } catch (disposalError) {
       console.error('Disposal assessment failed:', disposalError);
       errors.push('Disposal assessment failed; disposal is unknown for this scan.');
@@ -278,7 +284,12 @@ export async function runCoordinatorAgent(
         rule_id: 'assessment-failed',
       };
     }
-    if (partialData.disposal.recyclable === false) partialData.recyclability_score = 0;
+    // The recyclability score is a material estimate and stays
+    // independent of disposal: a contaminated cardboard box is
+    // still cardboard (score from research above), even when
+    // the route here is compost/general waste/check-local. The
+    // disposal assessment — not a zeroed score — carries the
+    // local eligibility and route.
     // No DIY ideas here by design: they load separately on the
     // results page via /api/diy-ideas, so this scan succeeds with
     // identification + research even when idea generation is down.

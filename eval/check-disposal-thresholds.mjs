@@ -186,13 +186,32 @@ const isMain = process.argv[1]
   && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   const args = process.argv.slice(2);
-  const enforce = args.includes("--enforce");
-  const kindIdx = args.indexOf("--dataset-kind");
-  const datasetKind = kindIdx >= 0 ? args[kindIdx + 1] : "oracle";
-  const [labelsPath, predsPath] = args.filter(
-    (a, i) => !a.startsWith("--") && i !== kindIdx + 1,
-  );
-  if (!labelsPath || !predsPath) {
+  // Parse flags explicitly: --dataset-kind consumes the next
+  // argument as its value, --enforce is boolean, everything
+  // else is a positional path. (Index arithmetic on a missing
+  // --dataset-kind used to drop the first positional path, so
+  // the documented default invocation exited with usage.)
+  let enforce = false;
+  let datasetKind = "oracle";
+  const paths = [];
+  let usageError = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--enforce") {
+      enforce = true;
+    } else if (a === "--dataset-kind") {
+      if (i + 1 >= args.length) usageError = true;
+      else datasetKind = args[++i];
+    } else if (a.startsWith("--dataset-kind=")) {
+      datasetKind = a.slice("--dataset-kind=".length);
+    } else if (a.startsWith("--")) {
+      usageError = true;
+    } else {
+      paths.push(a);
+    }
+  }
+  const [labelsPath, predsPath] = paths;
+  if (usageError || paths.length !== 2) {
     console.error("usage: node eval/check-disposal-thresholds.mjs <labels.jsonl> <predictions.jsonl> [--dataset-kind oracle|independent] [--enforce]");
     process.exit(2);
   }
