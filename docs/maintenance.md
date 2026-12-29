@@ -9,7 +9,8 @@ weekly scheduled run of the read-only modes only (`--check`,
 `workflow_dispatch` only, behind a typed `apply` confirmation —
 a schedule can never delete. The workflow needs repository
 secrets `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
-`ECOVATE_MAINTENANCE_TARGET` (the URL host, exactly), and the
+`ECOVATE_MAINTENANCE_TARGET` (the URL host exactly, or the
+`production` / `staging` alias for the known project host), and the
 alert secrets mirroring the hosting env (`ALERT_EMAIL` +
 `RESEND_API_KEY` and/or `ALERT_WEBHOOK_URL`, thresholds
 optional); unset alert secrets fail `--alert-check` on purpose.

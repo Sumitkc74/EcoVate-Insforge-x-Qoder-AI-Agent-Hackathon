@@ -231,10 +231,24 @@ function runCheck(root) {
 
 // --- Live modes -------------------------------------------------
 
+/** Known project hosts behind the friendly target names. The
+ * repository secret was set to "production", so the alias must
+ * resolve to the exact production host — the guard still
+ * refuses any URL that is not that host. */
+export const TARGET_ALIASES = {
+  production: 'bbjyzqowxnanwpplxogl.supabase.co',
+  staging: 'ppdtwqmpnrvstnksmdkb.supabase.co',
+};
+
+export function resolveTargetHost(target) {
+  const t = String(target || '').trim().toLowerCase();
+  return TARGET_ALIASES[t] ?? t;
+}
+
 function liveConfig(mode) {
   const url = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-  const target = (process.env.ECOVATE_MAINTENANCE_TARGET || '').toLowerCase();
+  const target = resolveTargetHost(process.env.ECOVATE_MAINTENANCE_TARGET);
   const confirm = process.env.ECOVATE_MAINTENANCE_CONFIRM || '';
   let host = '';
   try { host = new URL(url).hostname.toLowerCase(); } catch { /* refused below */ }
@@ -243,7 +257,7 @@ function liveConfig(mode) {
     return null;
   }
   if (target !== host) {
-    console.error('FAIL ECOVATE_MAINTENANCE_TARGET must exactly name the SUPABASE_URL host');
+    console.error('FAIL ECOVATE_MAINTENANCE_TARGET must name the SUPABASE_URL host (or production/staging)');
     return null;
   }
   if (confirm !== mode) {

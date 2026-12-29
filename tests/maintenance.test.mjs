@@ -12,7 +12,7 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
 
 const {
   orphanCandidates, storageKeyFromUrl, parseArgs, retentionCutoff,
-  RETENTION, ORPHAN_GRACE_DAYS,
+  RETENTION, ORPHAN_GRACE_DAYS, resolveTargetHost,
 } = await import('../scripts/maintenance.mjs');
 
 const now = Date.parse('2026-12-25T00:00:00Z');
@@ -66,6 +66,15 @@ check('cutoff math', retentionCutoff(now, 30) === '2026-11-25T00:00:00.000Z');
 check('default mode is dry-run plan', parseArgs([]).mode === 'plan');
 check('one live mode at a time', Boolean(parseArgs(['--report', '--apply']).error));
 check('unknown argument refused', Boolean(parseArgs(['--force']).error));
+check('target alias production resolves to exact prod host',
+  resolveTargetHost('production') === 'bbjyzqowxnanwpplxogl.supabase.co');
+check('target alias staging resolves to exact staging host',
+  resolveTargetHost(' Staging ') === 'ppdtwqmpnrvstnksmdkb.supabase.co');
+check('explicit host target passes through, unknown stays refused',
+  resolveTargetHost('bbjyzqowxnanwpplxogl.supabase.co') ===
+    'bbjyzqowxnanwpplxogl.supabase.co' &&
+  resolveTargetHost('prod') === 'prod');
+
 check('limit bounds enforced',
   Boolean(parseArgs(['--limit=0']).error) &&
   Boolean(parseArgs(['--limit=1001']).error) &&
