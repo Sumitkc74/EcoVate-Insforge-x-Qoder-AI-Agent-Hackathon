@@ -4,10 +4,10 @@ Date: 2026-12-28 (America/Los_Angeles). Status: **no truly
 independent online disposal photo dataset was found** that meets
 the criteria below, so the mandatory independent disposal gate
 (`docs/eval/acceptance-thresholds.md`) remains **unmet**. What
-exists after this search is a *specified, not yet frozen* proxy
-reserve set (below) plus this search record. Nothing here is
-independent disposal accuracy, and nothing here has been
-evaluated.
+exists after this search is a proxy reserve set (below;
+specified 2026-12-28, frozen 2026-12-29, not evaluated) plus
+this search record. Nothing here is independent disposal
+accuracy, and nothing here has been evaluated.
 
 ## Criteria for "truly independent"
 
@@ -66,7 +66,7 @@ the labels would still have to be created blind, and the
 result would be an online-photo set, never household
 performance.
 
-## Reserve set — labelled proxy, fresh and untouched (specified, not frozen)
+## Reserve set — labelled proxy, fresh and untouched (frozen 2026-12-29, not evaluated)
 
 Purpose: one fresh measurement of the shipped prompt on
 TrashNet images EcoVate has never evaluated, scored against
@@ -110,29 +110,38 @@ meet the independent gate.
   check-local, and unknown cannot be measured on this set,
   and the engine's fail-safe `check_local_rules` counts as a
   proxy miss by construction.
-- Freeze manifest (required before any evaluation; see
-  `reserve-spec.json` beside this file): per-image SHA-256 of
-  the image bytes, the generated fixtures file and its
-  SHA-256, exclusion/overlap counts (must be 0), skip log,
+- Freeze manifest (`manifest.json` beside this file, generated
+  2026-12-29): per-image SHA-256 of the image bytes, the
+  generated fixtures file
+  (`eval/data/fixtures-trashnet-disposal-reserve.jsonl`) and its
+  SHA-256, exclusion/overlap counts (verified 0), skip log,
   class counts, selection seed/algorithm string, freeze date,
   and `never_evaluated: true` with an empty evaluation log.
   Images and fixtures stay gitignored; only the manifest is
-  committed.
+  committable.
 - Use rule: evaluate once, on the shipped prompt, recording
   prompt version and deployed commit; append the run to the
   manifest's evaluation log and never re-tune on it. A second
   measurement makes it tuning-adjacent like the held-out set,
   and it must be described that way thereafter.
 
-### Freeze status — blocked, honestly
+### Freeze status — frozen 2026-12-29, not evaluated
 
-The manifest has **not** been generated yet: generating it
-requires processing the local dataset archive and fixture
-files, which was stopped by an execution-risk check on the
-repository contents during this task, pending the owner's
-approval to process those files. Until the manifest exists
-with per-image hashes and a verified zero overlap, this
-reserve is *specified* (selection rule fixed above, so it
-cannot be cherry-picked later) but not *frozen*, and it must
-not be evaluated or quoted. No image in the unused pool was
-viewed, scored, or sent to any model during this task.
+The manifest was generated on 2026-12-29 after the owner
+approved processing the local TrashNet files: `manifest.json`
+in this folder holds per-image SHA-256 hashes, the fixtures
+SHA-256, and a verified zero overlap (ids and exact image
+hashes) with the 600 development + held-out images. Counts:
+25 per class, 150 total; route support 125 recycle /
+25 general waste; `never_evaluated: true`, empty evaluation
+log. One skip was recorded: `trashnet-cardboard-cardboard75`
+(candidate rank 13 in cardboard) is a near-duplicate
+(dHash distance 5) of the used
+`trashnet-cardboard-cardboard235`, so the next id in hash
+order took its place; no image was unreadable. The closest
+selected image is dHash distance 6 from any used image.
+Fixtures were generated at
+`eval/data/fixtures-trashnet-disposal-reserve.jsonl`
+(gitignored). No reserve image has been viewed, scored, or
+sent to any model, and the independent disposal gate remains
+unmet — this freeze does not change that.

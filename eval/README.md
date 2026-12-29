@@ -127,7 +127,7 @@ accuracy from TrashNet, and do not pool it with human-labelled
 EcoVate fixtures. Verification false-accept/reject still needs
 real completed-project photos — no public dataset covers that.
 
-## Groq 300 (resumable, partial — 189 recorded / 182 non-error 2026-12-28)
+## Groq 300 (resumable, partial — 186 recorded / 185 non-error 2026-12-29)
 
 `scripts/run-groq-300.mjs` runs all 300 TrashNet fixtures
 through Groq on the deployed benchmark route, in the same
@@ -148,8 +148,8 @@ owner to temporarily raise it there (e.g. 340), redeploy, run,
 then remove it to restore 40 — the runner changes no env.
 Without that it stops at the 429 and resumes on later days
 (~8 days at 40/day); `--max-calls 40` chunks deliberately.
-Reconciled 2026-12-28: 189 recorded rows, 182 non-error,
-exact 0.783 partial (148/189, availability-confounded; 7
+Reconciled 2026-12-29: 186 recorded rows, 185 non-error,
+exact 0.812 partial (151/186, availability-confounded; 1
 provider failures) — still in progress, stopped after 5
 consecutive Groq 503s despite 60–180s backoff at 10s pace;
 see `eval/RESULTS.md`. Score the in-progress file only with
@@ -213,9 +213,9 @@ labels independent of EcoVate (none found meeting all criteria;
 the independent gate stays unmet) and specifies a fresh
 untouched TrashNet reserve (150 unused images, 25/class,
 seed 20261228, coarse-label proxy only, never evaluated). The
-reserve is specified, not frozen — its per-image hash manifest
-must be generated and zero overlap with the development and
-held-out fixtures verified before any evaluation. It is not
+reserve was frozen 2026-12-29 (`eval/disposal-reserve/manifest.json`,
+per-image hashes, zero id/hash overlap verified, 1 near-duplicate
+skip recorded, never evaluated). It is not
 independent disposal accuracy.
 
 Prompt `physical-observation-v1` (2026-12-27; paired-96

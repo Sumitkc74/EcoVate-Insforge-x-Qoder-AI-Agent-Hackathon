@@ -41,7 +41,7 @@ for every run — never blended into one number:
 | Gemini `physical-observation-v1` paired sample | 2026-12-28 | `gemini-3.5-flash-lite` | 96 (same ids as disposal-guidance sample) | 0.844 (81/96) | 0.880 (81/92) | 0.867 | 92/96 | 0 |
 | Gemini Garbage Dataset v2 indoor-filtered 240 (external, not household) | 2026-12-26 | `gemini-3.5-flash-lite` | 240 | 0.767 (184/240) | 0.786 (184/234) | 0.777 | 234/240 (0.975) | 0 |
 | Gemini RealWaste residential-waste 60 (external online, not household) | 2026-12-27 | `gemini-3.5-flash-lite` | 60 | 0.833 (50/60) | 0.877 (50/57) | 0.856 | 57/60 (0.950) | 3 |
-| Groq 300 (**partial, do not quote as final**) | 2026-12-28 | `qwen/qwen3.8-27b` | 189 of 300 recorded (182 non-error rows incl. missing-material/uncertain) | 0.783 (148/189) | 0.865 (148/171) | 0.823 | 171/189 | 7 |
+| Groq 300 (**partial, do not quote as final**) | 2026-12-29 | `qwen/qwen3.8-27b` | 186 of 300 recorded (185 non-error rows incl. missing-material/uncertain) | 0.812 (151/186) | 0.868 (151/174) | 0.840 | 174/186 | 1 |
 | Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) before → 1.000 (117/117) after jurisdiction-aware routing (consistency check) | recyclable exact 0.632 → 1.000 | — | false-recyclable 37 → 0 | — |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
@@ -452,6 +452,14 @@ Latest legs 2026-12-28: 135 → 177 → 182 non-error
 the last leg, paced 10s via the connector surrogate token,
 added 5 non-error rows then stopped after 5 consecutive
 Groq 503s despite 60–180s backoff).
+
+Leg 2026-12-29: 182 → 185 non-error (186 recorded, 1 error
+row, 115 remain; 15 calls, stopped after 6 consecutive 503s
+at 15s pace; cap 171/1000, not the blocker). Partial exact
+**0.812** [recorded rows matching label] (151/186),
+valid-only **0.868** [usable predictions correct] (151/174),
+macro F1 **0.840** [per-class precision/recall balance].
+Tables below are the 2026-12-28 snapshot.
 
 ### Accuracy (partial, n=189 recorded, reconciled 2026-12-28)
 

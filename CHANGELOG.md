@@ -5,6 +5,18 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-29 partials (local, unpushed): Groq resumed
+  182 → 185/300 non-error (186 recorded, exact 0.812
+  partial, 503-stopped, cap not blocker); disposal reserve
+  frozen 150 images (`eval/disposal-reserve/manifest.json`,
+  zero overlap, 1 near-duplicate skip, never evaluated —
+  proxy only, independent gate still unmet); isolation/
+  multi-auth dry-run 107/107 (synthetic substitute, live
+  staging unproven); staging photo upload blocked on owner
+  decrypt + staging access (prep plan blocked-on-decrypt);
+  snapshot second-pass verified by tests (22 passed) +
+  live backup counts, live marker fields not read.
+
 - 2026-12-28 rate-limit verification + v1 gate wording
   (docs record): run-once SQL 11 and SQL 12 (migration
   0019) ran in production, the GitHub
@@ -17,7 +29,7 @@ Dates are when the change landed on `main`.
   release-gate wording (2026-12-28), no longer merely
   proposed — and unmet, with no independent dataset.
   Still partial/blocked, named: independent disposal
-  dataset (none), Groq 182/300 non-error, real verify
+  dataset (none), Groq 185/300 non-error, real verify
   photos (0 labelled rows), fresh untouched dataset
   (none), staging photo-file restore/open (unproven),
   multi-account auth (owner only proven), snapshot
@@ -243,8 +255,8 @@ Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 TrashNet Gemini run is done and corrected (exact 0.777, macro
 F1 0.737, trash recall 0.00), the fixed prompt measured
 held-out at exact 0.913 and Garbage v2 indoor at 0.767, Groq
-300 is still in progress (182/300 non-error, 189 recorded,
-exact 0.783 partial, no completed run
+300 is still in progress (185/300 non-error, 186 recorded,
+exact 0.812 partial, no completed run
 or quotable comparison), independent disposal accuracy is a
 mandatory gate with adopted thresholds and no independent
 dataset (unmet), and verification thresholds are still
