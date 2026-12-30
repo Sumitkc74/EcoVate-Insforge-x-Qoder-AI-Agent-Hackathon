@@ -11,7 +11,7 @@
 
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { signOutAll, authedFetch, readApiJson, updateAnonSessionName } from '@/lib/auth/client-auth';
 import { signInWithGoogle } from '@/lib/auth/auth';
@@ -71,19 +71,19 @@ export default function UserMenu({
   const [avatarOverride, setAvatarOverride] = useState<string | null | undefined>(undefined);
   const [customAvatarOverride, setCustomAvatarOverride] = useState<boolean | null>(null);
 
-  // Open the edit form when the parent asks (dashboard nudge). The
-  // ref guards against re-opening when the user object changes.
-  const lastEditRequestRef = useRef(0);
-  useEffect(() => {
-    if (!editProfileRequest || editProfileRequest === lastEditRequestRef.current) return;
-    lastEditRequestRef.current = editProfileRequest;
-    if (!user) return;
+  // Open the edit form when the parent asks (dashboard nudge).
+  // Adjusting state during render when the request counter
+  // changes (React's documented pattern) instead of an effect;
+  // the seen counter guards against re-opening on user changes.
+  const [seenEditRequest, setSeenEditRequest] = useState(0);
+  if (editProfileRequest && editProfileRequest !== seenEditRequest && user) {
+    setSeenEditRequest(editProfileRequest);
     setNameInput(user.name || user.email || 'User');
     setSaved(false);
     setSaveError(null);
     setEditing(true);
     setOpen(true);
-  }, [editProfileRequest, user]);
+  }
 
   if (!user) return null;
 

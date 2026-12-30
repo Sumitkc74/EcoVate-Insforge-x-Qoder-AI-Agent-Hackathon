@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, useEffect, useRef, Suspense } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { type ScanResult, type DIYIdea } from '@/lib/data/supabase';
 import { allSupplies, applyFiltersToSearchParams, filterAndRankIdeas, filtersActive, filtersFromSearchParams, missingSuppliesLabel, relaxationHint, supplyGroups, withEffectiveRequirements, type DiyFilters } from '@/lib/diy-filters';
@@ -43,9 +43,43 @@ function ResultsLoading() {
 function ResultsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<'details' | 'impact' | 'diy' | 'recycle'>('details');
-  const [scanData, setScanData] = useState<ScanResult | null>(null);
-  const [scanId, setScanId] = useState<string>('');
+  // Tab rides in the URL (deep links, back from /project); a tap
+  // records an override keyed by the param it writes, so URL
+  // changes (back/forward) still win over a stale tap.
+  const tabParam = searchParams.get('tab');
+  const urlTab: 'details' | 'impact' | 'diy' | 'recycle' =
+    tabParam === 'diy' || tabParam === 'impact' || tabParam === 'recycle' ? tabParam : 'details';
+  const [tabOverride, setTabOverride] = useState<{
+    param: string | null;
+    tab: 'details' | 'impact' | 'diy' | 'recycle';
+  } | null>(null);
+  const activeTab = tabOverride && tabOverride.param === tabParam ? tabOverride.tab : urlTab;
+  const scanId = searchParams.get('scanId') || '';
+  // Unsaved temp_ scan data rides in the URL and is parsed during
+  // render; a saved scan's data comes from the ownership-checked
+  // API (and corrections/idea refreshes replace it) via an
+  // override keyed by scan id, so a different scan never shows
+  // the previous scan's data.
+  const dataParam = searchParams.get('data');
+  const tempScanData = useMemo<ScanResult | null>(() => {
+    if (!dataParam || !mayRenderDataParam(scanId || null)) return null;
+    try {
+      return JSON.parse(dataParam) as ScanResult;
+    } catch {
+      console.error('Failed to parse scan data');
+      return null;
+    }
+  }, [dataParam, scanId]);
+  const [scanDataOverride, setScanDataOverride] = useState<{
+    scanId: string;
+    data: ScanResult | null;
+  } | null>(null);
+  const scanData =
+    scanDataOverride && scanDataOverride.scanId === scanId ? scanDataOverride.data : tempScanData;
+  const setScanData = useCallback(
+    (data: ScanResult | null) => setScanDataOverride({ scanId, data }),
+    [scanId],
+  );
   // Saved scans load from the ownership-checked API; until that
   // answers (or refuses) nothing from the URL renders.
   const [scanLoadState, setScanLoadState] = useState<'idle' | 'loading' | 'denied'>('idle');
@@ -63,7 +97,7 @@ function ResultsContent() {
     router.replace(`/results?${params.toString()}`, { scroll: false });
   };
   const updateActiveTab = (tab: 'details' | 'impact' | 'diy' | 'recycle') => {
-    setActiveTab(tab);
+    setTabOverride({ param: tab === 'details' ? null : tab, tab });
     replaceUrlParams((params) => {
       if (tab === 'details') params.delete('tab');
       else params.set('tab', tab);
@@ -102,7 +136,28 @@ function ResultsContent() {
   const suppliesKey = suppliesUserId
     ? `${OWNED_SUPPLIES_KEY}:${suppliesUserId}`
     : OWNED_SUPPLIES_KEY;
-  const [ownedSupplies, setOwnedSupplies] = useState<string[]>([]);
+  // Browser copy for the current key, read once identity is known
+  // (undefined until then, so nothing loads into the wrong
+  // account); server wins / user toggles land in a keyed override.
+  const localSupplies = useMemo<string[]>(() => {
+    if (suppliesUserId === undefined) return [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(suppliesKey) || '[]');
+      return Array.isArray(saved)
+        ? saved.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      // Corrupt saved state: start with nothing owned.
+      return [];
+    }
+  }, [suppliesUserId, suppliesKey]);
+  const [ownedOverride, setOwnedOverride] = useState<{ key: string; supplies: string[] } | null>(null);
+  const ownedSupplies =
+    ownedOverride && ownedOverride.key === suppliesKey ? ownedOverride.supplies : localSupplies;
+  const setOwnedSupplies = useCallback(
+    (supplies: string[]) => setOwnedOverride({ key: suppliesKey, supplies }),
+    [suppliesKey],
+  );
   // Whether the server holds these picks (null until the sync check
   // answers): the page says where the picks live.
   const [suppliesSynced, setSuppliesSynced] = useState<boolean | null>(null);
@@ -114,14 +169,20 @@ function ResultsContent() {
   // this browser (localStorage), never sent to EcoVate's servers.
   // It fills the Earth911 link (material + place) and the city
   // guide fallback search, both of which open in a new tab.
-  const [recycleCity, setRecycleCity] = useState('');
-  useEffect(() => {
-    try {
-      setRecycleCity(localStorage.getItem(RECYCLE_PLACE_STORAGE_KEY) || '');
-    } catch {
-      // Storage blocked: the field just starts empty.
-    }
-  }, []);
+  const storedRecycleCity = useSyncExternalStore(
+    () => () => {},
+    () => {
+      try {
+        return localStorage.getItem(RECYCLE_PLACE_STORAGE_KEY) || '';
+      } catch {
+        // Storage blocked: the field just starts empty.
+        return '';
+      }
+    },
+    () => '',
+  );
+  const [recycleCityOverride, setRecycleCity] = useState<string | null>(null);
+  const recycleCity = recycleCityOverride ?? storedRecycleCity;
   const updateRecycleCity = (value: string) => {
     setRecycleCity(value);
     try {
@@ -135,16 +196,6 @@ function ResultsContent() {
     // No identity yet: the browser key depends on who is signed
     // in, so the picks load once the identity check answers.
     if (suppliesUserId === undefined) return;
-    let localSupplies: string[] = [];
-    try {
-      const saved = JSON.parse(localStorage.getItem(suppliesKey) || '[]');
-      if (Array.isArray(saved)) {
-        localSupplies = saved.filter((s): s is string => typeof s === 'string');
-      }
-    } catch {
-      // Corrupt saved state: start with nothing owned.
-    }
-    setOwnedSupplies(localSupplies);
     // Sync with the server copy: the server wins when it has picks
     // (another browser), otherwise the browser copy is pushed up
     // once. A missing table just leaves the browser copy in place.
@@ -179,7 +230,7 @@ function ResultsContent() {
       .catch(() => {
         // A failed sync leaves the browser copy as the picks.
       });
-  }, [suppliesUserId, suppliesKey]);
+  }, [suppliesUserId, suppliesKey, localSupplies, setOwnedSupplies]);
   const toggleSupply = (supply: string) => {
     const next = ownedSupplies.includes(supply)
       ? ownedSupplies.filter((s) => s !== supply)
@@ -245,16 +296,21 @@ function ResultsContent() {
   // recommendation below recomputes from the same deterministic
   // rules — no rescan, no AI, nothing sent to the server. A
   // different scan starts from its own observations again.
-  const [clarifiedDisposalInput, setClarifiedDisposalInput] =
-    useState<CanonicalDisposalInput | null>(null);
-  const [answeredClarifications, setAnsweredClarifications] =
-    useState<DisposalClarificationKind[]>([]);
-  const [clarificationNote, setClarificationNote] = useState<string | null>(null);
-  useEffect(() => {
-    setClarifiedDisposalInput(null);
-    setAnsweredClarifications([]);
-    setClarificationNote(null);
-  }, [scanId]);
+  // Answers are keyed by scan id: a different scan derives the
+  // empty state again, no reset effect needed.
+  const [clarificationState, setClarificationState] = useState<{
+    scanId: string;
+    input: CanonicalDisposalInput | null;
+    answered: DisposalClarificationKind[];
+    note: string | null;
+  }>({ scanId: '', input: null, answered: [], note: null });
+  const clarificationForScan =
+    clarificationState.scanId === scanId
+      ? clarificationState
+      : { scanId, input: null, answered: [], note: null };
+  const clarifiedDisposalInput = clarificationForScan.input;
+  const answeredClarifications = clarificationForScan.answered;
+  const clarificationNote = clarificationForScan.note;
   // Jurisdiction-aware disposal: recomputed here, in the
   // browser, from the saved place (which never leaves this
   // browser) plus the item form. The server-side assessment
@@ -276,27 +332,22 @@ function ResultsContent() {
   const clarification = disposalClarification(effectiveDisposal, answeredClarifications);
   const answerClarification = (optionId: string) => {
     if (!clarification || !effectiveDisposalInput) return;
-    setClarifiedDisposalInput(
-      applyDisposalClarificationAnswer(effectiveDisposalInput, clarification.kind, optionId),
-    );
-    setAnsweredClarifications((prev) => {
-      // "Parts come apart" reopens what the separated part is
-      // made of and its condition, so those may be asked again.
-      const kept = clarification.kind === 'separability' && optionId === 'separable'
-        ? prev.filter((kind) => kind !== 'material' && kind !== 'condition')
-        : prev;
-      return [...kept, clarification.kind];
-    });
-    setClarificationNote(
-      optionId === 'not_sure'
+    // "Parts come apart" reopens what the separated part is
+    // made of and its condition, so those may be asked again.
+    const kept = clarification.kind === 'separability' && optionId === 'separable'
+      ? answeredClarifications.filter((kind) => kind !== 'material' && kind !== 'condition')
+      : answeredClarifications;
+    setClarificationState({
+      scanId,
+      input: applyDisposalClarificationAnswer(effectiveDisposalInput, clarification.kind, optionId),
+      answered: [...kept, clarification.kind],
+      note: optionId === 'not_sure'
         ? 'Kept the safer recommendation. No new scan or AI was used.'
         : 'Updated from your answer. No new scan or AI was used.',
-    );
+    });
   };
   const resetClarification = () => {
-    setClarifiedDisposalInput(null);
-    setAnsweredClarifications([]);
-    setClarificationNote(null);
+    setClarificationState({ scanId, input: null, answered: [], note: null });
   };
   // Material recycling potential: a material-based hypothetical
   // (published factor table, estimated weight/split) that does
@@ -356,13 +407,32 @@ function ResultsContent() {
   // footprint and points basis. Until the correction columns
   // exist server-side, the API says persisted:false and the
   // correction is labelled preview-only here.
-  const [correctedWeightG, setCorrectedWeightG] = useState<string | null>(null);
-  const [correctedShares, setCorrectedShares] = useState<string[] | null>(null);
-  useEffect(() => {
-    // A different scan starts from its own assumed figures again.
-    setCorrectedWeightG(null);
-    setCorrectedShares(null);
-  }, [scanId, scanData?.product_name]);
+  // Keyed by scan + product: a different scan starts from its
+  // own assumed figures again, no reset effect needed.
+  const correctionKey = `${scanId}\n${scanData?.product_name ?? ''}`;
+  const [correctionState, setCorrectionState] = useState<{
+    key: string;
+    weightG: string | null;
+    shares: string[] | null;
+  }>({ key: '', weightG: null, shares: null });
+  const correctionForScan =
+    correctionState.key === correctionKey
+      ? correctionState
+      : { key: correctionKey, weightG: null, shares: null };
+  const correctedWeightG = correctionForScan.weightG;
+  const correctedShares = correctionForScan.shares;
+  // Functional updates: save/reset clears weight and shares in
+  // the same tick, and a stale spread would resurrect the first.
+  const setCorrectedWeightG = (weightG: string | null) =>
+    setCorrectionState((prev) => ({
+      ...(prev.key === correctionKey ? prev : correctionForScan),
+      weightG,
+    }));
+  const setCorrectedShares = (shares: string[] | null) =>
+    setCorrectionState((prev) => ({
+      ...(prev.key === correctionKey ? prev : correctionForScan),
+      shares,
+    }));
   const breakdown = scanData?.material_breakdown ?? [];
   const assumedWeightG =
     scanData?.estimated_weight_kg != null ? Math.round(scanData.estimated_weight_kg * 1000) : null;
@@ -478,18 +548,27 @@ function ResultsContent() {
     avatar: string | null;
     hasCustomAvatar?: boolean;
   } | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveError = searchParams.get('saveError');
   // Degraded save: the scan saved, but some fields could not be
   // stored yet (a migration has not run). Shown as its own
   // warning, never folded into the not-saved error above.
-  const [saveWarning, setSaveWarning] = useState<string | null>(null);
-  const [apiVersion, setApiVersion] = useState<string>('');
-  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
-  const [detailWarning, setDetailWarning] = useState<string | null>(null);
-  const [visionFallback, setVisionFallback] = useState<string | null>(null);
+  const saveWarning = searchParams.get('saveWarning');
+  const apiVersion = searchParams.get('version') || '';
+  const imageUploadError = searchParams.get('imageUploadError');
+  const detailWarning = searchParams.get('detailWarning');
+  const visionFallback = searchParams.get('visionFallback');
   // Parts of the scan that failed (research, DIY): shown as a banner
   // instead of presenting partial figures as a full success.
-  const [scanErrors, setScanErrors] = useState<string[]>([]);
+  const scanErrors = useMemo<string[]>(() => {
+    try {
+      const parsed = JSON.parse(searchParams.get('errors') || '[]');
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     const dataParam = searchParams.get('data');
@@ -529,37 +608,9 @@ function ResultsContent() {
           }
         })();
       }
-    } else if (dataParam && mayRenderDataParam(idParam)) {
-      // Unsaved temp_ scan only: no server row exists to verify.
-      try {
-        setScanData(JSON.parse(dataParam));
-      } catch (e) {
-        console.error('Failed to parse scan data');
-      }
     }
-    if (idParam) {
-      setScanId(idParam);
-    }
-    setSaveError(searchParams.get('saveError'));
-    setSaveWarning(searchParams.get('saveWarning'));
-    setApiVersion(searchParams.get('version') || '');
-    setImageUploadError(searchParams.get('imageUploadError'));
-    setDetailWarning(searchParams.get('detailWarning'));
-    setVisionFallback(searchParams.get('visionFallback'));
-    try {
-      const errorsParam = searchParams.get('errors');
-      const parsed = errorsParam ? JSON.parse(errorsParam) : [];
-      setScanErrors(Array.isArray(parsed) ? parsed.filter((e): e is string => typeof e === 'string') : []);
-    } catch {
-      setScanErrors([]);
-    }
-    // Deep link from History / dashboard "Add DIY": open on the DIY tab.
-    // The tab also rides in the URL on every switch, so going back
-    // from /project or /verify restores the tab the user was on.
-    const tabParam = searchParams.get('tab');
-    if (tabParam === 'diy' || tabParam === 'impact' || tabParam === 'recycle') {
-      setActiveTab(tabParam);
-    }
+    // Unsaved temp_ scan data, the tab, and the URL-carried
+    // notices are derived from searchParams during render above.
     // Signed-in user for the header menu (name + Sign out dropdown).
     getCurrentIdentity().then((identity) => {
       if (identity) {
@@ -578,7 +629,7 @@ function ResultsContent() {
     }).catch(() => {
       setSuppliesUserId(null);
     });
-  }, [searchParams, router]);
+  }, [searchParams, router, setScanData]);
 
   const handleDIYSelect = (diy: DIYIdea) => {
     // Tapping only highlights the idea; the choice is recorded when

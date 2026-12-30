@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-auth';
 import { getScanDiyState, buildVerifyUrl, buildProjectUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
@@ -75,6 +75,8 @@ interface HistoryData {
   totalImpact: number;
 }
 
+const PAGE_SIZE = 20;
+
 export default function HistoryPage() {
   const router = useRouter();
   const [data, setData] = useState<HistoryData | null>(null);
@@ -88,7 +90,6 @@ export default function HistoryPage() {
   // scans / 20 actions), so older items were unreachable. Scans and
   // actions page independently — "Load more" on a tab loads the next
   // page of the list that tab shows.
-  const PAGE_SIZE = 20;
   const [scanOffset, setScanOffset] = useState(0);
   const [actionOffset, setActionOffset] = useState(0);
   const [hasMoreScans, setHasMoreScans] = useState(false);
@@ -125,21 +126,17 @@ export default function HistoryPage() {
   // banner when more data fails to load under existing rows).
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchHistory();
-  }, []);
-
-  const loadHistoryPage = async (sOff: number, aOff: number) => {
+  const loadHistoryPage = useCallback(async (sOff: number, aOff: number) => {
     const response = await authedFetch(`/api/history?limit=${PAGE_SIZE}&scanOffset=${sOff}&actionOffset=${aOff}`);
     const result = await readApiJson(response);
     if (!response.ok) throw new Error(result.error || 'Could not load history');
     return result;
-  };
+  }, []);
 
   // silent: a background resync after a delete — a failure there
   // must not flash the "Couldn't load your history" screen over a
   // list that is already showing the deletion.
-  const fetchHistory = async (silent = false) => {
+  const fetchHistory = useCallback(async (silent = false) => {
     try {
       const identity = await getCurrentIdentity();
       if (!identity) {
@@ -168,7 +165,14 @@ export default function HistoryPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [loadHistoryPage, router]);
+
+  // Mount-only load (see dashboard): later refreshes call
+  // fetchHistory directly from handlers.
+  const initialLoadRef = useRef(fetchHistory);
+  useEffect(() => {
+    void initialLoadRef.current();
+  }, []);
 
   const loadMoreScans = async () => {
     const next = scanOffset + PAGE_SIZE;

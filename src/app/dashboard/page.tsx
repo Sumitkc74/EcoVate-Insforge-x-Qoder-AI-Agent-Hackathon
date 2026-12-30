@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   getCurrentIdentity,
@@ -270,17 +270,27 @@ export default function DashboardPage() {
   // the choice is saved in this browser (hiding your own row here)
   // and offered to the profile API in case it gains the field;
   // the note under the toggle says which of the two happened.
-  const [leaderboardOptOut, setLeaderboardOptOut] = useState(false);
+  // Browser-only value: read through useSyncExternalStore so the
+  // server render (off) hydrates cleanly and the stored choice
+  // applies without a setState-in-effect cascade. Toggling writes
+  // localStorage and an override that wins for this visit.
+  const storedOptOut = useSyncExternalStore(
+    () => () => {},
+    () => {
+      try {
+        return localStorage.getItem('ecovate-leaderboard-opt-out') === '1';
+      } catch {
+        return false;
+      }
+    },
+    () => false,
+  );
+  const [optOutOverride, setLeaderboardOptOut] = useState<boolean | null>(null);
+  const leaderboardOptOut = optOutOverride ?? storedOptOut;
   const [optOutNote, setOptOutNote] = useState<string | null>(null);
   const [optOutBusy, setOptOutBusy] = useState(false);
-
-  useEffect(() => {
-    try {
-      setLeaderboardOptOut(localStorage.getItem('ecovate-leaderboard-opt-out') === '1');
-    } catch {
-      // Storage blocked: the toggle just starts off.
-    }
-  }, []);
+  // Analytics "now", stamped when data loads (render stays pure).
+  const [now, setNow] = useState(0);
 
   // The signed-in user's own leaderboard row, so their rank stays
   // visible even when the list scrolls past it.
@@ -289,11 +299,7 @@ export default function DashboardPage() {
       ? leaderboard.find((entry) => entry.id === user.id) ?? null
       : null;
 
-  useEffect(() => {
-    checkAuth();
-  }, []);
-
-  const checkAuth = async () => {
+  const checkAuth = useCallback(async () => {
     try {
       // Google users and guests both land here.
       const identity = await getCurrentIdentity();
@@ -410,12 +416,21 @@ export default function DashboardPage() {
         }
       })();
       await Promise.allSettled([dashboardTask, leaderboardTask, historyTask]);
-    } catch (e) {
+    } catch {
       router.push('/login');
     } finally {
+      setNow(Date.now());
       setIsLoading(false);
     }
-  };
+  }, [router]);
+
+  // Mount-only load: the ref pins the first checkAuth (its
+  // setters/router are stable), so the effect runs once; later
+  // refreshes call checkAuth directly from handlers.
+  const initialLoadRef = useRef(checkAuth);
+  useEffect(() => {
+    void initialLoadRef.current();
+  }, []);
 
   // Retry moving a leftover guest session onto this Google account
   // (the callback normally does it; this covers a failed attempt).
@@ -495,7 +510,6 @@ export default function DashboardPage() {
   const analyticsActions: HistoryAction[] =
     historyData?.actions ??
     ((continueData?.actions ?? []) as unknown as HistoryAction[]);
-  const now = Date.now();
   const periodDays = activityView === 'week' ? 7 : 30;
   const period = (from: number, to: number) => ({
     scans: analyticsScans.filter((row) => inWindow(row.created_at, from, to)).length,

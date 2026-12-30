@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { signInWithGoogle } from '@/lib/auth/auth';
 import { saveAnonSession, readApiJson } from '@/lib/auth/client-auth';
@@ -26,15 +26,20 @@ export default function LoginPage() {
   // buttons do not land on an identical screen: the chosen path is
   // named at the top and keyboard focus starts at the age check,
   // which both paths need first.
-  const [mode, setMode] = useState<'guest' | 'google' | null>(null);
+  // Read from the URL as an external store: server renders no
+  // mode, hydration picks the link's mode without an effect.
+  const mode = useSyncExternalStore<'guest' | 'google' | null>(
+    () => () => {},
+    () => {
+      const value = new URLSearchParams(window.location.search).get('mode');
+      return value === 'guest' || value === 'google' ? value : null;
+    },
+    () => null,
+  );
   const ageRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const value = new URLSearchParams(window.location.search).get('mode');
-    if (value === 'guest' || value === 'google') {
-      setMode(value);
-      ageRef.current?.focus();
-    }
-  }, []);
+    if (mode) ageRef.current?.focus();
+  }, [mode]);
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
@@ -46,7 +51,7 @@ export default function LoginPage() {
         setError(error.message);
       }
       // Successful OAuth will redirect to Google
-    } catch (err) {
+    } catch {
       setError('Failed to initiate sign in');
     } finally {
       setIsLoading(false);

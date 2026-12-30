@@ -319,6 +319,7 @@ console.log(`\n${passed} passed`);
   const guards = (sql) => (sql.match(/completion_rank > 1/g) || []).length;
   check('leaderboard SQL docs = 0003, both boards guarded',
     docsSql === m0003 && partitions(docsSql) === 2 && guards(docsSql) === 2);
+  check('0011 guards both boards', guards(m0011) === 2);
   const m0014 = readFileSync(new URL('../supabase/migrations/0014_leaderboard_per_user_dedupe.sql', import.meta.url), 'utf8');
   check('0014 replaces both leaderboard functions with per-user guard',
     m0014.includes('CREATE OR REPLACE FUNCTION public.leaderboard_top20()')

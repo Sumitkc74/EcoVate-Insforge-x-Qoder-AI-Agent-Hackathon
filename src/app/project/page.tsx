@@ -74,13 +74,17 @@ function ProjectContent() {
   // "Pick another idea" and "Verify this project" hand them on so
   // the return trip lands back on the same filtered results.
   const filters = filtersFromSearchParams(searchParams);
-  const [scanId, setScanId] = useState('');
-  const [projectTitle, setProjectTitle] = useState('');
+  const scanId = searchParams.get('scanId') || '';
+  const projectTitle = searchParams.get('projectTitle') || '';
   const [idea, setIdea] = useState<DIYIdea | null>(null);
   const [productName, setProductName] = useState('');
   const [packagingType, setPackagingType] = useState('packaging');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadingState, setLoading] = useState(true);
+  const [errorState, setError] = useState<string | null>(null);
+  // A link without scan/title is known during render, not in an effect.
+  const missingLink = !scanId || !projectTitle;
+  const loading = missingLink ? false : loadingState;
+  const error = missingLink ? 'This project link is missing its scan.' : errorState;
   const [choosingAgain, setChoosingAgain] = useState(false);
   // Signed-in user for the header menu (name + Sign out dropdown).
   const [headerUser, setHeaderUser] = useState<{
@@ -113,8 +117,6 @@ function ProjectContent() {
   useEffect(() => {
     const id = searchParams.get('scanId') || '';
     const title = searchParams.get('projectTitle') || '';
-    setScanId(id);
-    setProjectTitle(title);
     getCurrentIdentity().then((identity) => {
       if (identity) {
         setHeaderUser({
@@ -126,11 +128,7 @@ function ProjectContent() {
         setIsGuest(identity.isAnonymous);
       }
     }).catch(() => {});
-    if (!id || !title) {
-      setError('This project link is missing its scan.');
-      setLoading(false);
-      return;
-    }
+    if (!id || !title) return;
     (async () => {
       // The checklist fetch is independent of the ideas fetch: start
       // it now so it runs alongside, and process its answer once the

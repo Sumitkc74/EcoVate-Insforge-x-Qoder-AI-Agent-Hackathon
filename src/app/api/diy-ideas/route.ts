@@ -64,7 +64,6 @@ async function fillMissingPhotoTips(
   refreshCap: number,
   scanId: string,
   storedIdeas: DIYIdea[],
-  reportedExamples: DIYIdea[] = [],
 ): Promise<DIYIdea[] | null> {
   try {
     if (await overAttemptCap(userId, 'diy_refresh', null, null, refreshCap)) return null;
@@ -448,7 +447,7 @@ async function getDiyIdeas(
           if (freshVisible.length > 0 && freshVisible.every((idea) => Array.isArray(idea.photo_tips) && idea.photo_tips.length > 0)) {
             ideas = freshVisible;
           } else {
-            const filled = await fillMissingPhotoTips(userId, user.isAnonymous, refreshCap, scanId, storedIdeas, reportedExamples);
+            const filled = await fillMissingPhotoTips(userId, user.isAnonymous, refreshCap, scanId, storedIdeas);
             if (filled) ideas = filled;
           }
         } finally {

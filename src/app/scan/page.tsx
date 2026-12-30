@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentIdentity, authedFetch, readApiJson, createGuestSession, readAnonSession } from '@/lib/auth/client-auth';
 import { downscaleImageFile, MAX_PHOTO_DIMENSION } from '@/lib/vision/image-resize';
@@ -119,7 +119,6 @@ export default function ScanPage() {
   const [isBarcodeLookup, setIsBarcodeLookup] = useState(false);
   const [barcodeFound, setBarcodeFound] = useState(false);
   const [showBarcodeCamera, setShowBarcodeCamera] = useState(false);
-  const [barcodeCameraSupported, setBarcodeCameraSupported] = useState(false);
   const barcodeVideoRef = useRef<HTMLVideoElement>(null);
   const barcodeStreamRef = useRef<MediaStream | null>(null);
   const barcodeScanActiveRef = useRef(false);
@@ -166,9 +165,13 @@ export default function ScanPage() {
 
   // BarcodeDetector is a browser feature (Chrome on Android and
   // desktop); where it is missing, typing the numbers still works.
-  useEffect(() => {
-    setBarcodeCameraSupported('BarcodeDetector' in window);
-  }, []);
+  // External-store read: server renders unsupported, hydration
+  // corrects it without an effect.
+  const barcodeCameraSupported = useSyncExternalStore(
+    () => () => {},
+    () => 'BarcodeDetector' in window,
+    () => false,
+  );
 
   const stopBarcodeCamera = useCallback(() => {
     barcodeScanActiveRef.current = false;
@@ -343,7 +346,7 @@ export default function ScanPage() {
           video: { facingMode: { ideal: 'environment' } },
           audio: false
         });
-      } catch (err) {
+      } catch {
         // Fallback to any camera
         console.log('Falling back to any camera');
         stream = await navigator.mediaDevices.getUserMedia({
@@ -915,7 +918,8 @@ export default function ScanPage() {
   );
   const handleManualFallback = useCallback(() => {
     if (!fallbackDetails) return;
-    manualEditedRef.current = new Set(['product', 'packaging', 'materials']);
+    manualEditedRef.current.clear();
+    for (const field of ['product', 'packaging', 'materials']) manualEditedRef.current.add(field);
     setProductName(fallbackDetails.productName);
     void handleScan(fallbackDetails);
   }, [fallbackDetails, handleScan]);
