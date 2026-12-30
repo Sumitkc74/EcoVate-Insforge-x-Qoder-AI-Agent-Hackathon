@@ -150,11 +150,19 @@ alter table public.user_supplies enable row level security;
 create policy "users_read_own" on public.users
   for select to authenticated using (auth.uid() = id);
 
+-- Insert own row only, matching the JWT email, fresh defaults.
+-- No update policy: profile edits go through /api/profile
+-- (service role); a direct PostgREST update with the public key
+-- must not bypass its checks (migration 0021).
 create policy "users_insert_own" on public.users
-  for insert to authenticated with check (auth.uid() = id);
-
-create policy "users_update_own" on public.users
-  for update to authenticated using (auth.uid() = id);
+  for insert to authenticated
+  with check (
+    auth.uid() = id
+    and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    and coalesce(sustainability_score, 0) = 0
+    and coalesce(leaderboard_opt_out, false) = false
+  );
+revoke update on public.users from authenticated, anon;
 
 create policy "scans_read_own" on public.scans
   for select to authenticated using (auth.uid() = user_id);

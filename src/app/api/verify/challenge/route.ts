@@ -3,7 +3,7 @@
  *
  * Issues a fresh one-time code for a verification attempt. The user
  * writes the code on paper, places it beside the finished project
- * and photographs both with the in-app camera; /api/verify checks
+ * and photographs both; /api/verify checks
  * the code is visible in the photo before awarding points.
  *
  * Issuing a code costs no verification attempt and no AI call — the

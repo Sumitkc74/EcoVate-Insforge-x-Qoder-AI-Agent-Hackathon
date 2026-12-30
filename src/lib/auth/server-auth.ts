@@ -28,6 +28,8 @@ import { serverDb, serverStorage, supabase, normalizeUser } from '../data/supaba
 import { storageKeyFromUrl } from '../data/storage';
 import { isMissingObjectError, warnMissingMigration } from '../migration-status';
 import { invalidateLeaderboardCache } from '../leaderboard-cache';
+import { fetchAllRows } from '../pagination';
+import { signingSecret } from '../signing-secret';
 
 // Thrown when the server itself is misconfigured (the service key is
 // missing). Distinct from an auth failure so routes can answer 503.
@@ -59,60 +61,83 @@ export function normalizeDisplayName(input: unknown): string {
 
 // Anonymous sessions: Supabase Auth has no anonymous sign-in, so
 // the server issues anonymous identities itself. The token is
-// `anon_<userId>_<hex signature>` where the signature is
-// HMAC-SHA256(service key, `anon:<userId>`). Only the server knows
-// the key, so the token cannot be forged; the user id in it is the
-// anonymous account's id in public.users. The token lives in the
-// browser's localStorage, so clearing site data loses the identity —
-// and with it the anonymous history. (A fresh identity also resets
-// the daily cap; that is the honest limit of anonymous access without
-// a per-IP store.)
+// `anon_<userId>_<exp>_<hex signature>` where the signature is
+// HMAC-SHA256(signing secret, `anon:<userId>:<exp>`) and <exp> is
+// a unix expiry ANON_TOKEN_TTL_DAYS out. Only the server knows the
+// secret (lib/signing-secret.ts — dedicated ECOVATE_SIGNING_SECRET,
+// falling back to the service key until that is set), so the token
+// cannot be forged; the user id in it is the anonymous account's
+// id in public.users. The token lives in the browser's
+// localStorage, so clearing site data loses the identity — and
+// with it the anonymous history. (A fresh identity also resets
+// the daily cap; that is the honest limit of anonymous access
+// without a per-IP store.) Expiry is sliding: GET /api/anon-session
+// (called on identity load) re-issues a fresh token for a still-
+// valid one, so an active guest is never logged out by the clock,
+// while a token copied out of the browser dies within the TTL.
+// Legacy tokens minted before expiry existed (`anon_<userId>_<sig>`,
+// signed over `anon:<userId>`) still validate so existing guests
+// keep their history; the refresh above upgrades the stored token
+// to the expiring form on the next identity load.
 const ANON_TOKEN_PREFIX = 'anon_';
+export const ANON_TOKEN_TTL_DAYS = 7;
 
 async function getAnonKey(): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(process.env.SUPABASE_SERVICE_ROLE_KEY || ''),
+    new TextEncoder().encode(signingSecret()),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign', 'verify'],
   );
 }
 
-export async function createAnonToken(userId: string): Promise<string> {
+async function signAnonMessage(message: string): Promise<string> {
   const key = await getAnonKey();
-  const sig = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    new TextEncoder().encode(`anon:${userId}`),
-  );
-  const sigHex = [...new Uint8Array(sig)]
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  return `${ANON_TOKEN_PREFIX}${userId}_${sigHex}`;
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Constant-time check via subtle.verify (never string compare).
+async function verifyAnonMessage(message: string, sigHex: string): Promise<boolean> {
+  try {
+    const sigBytes = new Uint8Array(sigHex.match(/.{2}/g)!.map((h) => parseInt(h, 16)));
+    return await crypto.subtle.verify(
+      'HMAC', await getAnonKey(), sigBytes, new TextEncoder().encode(message),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function createAnonToken(userId: string, nowMs: number = Date.now()): Promise<string> {
+  const exp = Math.floor(nowMs / 1000) + ANON_TOKEN_TTL_DAYS * 24 * 60 * 60;
+  const sigHex = await signAnonMessage(`anon:${userId}:${exp}`);
+  return `${ANON_TOKEN_PREFIX}${userId}_${exp}_${sigHex}`;
 }
 
 export async function validateAnonToken(token: string): Promise<AuthedUser | null> {
   assertServiceKey();
   const rest = token.slice(ANON_TOKEN_PREFIX.length);
-  const sep = rest.lastIndexOf('_');
-  if (sep <= 0) return null;
-  const userId = rest.slice(0, sep);
-  const sigHex = rest.slice(sep + 1);
-  if (!/^[0-9a-f]{64}$/.test(sigHex)) return null;
-  try {
-    const sigBytes = new Uint8Array(
-      sigHex.match(/.{2}/g)!.map((h) => parseInt(h, 16)),
-    );
-    const key = await getAnonKey();
-    const valid = await crypto.subtle.verify(
-      'HMAC',
-      key,
-      sigBytes,
-      new TextEncoder().encode(`anon:${userId}`),
-    );
-    if (!valid) return null;
-  } catch {
+  const parts = rest.split('_');
+  // New form: <userId>_<exp>_<sig>. Legacy form: <userId>_<sig>.
+  let userId: string;
+  let message: string;
+  if (parts.length === 3) {
+    const [id, expRaw, sigHex] = parts;
+    const exp = Number(expRaw);
+    if (!id || !Number.isInteger(exp) || exp * 1000 <= Date.now()) return null;
+    if (!/^[0-9a-f]{64}$/.test(sigHex)) return null;
+    userId = id;
+    message = `anon:${userId}:${exp}`;
+    if (!(await verifyAnonMessage(message, sigHex))) return null;
+  } else if (parts.length === 2) {
+    const [id, sigHex] = parts;
+    if (!id || !/^[0-9a-f]{64}$/.test(sigHex)) return null;
+    userId = id;
+    message = `anon:${userId}`;
+    if (!(await verifyAnonMessage(message, sigHex))) return null;
+  } else {
     return null;
   }
   // The display name comes from the users row (set at creation,
@@ -206,13 +231,23 @@ export const GUEST_DAILY_POOL = 40;
 export const GUEST_POOL_MESSAGE =
   'Guest logins are exhausted for the day. Sign in with Google to continue.';
 
+// Every guest account id, paged: an unpaged users select stops
+// at PostgREST's 1000-row cap, so past 1000 users the pool count
+// silently missed newer guests and under-counted. Throws on a
+// page error; callers fail closed.
+async function allGuestIds(): Promise<string[]> {
+  const users = await fetchAllRows<{ id: string; email: string | null }>((from, to) =>
+    serverDb.from('users').select('id, email').order('id', { ascending: true }).range(from, to),
+  );
+  return users
+    .filter((u) => typeof u.email === 'string' && u.email.endsWith('@anon.ecovate.local'))
+    .map((u) => u.id);
+}
+
 export async function guestPoolUsed(): Promise<number> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   try {
-    const { data: users } = await serverDb.from('users').select('id, email');
-    const guestIds = ((users || []) as { id: string; email: string | null }[])
-      .filter((u) => typeof u.email === 'string' && u.email.endsWith('@anon.ecovate.local'))
-      .map((u) => u.id);
+    const guestIds = await allGuestIds();
     if (guestIds.length === 0) return 0;
     // Attempts first: a scan or verification counts against the pool
     // even after its rows are deleted (see countAttempts). Guesses
@@ -278,10 +313,7 @@ export async function guestPoolUsed(): Promise<number> {
 export async function guestPoolResetAt(): Promise<string | null> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   try {
-    const { data: users } = await serverDb.from('users').select('id, email');
-    const guestIds = ((users || []) as { id: string; email: string | null }[])
-      .filter((u) => typeof u.email === 'string' && u.email.endsWith('@anon.ecovate.local'))
-      .map((u) => u.id);
+    const guestIds = await allGuestIds();
     if (guestIds.length === 0) return null;
     const { data, error } = await serverDb
       .from('usage_attempts')
@@ -873,15 +905,18 @@ export async function deleteGuestAccount(userId: string): Promise<void> {
   // row itself (not in scans/actions), so it is fetched here too —
   // without this the avatar file survived every account deletion.
   try {
-    const [{ data: scans }, { data: actions }, { data: userRow }] = await Promise.all([
-      serverDb.from('scans').select('image_url').eq('user_id', userId),
-      serverDb.from('user_actions').select('image_url').eq('user_id', userId),
+    // Paged: an unpaged select stops at 1000 rows, leaving a
+    // prolific account's older photos behind after deletion.
+    const [scans, actions, { data: userRow }] = await Promise.all([
+      fetchAllRows<{ image_url?: string | null }>((from, to) =>
+        serverDb.from('scans').select('image_url').eq('user_id', userId)
+          .order('id', { ascending: true }).range(from, to)),
+      fetchAllRows<{ image_url?: string | null }>((from, to) =>
+        serverDb.from('user_actions').select('image_url').eq('user_id', userId)
+          .order('id', { ascending: true }).range(from, to)),
       serverDb.from('users').select('avatar').eq('id', userId).single(),
     ]);
-    const urls = [
-      ...((scans || []) as { image_url?: string | null }[]),
-      ...((actions || []) as { image_url?: string | null }[]),
-    ]
+    const urls = [...scans, ...actions]
       .map((r) => r.image_url)
       .filter((u): u is string => typeof u === 'string' && !!u);
     const avatarUrl = (userRow as { avatar?: string | null } | null)?.avatar;
@@ -943,15 +978,15 @@ export async function deleteGuestAccount(userId: string): Promise<void> {
 export async function sweepExpiredGuests(): Promise<number> {
   const cutoffMs = Date.now() - GUEST_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
   try {
-    const { data: users, error } = await serverDb
-      .from('users')
-      .select('id, email, created_at');
-    if (error || !users) return 0;
+    // Paged: past 1000 users an unpaged select would never see
+    // (and never sweep) the guests beyond the first page.
+    const users = await fetchAllRows<{ id: string; email: string | null; created_at: string }>(
+      (from, to) => serverDb.from('users').select('id, email, created_at')
+        .order('id', { ascending: true }).range(from, to),
+    );
     // Only accounts created before the cutoff can be expired; a
     // newer account is alive by definition, however quiet.
-    const candidates = (
-      users as { id: string; email: string | null; created_at: string }[]
-    ).filter(
+    const candidates = users.filter(
       (u) =>
         typeof u.email === 'string' &&
         u.email.endsWith('@anon.ecovate.local') &&
@@ -960,33 +995,28 @@ export async function sweepExpiredGuests(): Promise<number> {
     if (candidates.length === 0) return 0;
     const ids = candidates.map((u) => u.id);
     // Any scan, action or attempt at/after the cutoff keeps the
-    // account. Read the newest rows and filter in JS — newest first,
-    // so the cutoff check is exact.
-    const [scansRes, actionsRes, attemptsRes] = await Promise.all([
-      serverDb
-        .from('scans')
-        .select('user_id, created_at')
-        .in('user_id', ids)
-        .order('created_at', { ascending: false })
-        .limit(500),
-      serverDb
-        .from('user_actions')
-        .select('user_id, created_at')
-        .in('user_id', ids)
-        .order('created_at', { ascending: false })
-        .limit(500),
-      serverDb
-        .from('usage_attempts')
-        .select('user_id, created_at')
-        .in('user_id', ids)
-        .order('created_at', { ascending: false })
-        .limit(500),
+    // account. Paged reads filtered to at/after the cutoff: the
+    // old newest-500 window could miss a candidate's recent
+    // activity once other guests filled the window, deleting an
+    // active account. A read error aborts the sweep (outer catch)
+    // rather than deleting on partial evidence — except
+    // usage_attempts, which may not exist until its SQL runs.
+    const cutoffIso = new Date(cutoffMs).toISOString();
+    const activity = (table: string) =>
+      fetchAllRows<{ user_id: string }>((from, to) =>
+        serverDb.from(table).select('user_id').in('user_id', ids)
+          .gte('created_at', cutoffIso).order('id', { ascending: true }).range(from, to));
+    const [scanRows, actionRows, attemptRows] = await Promise.all([
+      activity('scans'),
+      activity('user_actions'),
+      activity('usage_attempts').catch((err) => {
+        if (isMissingObjectError(err)) return [] as { user_id: string }[];
+        throw err;
+      }),
     ]);
     const active = new Set<string>();
-    for (const rows of [scansRes.data, actionsRes.data, attemptsRes.data]) {
-      for (const r of (rows || []) as { user_id: string; created_at: string }[]) {
-        if (new Date(r.created_at).getTime() >= cutoffMs) active.add(r.user_id);
-      }
+    for (const rows of [scanRows, actionRows, attemptRows]) {
+      for (const r of rows) active.add(r.user_id);
     }
     let deleted = 0;
     for (const c of candidates) {
@@ -1006,92 +1036,15 @@ export async function sweepExpiredGuests(): Promise<number> {
   }
 }
 
-// List every stored key under one top-level prefix (scans/,
-// verifications/ or avatars/). Supabase list() is one level deep,
-// so list the prefix to find owner folders, then list each owner's
-// folder for files. A file sitting directly under the prefix (the
-// app never writes one) is returned as-is.
-async function listStorageKeys(prefix: string): Promise<string[]> {
-  const keys: string[] = [];
-  const { data: owners, error } = await serverStorage
-    .from(STORAGE_BUCKET)
-    .list(prefix, { limit: 100 });
-  if (error || !owners) return keys;
-  for (const owner of owners) {
-    const ownerName = owner.name;
-    if (!ownerName) continue;
-    if (owner.id !== null && ownerName.includes('.')) {
-      keys.push(`${prefix}/${ownerName}`);
-      continue;
-    }
-    const { data: files, error: filesError } = await serverStorage
-      .from(STORAGE_BUCKET)
-      .list(`${prefix}/${ownerName}`, { limit: 100 });
-    if (filesError || !files) continue;
-    for (const f of files) {
-      if (f.name) keys.push(`${prefix}/${ownerName}/${f.name}`);
-    }
-  }
-  return keys;
-}
-
-// Delete storage files whose owner no longer has a users row.
-// Direct row deletes (dashboard, API) bypass deleteGuestAccount,
-// so their files would otherwise sit orphaned forever. Runs on
-// guest creation next to sweepExpiredGuests — no scheduler, no
-// secret. Fail-closed: if the users list cannot be read, nothing
-// is deleted. Bounded (100 files per run) so guest creation stays
-// fast. Never throws, never blocks the new session.
-export async function sweepOrphanedStorage(): Promise<number> {
-  try {
-    const { data: users, error: usersError } = await serverDb.from('users').select('id');
-    if (usersError || !users) return 0;
-    const liveIds = new Set((users as { id: string }[]).map((u) => u.id));
-    // A file is only orphaned when nothing references it.
-    // Migration moves a guest's rows to the Google account but
-    // leaves the photos under the guest's folder, so a users-row
-    // check alone would delete a live Google user's photos. Collect
-    // every stored URL the rows still point at first; if any of
-    // these reads fails, delete nothing.
-    const [scansRes, actionsRes, avatarsRes] = await Promise.all([
-      serverDb.from('scans').select('image_url'),
-      serverDb.from('user_actions').select('image_url'),
-      serverDb.from('users').select('avatar'),
-    ]);
-    if (scansRes.error || actionsRes.error || avatarsRes.error) return 0;
-    const referenced = new Set<string>();
-    for (const row of [...(scansRes.data || []), ...(actionsRes.data || [])] as {
-      image_url?: string | null;
-    }[]) {
-      const key = storageKeyFromUrl(row.image_url ?? null);
-      if (key) referenced.add(key);
-    }
-    for (const row of (avatarsRes.data || []) as { avatar?: string | null }[]) {
-      const key = storageKeyFromUrl(row.avatar ?? null);
-      if (key) referenced.add(key);
-    }
-    // Every file the app writes lives under one of these prefixes,
-    // in a folder named after its owner's user id.
-    const orphanKeyPattern = /^(scans|verifications|avatars)\/([^/]+)\//;
-    let deleted = 0;
-    for (const prefix of ['scans', 'verifications', 'avatars']) {
-      const keys = await listStorageKeys(prefix);
-      for (const key of keys) {
-        if (deleted >= 100) return deleted;
-        const match = orphanKeyPattern.exec(key);
-        if (!match) continue;
-        if (referenced.has(key)) continue;
-        if (liveIds.has(match[2])) continue;
-        await removeStorageKey(key);
-        deleted++;
-      }
-    }
-    return deleted;
-  } catch (err) {
-    console.error('Orphan storage sweep failed:', err);
-    return 0;
-  }
-}
+// Orphaned storage files (owner row deleted straight from the
+// dashboard/API, bypassing deleteGuestAccount) are cleaned by the
+// maintenance job only (scripts/maintenance.mjs --apply): it pages
+// every table and storage listing, keeps referenced files and live
+// owners' files, and applies a 7-day grace period. This used to
+// also run in-app on guest creation with unpaged reads — past
+// PostgREST's 1000-row cap a still-referenced photo could look
+// orphaned and be deleted — so the in-app sweep is gone; guest
+// creation never deletes storage.
 
 // Generic 500 body: never send raw database/SDK error text to the
 // client — it leaks table, column and constraint names. The real

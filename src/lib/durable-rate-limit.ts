@@ -24,6 +24,7 @@
  */
 
 import { isMissingObjectError, warnMissingMigration } from './migration-status';
+import { signingSecret } from './signing-secret';
 import type { RateLimitResult } from './rate-limit';
 
 /** Minimal shape of the service client this module needs (mockable). */
@@ -54,7 +55,7 @@ export interface DurableRateLimitOptions {
   fallback: () => RateLimitResult;
   /** Injectable for tests; defaults to the service-role client. */
   client?: RateLimitRpcClient;
-  /** Injectable for tests; defaults to SUPABASE_SERVICE_ROLE_KEY. */
+  /** Injectable for tests; defaults to the signing secret. */
   hashSecret?: string;
 }
 
@@ -151,7 +152,7 @@ export async function checkDurableRateLimit(
     }
     const bucketKey = await hashRateLimitKey(
       options.key,
-      options.hashSecret ?? process.env.SUPABASE_SERVICE_ROLE_KEY,
+      options.hashSecret ?? signingSecret(),
     );
     const { data, error } = await client.rpc('check_rate_limit', {
       p_bucket_key: bucketKey,

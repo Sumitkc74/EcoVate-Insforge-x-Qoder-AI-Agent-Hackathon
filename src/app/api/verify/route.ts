@@ -4,8 +4,8 @@ import { recordAiMetric, recordDbFailureAlert } from '@/lib/alerts';
  *
  * DIY verification, two modes.
  *
- * Points mode (default): the photo must be taken with the in-app
- * camera and show the challenge code — issued by
+ * Points mode (default): the photo must show the challenge code
+ * — issued by
  * /api/verify/challenge, written on paper beside the finished
  * project. The server decides the award from three separate
  * results: the project match, the visible evidence (the code),
@@ -25,6 +25,14 @@ import { recordAiMetric, recordDbFailureAlert } from '@/lib/alerts';
  *
  * A failed or pending project can always be retried: each attempt
  * requests a fresh code. Only an awarded project is locked (409).
+ *
+ * The server cannot tell a camera photo from a gallery upload, so
+ * no capture-source claim is made: the handwritten one-time code
+ * in the photo is the fresh-evidence check. The submitted project
+ * title is only a selector — it must match an idea stored on the
+ * scan or the saved diy_selected choice (lib/verify/
+ * project-choice.ts), and packaging type comes from server rows,
+ * never the form.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -53,6 +61,7 @@ import {
   handleRouteError,
 } from '@/lib/auth/server-auth';
 import { validateChallengeToken, normalizeCode } from '@/lib/verify/verify-challenge';
+import { resolveVerifyProjectTitle, storedIdeaTitles } from '@/lib/verify/project-choice';
 import { isGeminiBackedOff, noteGeminiQuotaHit, clearGeminiBackoff } from '@/lib/vision/gemini-backoff';
 import { GEMINI_MODEL } from '@/lib/gemini-model';
 import { acquireLock } from '@/lib/inflight-lock';
@@ -117,8 +126,10 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
   try {
     const imageFile = formData.get('image') as File;
     const scanId = formData.get('scanId') as string;
-    const projectTitle = formData.get('projectTitle') as string;
-    const packagingType = formData.get('packagingType') as string;
+    // Selector only, validated against server rows below. The
+    // form's packagingType is deliberately not read: packaging
+    // comes from the scan/action rows the server wrote.
+    const submittedProjectTitle = formData.get('projectTitle') as string;
     const feedbackOnly = formData.get('feedbackOnly') === 'true';
     const challengeToken = formData.get('challengeToken') as string | null;
 
@@ -126,14 +137,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const missingFields: string[] = [];
     if (!imageFile) missingFields.push('image');
     if (!scanId) missingFields.push('scanId');
-    if (!projectTitle) missingFields.push('projectTitle');
-    if (!packagingType) missingFields.push('packagingType');
+    if (!submittedProjectTitle) missingFields.push('projectTitle');
     if (!feedbackOnly && !challengeToken) missingFields.push('challengeToken');
 
     if (missingFields.length > 0) {
       return NextResponse.json({
         error: `Missing required fields: ${missingFields.join(', ')}`,
-        received: { scanId, projectTitle, packagingType }
+        received: { scanId, projectTitle: submittedProjectTitle }
       }, { status: 400 });
     }
 
@@ -218,6 +228,66 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // missing photo is not fatal: the check is skipped and the
     // verification proceeds as before.
     const scanPhoto = await downloadScanPhoto((scan as { image_url?: string | null }).image_url ?? null);
+
+    // Resolve the project and packaging from server rows, for
+    // both modes. The saved choice (diy_selected) and the ideas
+    // stored on the scan are the only titles the AI may be asked
+    // about; packaging is scan row, then 'scanned' action, then
+    // the saved choice — never the form.
+    let { data: selectedAction } = await serverDb
+      .from('user_actions')
+      .select('id, packaging_type, project_title')
+      .eq('user_id', userId)
+      .eq('scan_id', scanId)
+      .eq('action_type', 'diy_selected')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+    if (!selectedAction) {
+      // packaging_type may not exist yet (one-time SQL): retry
+      // without it before concluding there is no saved choice.
+      ({ data: selectedAction } = await serverDb
+        .from('user_actions')
+        .select('id, project_title')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .eq('action_type', 'diy_selected')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single());
+    }
+    const selectedRow = selectedAction as
+      | { id: string; packaging_type?: string | null; project_title?: string | null }
+      | null;
+    const resolution = resolveVerifyProjectTitle({
+      submitted: submittedProjectTitle,
+      ideaTitles: storedIdeaTitles((scan as { diy_ideas?: unknown }).diy_ideas),
+      selectedTitle: selectedRow?.project_title ?? null,
+      hasSelectedChoice: Boolean(selectedRow),
+      requireSelected: !feedbackOnly,
+    });
+    if (!resolution.ok) {
+      return NextResponse.json({ error: resolution.error }, { status: 400 });
+    }
+    const projectTitle = resolution.title;
+    let serverPackagingType = (scan as { packaging_type?: string | null }).packaging_type || null;
+    if (!serverPackagingType) {
+      const { data: scannedAction } = await serverDb
+        .from('user_actions')
+        .select('packaging_type')
+        .eq('user_id', userId)
+        .eq('scan_id', scanId)
+        .eq('action_type', 'scanned')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+      serverPackagingType =
+        (scannedAction as { packaging_type?: string | null } | null)?.packaging_type || null;
+    }
+    if (!serverPackagingType) {
+      serverPackagingType = selectedRow?.packaging_type || null;
+    }
+    const packagingType = serverPackagingType || 'unknown packaging';
 
     // --- Feedback mode: match check only. No points, no History
     // row, no code needed — but the AI call is quota-claimed
@@ -332,57 +402,8 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // Its stored estimated_co2_saved is display only now and is
     // not read here, so old rows carrying an AI number earn
     // exactly what the factors say.
-    let { data: selectedAction } = await serverDb
-      .from('user_actions')
-      .select('id, packaging_type')
-      .eq('user_id', userId)
-      .eq('scan_id', scanId)
-      .eq('action_type', 'diy_selected')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
-    if (!selectedAction) {
-      // packaging_type may not exist yet (one-time SQL): retry
-      // without it before concluding there is no saved choice.
-      ({ data: selectedAction } = await serverDb
-        .from('user_actions')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('scan_id', scanId)
-        .eq('action_type', 'diy_selected')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .single());
-    }
-    if (!selectedAction) {
-      return NextResponse.json(
-        { error: 'Choose a DIY idea first.' },
-        { status: 400 },
-      );
-    }
-    // Packaging type from server rows first — the scan row,
-    // then the 'scanned' action the scan route wrote, then the
-    // saved choice — never the verify form, which the client
-    // controls. Its only effect is the assumed weight, and the
-    // points cap bounds the worst case either way.
-    let serverPackagingType = (scan as { packaging_type?: string | null }).packaging_type || null;
-    if (!serverPackagingType) {
-      const { data: scannedAction } = await serverDb
-        .from('user_actions')
-        .select('packaging_type')
-        .eq('user_id', userId)
-        .eq('scan_id', scanId)
-        .eq('action_type', 'scanned')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .single();
-      serverPackagingType =
-        (scannedAction as { packaging_type?: string | null } | null)?.packaging_type || null;
-    }
-    if (!serverPackagingType) {
-      serverPackagingType =
-        (selectedAction as { packaging_type?: string | null }).packaging_type || null;
-    }
+    // Saved choice, canonical title and packaging were resolved
+    // from server rows above (points mode required the choice).
     // No factor or no weight basis: saving is null and an
     // approved project earns the base 10 points only. Points
     // already awarded under the old AI basis are untouched —

@@ -171,7 +171,16 @@ export async function getAccessToken(): Promise<string | null> {
 // next page load retries.
 export async function ensureAnonPhotoCookie(): Promise<void> {
   try {
-    await authedFetch('/api/anon-session');
+    const response = await authedFetch('/api/anon-session');
+    // The refresh also slides the guest token expiry (and upgrades
+    // a legacy no-expiry token): store the re-issued token.
+    if (response.ok) {
+      const data = await response.json().catch(() => null);
+      const session = readAnonSession();
+      if (session && typeof data?.token === 'string' && data.token) {
+        saveAnonSession({ ...session, token: data.token });
+      }
+    }
   } catch {
     // Photos stay gated until the next page load retries.
   }

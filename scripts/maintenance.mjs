@@ -31,10 +31,12 @@
  *   period. Referenced files are always kept (guest migration
  *   leaves live photos under the old guest folder), live
  *   owners' unreferenced files are kept (in-flight uploads),
- *   and files with unknown age are kept. The in-app sweep
- *   (sweepOrphanedStorage, on guest creation) is bounded to
- *   100 files and one 100-entry listing page; this script
- *   paginates fully and is the backstop for a backlog.
+ *   and files with unknown age are kept. This job is the ONLY
+ *   orphan cleanup: the old in-app sweep on guest creation read
+ *   users/scans/actions unpaged, so past 1000 rows a referenced
+ *   photo could look orphaned and be deleted; it was removed.
+ *   Every read here pages with a stable order (id / name), so
+ *   no row or file is skipped or double-counted between pages.
  * User content (users, scans, user_actions, checklists,
  * supplies) has NO age retention here and never will: deleting
  * it is the user's or the guest-expiry sweep's decision.
@@ -347,7 +349,10 @@ async function deleteRows(cfg, table, column, cutoffIso) {
 async function fetchAll(cfg, table, columns) {
   const rows = [];
   for (let from = 0; ; from += 1000) {
-    const res = await rest(cfg, 'GET', `/rest/v1/${table}?select=${columns}`, {
+    // order=id: paging without a stable order can skip or repeat
+    // rows between pages, which for the referenced-photo set
+    // could mark a live photo orphaned.
+    const res = await rest(cfg, 'GET', `/rest/v1/${table}?select=${columns}&order=id.asc`, {
       headers: { Range: `${from}-${from + 999}` },
     });
     if (res.status !== 200 && res.status !== 206) {
@@ -363,7 +368,7 @@ async function listStoragePrefix(cfg, prefix) {
   const entries = [];
   for (let offset = 0; ; offset += 1000) {
     const res = await rest(cfg, 'POST', `/storage/v1/object/list/${STORAGE_BUCKET}`, {
-      body: { prefix, limit: 1000, offset },
+      body: { prefix, limit: 1000, offset, sortBy: { column: 'name', order: 'asc' } },
     });
     if (res.status !== 200 || !Array.isArray(res.data)) {
       throw new Error(`list storage ${prefix}: HTTP ${res.status}`);

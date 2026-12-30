@@ -50,24 +50,33 @@ check('15 stays 15', parseMaxMinutes('15') === 15);
   check('different filter own ideas', c[0] === '15-min');
 }
 
-// Scan retry dedupe model: same hash+details returns saved scan,
-// one history entry, one charge; changed details re-analyze.
+// Scan dedupe decision (real code: src/lib/scan-dedupe.ts, used
+// by /api/scan when the same photo is submitted again): identical
+// or empty submitted details reuse the stored scan; corrected
+// product/packaging/materials invalidate it for re-analysis.
 {
-  const history = new Map(); let charges = 0;
-  const scan = (hash, details) => {
-    const prev = history.get(hash);
-    if (prev && prev.details === details) return { ...prev, deduped: true };
-    charges += 1;
-    const row = { id: `scan-${charges}`, details };
-    history.set(hash, row);
-    return row;
+  const { decideScanDedupe } = await import('../src/lib/scan-dedupe.ts');
+  const stored = {
+    product_name: 'Cola bottle', materials: ['PET plastic'],
+    material_condition: 'clean', recyclability_score: 80,
   };
-  const first = scan('h1', 'bottle|PET');
-  const retry = scan('h1', 'bottle|PET'); // dropped response, retry
-  check('retry dedupes to same scan', retry.id === first.id && retry.deduped);
-  check('one history entry, one charge', history.size === 1 && charges === 1);
-  const corrected = scan('h1', 'can|aluminum');
-  check('corrected details re-analyze', corrected.id !== first.id && charges === 2);
+  const retry = decideScanDedupe(stored, 'bottle', {
+    productName: '', packagingType: '', materials: [], materialCondition: null,
+  });
+  check('retry same photo, no new details: dedupes', retry.invalidate === false);
+  const same = decideScanDedupe(stored, 'bottle', {
+    productName: 'cola bottle', packagingType: 'Bottle',
+    materials: ['pet plastic'], materialCondition: 'clean',
+  });
+  check('resubmit identical details: dedupes', same.invalidate === false);
+  const corrected = decideScanDedupe(stored, 'bottle', {
+    productName: '', packagingType: 'can', materials: ['aluminium'], materialCondition: null,
+  });
+  check('corrected packaging/materials: re-analyze', corrected.invalidate === true);
+  const renamed = decideScanDedupe(stored, 'bottle', {
+    productName: 'Water bottle', packagingType: '', materials: [], materialCondition: null,
+  });
+  check('corrected product name: re-analyze', renamed.invalidate === true);
 }
 
 console.log(`\n${passed} passed`);

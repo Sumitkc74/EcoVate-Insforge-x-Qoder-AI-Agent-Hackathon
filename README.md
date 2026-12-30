@@ -1,6 +1,6 @@
 # EcoVate
 
-AI-powered circular-economy platform that turns item photos into verified reuse and recycling plans through coordinated agents.
+AI-powered circular-economy platform that turns item photos into verified reuse and recycling plans through a staged scan pipeline.
 
 **Live demo:** https://ecovate.sumitkc74.com.np/
 
@@ -22,7 +22,7 @@ Built for the **Insforge x Qoder AI Agent Hackathon**, forked from [namumali/Eco
 
 ## My Contribution
 
-I implemented the multi-agent coordination workflow, connecting item scanning with vision analysis, sustainability research, DIY reuse recommendations, and verification so users receive practical and trustworthy actions for each item.
+I implemented the scan pipeline, connecting item scanning with one vision-model call, a local sustainability calculation from published factors, DIY reuse recommendations, and verification so users receive practical and trustworthy actions for each item. The modules under `src/lib/agents` are pipeline stages, not autonomous agents: a scan is one vision call followed by deterministic local calculation, and DIY ideas are a separate model call when the DIY tab opens.
 
 Beyond the hackathon core, I hardened the app for real public use on free tiers:
 
@@ -30,7 +30,7 @@ Beyond the hackathon core, I hardened the app for real public use on free tiers:
 - **Caching** — DIY ideas are generated lazily on first open of the DIY tab (never during the scan, so idea failures cannot fail a scan), stored on the scan row, and shared across users through `diy_idea_cache` keyed by packaging + materials, so common items cost zero AI calls after the first generation.
 - **Quotas** — every AI attempt is counted in `usage_attempts` before it runs and fails closed on database errors: per-user daily caps (guests 2 scans/day, signed-in 30), a shared 40/day guest pool, a 6/minute per-account limit, a 600/day global AI budget, per-IP guest-account limits, and refunds for failed attempts up to a daily ceiling.
 - **Provider fallback** — Gemini first, Groq as fallback at all five AI call sites, with quota backoff: a Gemini 429 arms a 30-minute skip so scans stop burning seconds on a dead quota, and a successful Gemini answer clears it immediately (see [Gemini quota backoff](#gemini-quota-backoff)). On-device OCR (Tesseract.js) and shape detection (TensorFlow.js COCO-SSD) run before the vision call; the vision model stays the authority when specific, on-device checks fill in where it is vague. If both providers fail there are no template ideas — the scan is saved as failed with the photo kept and a one-tap Retry.
-- **Verification** — points require an in-app camera photo of the finished project beside a handwritten one-time 4-character challenge code; a confident generated/screen/print verdict blocks the award, gallery uploads are feedback-only, and one award per project is enforced server-side.
+- **Verification** — points require a photo of the finished project beside a handwritten one-time 4-character challenge code (the UI asks for a camera photo; the server cannot tell camera from gallery, so the code in the photo is the fresh-evidence check); a confident generated/screen/print verdict blocks the award, gallery uploads in the UI are feedback-only, and one award per project is enforced server-side.
 - **Tests and operations** — a regression suite (`npm test`, `tests/regression.test.mjs`) plus staging photo-lifecycle checks, sustained-failure alerting (`alert_events`, webhook/email), and weekly age-encrypted backups of the database and photos through token-only endpoints.
 
 ## Features
@@ -63,7 +63,7 @@ _Scan screen showing the 18+ and photo-consent checkboxes before any upload (29 
 
 _Verification: finished project beside the handwritten 4-character challenge code (29 Nov 2026)._
 
-The agents live in `src/lib/agents`: the coordinator runs the scan, the vision agent reads the photo, the research agent looks up sustainability facts, and the DIY agent writes the reuse projects. If the AI cannot analyse a photo, the scan is saved in History as a failed scan — the photo is kept, the error is shown, and Retry re-runs the analysis on the same photo. There are deliberately no fallback template ideas: a scan with no AI-made ideas is not a scan at all.
+The pipeline stages live in `src/lib/agents`: the coordinator runs the scan, the vision stage makes the one vision-model call that reads the photo, the research stage is a local calculation over the published factor table in `src/lib/emission-factors.ts` (no lookup, no model call), and the DIY stage writes the reuse projects in a separate model call. If the AI cannot analyse a photo, the scan is saved in History as a failed scan — the photo is kept, the error is shown, and Retry re-runs the analysis on the same photo. There are deliberately no fallback template ideas: a scan with no AI-made ideas is not a scan at all.
 
 ## Architecture
 
@@ -208,7 +208,7 @@ erDiagram
 - **Lazy DIY generation** — ideas generate on first opening the DIY tab, not during the scan: scans stay fast and cannot fail on idea generation, at the cost of a short wait on first open (hidden by the shared cache for common packaging).
 - **On-device pre-checks** — OCR and shape detection run in the browser before any upload (after consent), improving the vision prompt and filling gaps where the model is vague; the trade-off is client bundle weight and device-dependent speed, so they assist rather than decide.
 - **Guest-first access** — no account needed to try it, with a signed token instead of a password; guests get lower caps, are deleted on sign-out, and inactive guests are swept after 7 days. History only becomes durable with Google sign-in (guest work migrates over).
-- **Verification friction** — points require an in-app camera photo beside a handwritten one-time code, and generated/screen/print-looking photos are blocked. More friction than trusting uploads, but the leaderboard stays meaningful.
+- **Verification friction** — points require a photo beside a handwritten one-time code (the UI asks for a camera photo; the server cannot verify the capture source, so the code is the evidence), and generated/screen/print-looking photos are blocked. More friction than trusting uploads, but the leaderboard stays meaningful.
 - **Private photos** — no permanent public URLs; every image render goes through `/api/image`. Slightly more server work per render in exchange for revocable, expiring access.
 
 ## Gemini quota backoff
@@ -309,6 +309,10 @@ Create a `.env.local` file in the project root:
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+# Dedicated signing secret for guest tokens, image URLs and
+# challenge codes (any long random string; different value per
+# environment). Until set, signing falls back to the service key.
+ECOVATE_SIGNING_SECRET=your_long_random_signing_secret
 GEMINI_API_KEY=your_gemini_api_key
 GROQ_API_KEY=your_groq_api_key
 # Optional: override the Groq vision model (default is qwen/qwen3.8-27b)
@@ -337,7 +341,7 @@ RESEND_API_KEY=your_resend_key
 # ALERT_DELETION_FAILURES=3
 ```
 
-Keep `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, and `GROQ_API_KEY` server-side and do not expose or commit them.
+Keep `SUPABASE_SERVICE_ROLE_KEY`, `ECOVATE_SIGNING_SECRET`, `GEMINI_API_KEY`, and `GROQ_API_KEY` server-side and do not expose or commit them.
 
 ### Run the development server
 
@@ -422,3 +426,7 @@ docs/
   screenshots/            Screenshots from the live demo
 tests/                    Regression suite (npm test) + staging checks
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE). Third-party notices are in [NOTICE](NOTICE).

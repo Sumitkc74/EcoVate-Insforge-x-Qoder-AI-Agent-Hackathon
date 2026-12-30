@@ -18,6 +18,7 @@ import {
 } from '@/lib/auth/server-auth';
 import { environmentalImpactMetrics, parsePackagingSizeBand } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
+import { matchStoredProjectTitle, storedIdeaTitles } from '@/lib/verify/project-choice';
 
 export async function POST(request: NextRequest) {
   try {
@@ -30,7 +31,10 @@ export async function POST(request: NextRequest) {
     // is the AI idea's number and is deliberately not read —
     // points are factor-based (see below), so nothing the
     // client sends can set the saving a project earns from.
-    const { scanId, actionType, projectTitle, packagingType } = body;
+    // packagingType in the body is deliberately not read: the
+    // stored packaging comes from server rows (below), so a
+    // client cannot price its own project with a heavier type.
+    const { scanId, actionType, projectTitle: submittedProjectTitle } = body;
 
     if (!scanId || actionType !== 'diy_selected') {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
@@ -63,6 +67,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // The chosen title must be an idea the server stored on this
+    // scan. Without this, a client could save a trivial invented
+    // "project" as its choice and later verify a photo of the
+    // untouched packaging against it. Ideas are generated and
+    // stored by /api/diy-ideas before the UI offers a choice, so
+    // a genuine pick always matches; the canonical stored
+    // spelling is what gets recorded.
+    const projectTitle = matchStoredProjectTitle(
+      submittedProjectTitle,
+      storedIdeaTitles((scan as { diy_ideas?: unknown }).diy_ideas),
+    );
+    if (!projectTitle) {
+      return NextResponse.json(
+        { error: 'Open the DIY ideas for this scan and choose one of them.' },
+        { status: 400 },
+      );
+    }
+
     // A diy_selected row records the chosen idea so it can be resumed
     // later from the dashboard or History (project_title already has
     // a column; packaging_type / estimated_co2_saved need the one-time
@@ -74,19 +96,14 @@ export async function POST(request: NextRequest) {
       action_type: actionType,
       impact_score: 0,
     };
-    if (typeof projectTitle === 'string' && projectTitle) {
-      insertRow.project_title = projectTitle;
-    }
-    if (typeof packagingType === 'string' && packagingType) {
-      insertRow.packaging_type = packagingType;
-    }
+    insertRow.project_title = projectTitle;
     // The stored saving is factor-derived, never the client's
     // AI-idea number: scan materials + assumed weight for the
     // packaging type x the published avoided-vs-landfill
     // factor (lib/emission-factors.ts). The packaging type
-    // comes from server rows first — the scan row, then the
+    // comes from server rows only — the scan row, then the
     // 'scanned' action the scan route wrote — and only then
-    // the client's, whose worst case the points cap bounds.
+    // never the client's.
     // /api/verify recomputes this itself at award time; the
     // stored central value is what resume screens display.
     // No factor (unknown material, no packaging type): store
@@ -106,11 +123,12 @@ export async function POST(request: NextRequest) {
       serverPackagingType =
         (scannedAction as { packaging_type?: string | null } | null)?.packaging_type || null;
     }
+    if (serverPackagingType) insertRow.packaging_type = serverPackagingType;
     // Upcycle basis (not recycling): a validated stored
     // correction overrides the assumed weight/split.
     const metrics = environmentalImpactMetrics({
       materials: (scan as { materials?: string[] | null }).materials,
-      packagingType: serverPackagingType || (typeof packagingType === 'string' ? packagingType : null),
+      packagingType: serverPackagingType,
       corrected: correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
       sizeBand: parsePackagingSizeBand(
         (scan as { packaging_size_band?: unknown }).packaging_size_band,
@@ -128,7 +146,7 @@ export async function POST(request: NextRequest) {
     // total could count twice. A newer completion/failure for
     // the scan ends the live choice, so re-choosing after one
     // inserts normally.
-    if (typeof projectTitle === 'string' && projectTitle) {
+    {
       const { data: prior } = await serverDb
         .from('user_actions')
         .select('*')

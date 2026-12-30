@@ -20,16 +20,23 @@ drop policy if exists "users_read_own" on public.users;
 create policy "users_read_own" on public.users
   for select to authenticated using (auth.uid() = id);
 
--- insert/update own row (already in schema; recreated so this file
--- is the complete intended state).
+-- insert own row only (OAuth callback), matching the JWT email
+-- with fresh-account defaults. NO update policy: profile edits go
+-- through /api/profile (service role), so a direct PostgREST
+-- update with the public key cannot change name/avatar/email
+-- around the API's checks (migration 0021).
 drop policy if exists "users_insert_own" on public.users;
 create policy "users_insert_own" on public.users
-  for insert to authenticated with check (auth.uid() = id);
+  for insert to authenticated
+  with check (
+    auth.uid() = id
+    and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    and coalesce(sustainability_score, 0) = 0
+    and coalesce(leaderboard_opt_out, false) = false
+  );
 
 drop policy if exists "users_update_own" on public.users;
-create policy "users_update_own" on public.users
-  for update to authenticated
-  using (auth.uid() = id) with check (auth.uid() = id);
+revoke update on public.users from authenticated, anon;
 
 -- scans / user_actions: own rows only (already in schema; same
 -- recreate-for-completeness). No insert/update/delete policies:

@@ -26,7 +26,6 @@ import {
   normalizeDisplayName,
   guestPoolUsed,
   sweepExpiredGuests,
-  sweepOrphanedStorage,
   GUEST_DAILY_POOL,
   guestPoolMessage,
   guestPoolResetAt,
@@ -68,10 +67,10 @@ export async function POST(request: NextRequest) {
     // board stays clean without a scheduler. Never blocks the new
     // session — a failed sweep just leaves the rows for next time.
     await sweepExpiredGuests();
-    // Same run, same terms: files whose owner is gone (a row
-    // deleted straight from the dashboard or API, bypassing the
-    // account delete) are removed too, so orphans never pile up.
-    await sweepOrphanedStorage();
+    // Orphaned storage files are NOT swept here: that cleanup
+    // lives in the maintenance job (scripts/maintenance.mjs
+    // --apply), which pages every table/listing and applies a
+    // grace period. Guest creation must never delete photos.
     // No point creating a guest account that cannot scan: when the
     // shared daily pool is already used up, say so now instead of
     // letting the guest in and failing their first scan.
@@ -115,18 +114,19 @@ export async function POST(request: NextRequest) {
 
 // GET /api/anon-session — refresh the guest photo cookie for a
 // guest created before the cookie existed (or whose cookie was
-// cleared with site data). The Bearer token proves the identity;
-// the response sets the same HttpOnly cookie POST sets. Google
-// users never need it — their photos are gated on the Supabase
-// session cookies instead.
+// cleared with site data), and slide the token expiry: a still-
+// valid token (including a legacy no-expiry one) is exchanged for
+// a freshly minted expiring token, returned in the body for the
+// client to store and set as the HttpOnly cookie. Google users
+// never need it — their photos are gated on the Supabase session
+// cookies instead.
 export async function GET(request: NextRequest) {
   try {
     assertServiceKey();
     const user = await requireUser(request);
     if (!user || !user.isAnonymous) return unauthorizedResponse();
-    const header = request.headers.get('authorization') || '';
-    const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : '';
-    const response = NextResponse.json({ success: true });
+    const token = await createAnonToken(user.id);
+    const response = NextResponse.json({ success: true, token });
     setAnonCookie(response, token);
     return response;
   } catch (error) {

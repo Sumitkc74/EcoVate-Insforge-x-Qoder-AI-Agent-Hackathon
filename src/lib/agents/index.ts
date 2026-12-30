@@ -1,7 +1,8 @@
 /**
  * Agents Module
  * 
- * Export all agents for the Ecovate multi-agent system.
+ * Export the scan pipeline stages (coordinator, vision, local
+ * research calculation, DIY generation).
  */
 
 export { runVisionAgent, type VisionResult } from './vision-agent';

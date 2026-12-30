@@ -28,7 +28,7 @@ import {
   ANON_COOKIE_NAME,
   handleRouteError,
 } from '@/lib/auth/server-auth';
-import { verifyImageSignature } from '@/lib/data/storage';
+import { verifyImageSignature, storedImageUrlPatterns } from '@/lib/data/storage';
 
 // The owner id is the second segment of the key:
 // scans/<userId>/... or verifications/<userId>/...
@@ -54,13 +54,19 @@ async function keyBelongsToSession(request: NextRequest, key: string): Promise<b
     // Migrated rows keep their old photo path: the key still carries
     // the previous account id while the scan/action row now belongs
     // to this session. Ownership of a row referencing the key counts.
-    const [scanRes, actionRes] = await Promise.all([
-      serverDb.from('scans').select('id').eq('user_id', user.id)
-        .ilike('image_url', `%${key}%`).limit(1),
-      serverDb.from('user_actions').select('id').eq('user_id', user.id)
-        .ilike('image_url', `%${key}%`).limit(1),
-    ]);
-    return (scanRes.data?.length ?? 0) > 0 || (actionRes.data?.length ?? 0) > 0;
+    // Stored URLs carry the key percent-encoded (proxy form,
+    // scans%2F...) as often as bare (public-object form); search
+    // both, or a migrated guest's thumbnails 404 after sign-in.
+    const patterns = storedImageUrlPatterns(key);
+    const results = await Promise.all(
+      patterns.flatMap((pattern) => [
+        serverDb.from('scans').select('id').eq('user_id', user.id)
+          .ilike('image_url', pattern).limit(1),
+        serverDb.from('user_actions').select('id').eq('user_id', user.id)
+          .ilike('image_url', pattern).limit(1),
+      ]),
+    );
+    return results.some((res) => (res.data?.length ?? 0) > 0);
   } catch {
     // Any auth failure fails closed: no photo.
     return false;

@@ -5,6 +5,24 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-29 fix-first review batch (local, unpushed): orphan
+  storage cleanup moved out of guest creation into the
+  maintenance job only (the in-app sweep read unpaged, so past
+  1000 rows a referenced photo could be deleted); guest pool,
+  guest-expiry and account-delete reads page fully; verify and
+  actions take project title/packaging from server rows, never
+  the form; image ownership fallback matches percent-encoded
+  stored keys; migration 0021 removes users self-update RLS
+  and restricts insert (owner SQL run pending, prod+staging);
+  dedicated ECOVATE_SIGNING_SECRET with service-key fallback
+  until set, guest tokens now expire (7 days, sliding refresh,
+  legacy tokens accepted and upgraded); fake dedupe test
+  replaced with real decideScanDedupe checks; multi-agent /
+  in-app-camera wording corrected (one vision call + local
+  calculation; server cannot tell camera from gallery);
+  LICENSE (MIT) added; supplies sync and scan tips extracted
+  from the results/scan pages.
+
 - 2026-12-29 review-18 batch (local, unpushed): dedupe
   preserves corrected weight/shares; one environmental
   calculation for preview/saved/reward; interactive disposal

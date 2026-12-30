@@ -3,7 +3,9 @@
  *
  * Points require fresh evidence: the server issues a short code, the
  * user writes it on paper, places it beside the finished project and
- * photographs both with the in-app camera. The code is bound to one
+ * photographs both. The server cannot tell a camera photo from a
+ * gallery upload, so the code — not the capture source — is the
+ * fresh-evidence check. The code is bound to one
  * scan and has no expiry: the user writes it down whenever they are
  * ready, and a retry just gets a fresh code. No timer is needed
  * because the code cannot be reused for anything else — it is tied
@@ -13,7 +15,8 @@
  * the submitted photo.
  *
  * No database table: the issued code travels as a server-signed token
- * (HMAC-SHA256 with the service key, same pattern as the signed
+ * (HMAC-SHA256 with the dedicated signing secret
+ * (lib/signing-secret.ts), same pattern as the signed
  * image URLs). The client cannot forge a token for a code it was
  * never issued. What the token cannot enforce on its own is strict
  * single use — a token from a failed attempt can be presented again
@@ -24,10 +27,12 @@
  * single use is ever needed, this is the place to add a challenges
  * table.
  *
- * Server-only: the service key never leaves the server.
+ * Server-only: the signing secret never leaves the server.
  */
 
 // Unambiguous characters only: no 0/O, 1/I/L.
+import { signingSecret } from '../signing-secret';
+
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const CHALLENGE_CODE_LENGTH = 4;
 
@@ -47,7 +52,7 @@ export function normalizeCode(code: string): string {
 async function signChallenge(scanId: string, code: string): Promise<string> {
   const hmacKey = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(process.env.SUPABASE_SERVICE_ROLE_KEY || ''),
+    new TextEncoder().encode(signingSecret()),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],

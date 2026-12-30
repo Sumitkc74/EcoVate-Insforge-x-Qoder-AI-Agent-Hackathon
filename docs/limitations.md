@@ -54,8 +54,10 @@ guess from the UI.
   declared dependencies, so a WebP photo is refused for
   points (with a plain message) instead of being waved
   through on a browser-supplied hash. Feedback-only
-  verification still accepts WebP. The in-app camera flow
-  already produces JPEG.
+  verification still accepts WebP. The camera flow in the UI
+  already produces JPEG; the server cannot tell a camera photo
+  from a gallery upload, so the handwritten one-time code in
+  the photo is the fresh-evidence check, not the capture source.
 - Leaderboard scores can lag a new completion by up to a
   minute (the board is cached). Privacy changes do not lag:
   opting out, renaming, changing your avatar, or deleting

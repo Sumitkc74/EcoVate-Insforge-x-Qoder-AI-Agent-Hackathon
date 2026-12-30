@@ -32,12 +32,15 @@ web UI.
 | After a big delete/restore | `--report` (orphan backlog check) |
 
 In-app, without anyone running anything: guests quiet 7+ days
-are swept on guest creation, orphaned storage is swept in the
-same run (bounded: 100 files, one listing page), `ai_metrics`
-prunes past 90 days and `alert_events` past 30 days
-opportunistically. The script exists for what those bounds
-miss — a backlog, a quiet month, and `rate_limit_buckets`,
-which nothing in the app prunes.
+are swept on guest creation, `ai_metrics` prunes past 90 days
+and `alert_events` past 30 days opportunistically. Orphaned
+storage is cleaned ONLY by this job (`--apply`): the old in-app
+sweep on guest creation read users/scans/actions unpaged, so
+past PostgREST's 1000-row cap a still-referenced photo could
+look orphaned and be deleted. Every read here pages with a
+stable order, referenced files and live owners are kept, and a
+7-day grace period applies. The script also covers a quiet
+month and `rate_limit_buckets`, which nothing in the app prunes.
 
 ## Commands
 

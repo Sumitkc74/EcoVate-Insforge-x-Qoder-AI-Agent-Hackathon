@@ -20,8 +20,9 @@
  *   signature alone is a bearer token, so it is never the whole
  *   access check: a signed link opened without the owner's session
  *   answers 404.
- * The signature is an HMAC over `image:<key>:<exp>` with the service
- * key — the same pattern guest tokens use in server-auth.ts.
+ * The signature is an HMAC over `image:<key>:<exp>` with the
+ * dedicated signing secret (lib/signing-secret.ts) — the same
+ * pattern guest tokens use in server-auth.ts.
  *
  * NOTE (migration): the Nov 10 Supabase plan called for a PUBLIC
  * bucket, but the live app went private on Nov 22-23 (bucket flipped
@@ -35,6 +36,7 @@
 
 import { serverStorage } from './supabase';
 import { findExistingNames } from '../pagination';
+import { signingSecret } from '../signing-secret';
 import { detectImageType, stripImageMetadata } from '../image-metadata';
 
 const BUCKET_NAME = 'user-uploads';
@@ -105,6 +107,21 @@ export function storageKeyFromUrl(url: string | null): string | null {
   return null;
 }
 
+// LIKE patterns matching a storage key inside a stored image_url,
+// in every form rows carry it: bare (`scans/<id>/<file>` inside a
+// public-object URL) and percent-encoded (`scans%2F<id>%2F<file>`
+// inside a proxy URL, which is how uploadImage stores it). The
+// /api/image ownership fallback searched only the bare form, so a
+// migrated guest's thumbnails 404ed after Google sign-in. LIKE
+// wildcards in the key are escaped so a key can never widen the
+// match.
+export function storedImageUrlPatterns(key: string): string[] {
+  const escapeLike = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`);
+  return [...new Set([key, encodeURIComponent(key)])].map(
+    (form) => `%${escapeLike(form)}%`,
+  );
+}
+
 // Sign one storage key for short-lived private access. Only the
 // server can mint these (the service key never leaves it).
 export async function signImageKey(key: string, ttlSeconds: number = IMAGE_URL_TTL_SECONDS): Promise<string> {
@@ -116,7 +133,7 @@ export async function signImageKey(key: string, ttlSeconds: number = IMAGE_URL_T
 async function signImageKeyAt(key: string, exp: number): Promise<string> {
   const hmacKey = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(process.env.SUPABASE_SERVICE_ROLE_KEY || ''),
+    new TextEncoder().encode(signingSecret()),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
