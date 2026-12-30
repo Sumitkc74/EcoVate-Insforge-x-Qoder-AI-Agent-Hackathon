@@ -809,3 +809,103 @@ export function diyPointsForScan(
   }
   return { saving, points: diyPointsForFactorSaving(pointsSaving), weight: corrected ? null : weight };
 }
+
+/**
+ * The ONE environmental-metrics calculation for a scan.
+ *
+ * Correction preview (results page), the saved correction
+ * (/api/scan-corrections), the Impact figures, and the DIY
+ * reward (/api/actions preview, /api/verify award) must all
+ * price the same basis the same way, so they all call this.
+ * Before this, the preview scaled the old footprint by the
+ * weight ratio (ignoring share changes) and preview/saved
+ * points skipped the reward cap on an unverified corrected
+ * weight (diyPointsForScan), so preview, saved, and awarded
+ * figures could all differ for one correction.
+ *
+ * Basis resolution, in order:
+ * - `corrected`: the validated user weight/shares. No assumed
+ *   weight range (the corrected weight is the basis); points
+ *   still go through diyPointsForScan, so the reward cap on
+ *   weight above the assumed range applies identically in
+ *   preview, saved, and award.
+ * - explicit `breakdown` + `weightKg` (+ optional weight
+ *   range): the display basis a page already holds (research
+ *   result). Points still price through diyPointsForScan when
+ *   materials/packaging are supplied, so they match the award.
+ * - otherwise materials + packaging type (+ size): the assumed
+ *   weight range and shared estimated split.
+ */
+export interface EnvironmentalMetricsInput {
+  materials?: string[] | null;
+  packagingType?: string | null;
+  sizeBand?: PackagingSizeBand;
+  corrected?: CorrectedBasis | null;
+  breakdown?: { material: string; percentage: number }[] | null;
+  weightKg?: number | null;
+  weightRangeKg?: Co2eRange | null;
+}
+
+export interface EnvironmentalMetrics {
+  breakdown: { material: string; percentage: number }[];
+  weightKg: number | null;
+  /** Assumed weight range; null on a corrected basis. */
+  weightEstimate: WeightEstimate | null;
+  production: AvoidedEstimate | null;
+  /** Production central, rounded as stored on the scan row. */
+  carbonFootprintKg: number | null;
+  recycling: AvoidedEstimate | null;
+  upcycle: AvoidedEstimate | null;
+  /** Reward points if a DIY completion is verified (capped). */
+  pointsIfVerified: number;
+}
+
+export function environmentalImpactMetrics(
+  input: EnvironmentalMetricsInput,
+): EnvironmentalMetrics {
+  const sizeBand = input.sizeBand ?? 'unknown';
+  const corrected = input.corrected ?? null;
+  let breakdown: { material: string; percentage: number }[];
+  let weightKg: number | null;
+  let weightRangeKg: Co2eRange | null;
+  let weightEstimate: WeightEstimate | null = null;
+  if (corrected) {
+    breakdown = corrected.breakdown;
+    weightKg = corrected.weightKg;
+    weightRangeKg = null;
+  } else if (input.breakdown && input.breakdown.length > 0 && input.weightKg != null) {
+    breakdown = input.breakdown;
+    weightKg = input.weightKg;
+    weightRangeKg = input.weightRangeKg ?? null;
+  } else {
+    weightEstimate = estimatePackagingWeight(input.packagingType, input.materials, sizeBand);
+    breakdown = materialComposition(input.materials, input.packagingType).breakdown;
+    weightKg = weightEstimate?.centralKg ?? null;
+    weightRangeKg = weightEstimate
+      ? { low: weightEstimate.lowKg, central: weightEstimate.centralKg, high: weightEstimate.highKg }
+      : null;
+  }
+  const production = estimateProductionCo2e(breakdown, weightKg, weightRangeKg);
+  const recycling = estimateRecyclingCo2e(breakdown, weightKg, weightRangeKg);
+  const upcycle = estimateUpcycleCo2e(breakdown, weightKg, weightRangeKg);
+  // Points are the reward calculation itself, not a preview
+  // approximation of it: same materials/packaging/size and the
+  // same corrected basis the award will re-read. Without scan
+  // context (no packaging type) diyPointsForScan still prices
+  // a corrected basis; an explicit display basis with no
+  // context falls back to its own upcycle central.
+  const pointsIfVerified = corrected || input.packagingType
+    ? diyPointsForScan(input.materials, input.packagingType, corrected, sizeBand).points
+    : diyPointsForFactorSaving(upcycle?.central);
+  return {
+    breakdown,
+    weightKg,
+    weightEstimate,
+    production,
+    carbonFootprintKg:
+      production === null ? null : Math.round(production.central * 1000) / 1000,
+    recycling,
+    upcycle,
+    pointsIfVerified,
+  };
+}

@@ -5,6 +5,25 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-29 review-18 batch (local, unpushed): dedupe
+  preserves corrected weight/shares; one environmental
+  calculation for preview/saved/reward; interactive disposal
+  clarification without rescan; scan persistence drops only
+  the named missing column and exposes degraded saves;
+  false-recyclable both denominators; independent provenance
+  checks; immutable provider attempt log; frozen reserve 150
+  evaluated once (Gemini exact 0.880, proxy only, gate 12
+  still unmet).
+
+- 2026-12-29 Groq 300 resume, night leg (docs record,
+  local, unpushed): 218 → 219/300 non-error (220 recorded,
+  1 error row, 81 remain), exact 0.831 partial
+  (182/219), valid-only 0.875, macro F1 0.851 —
+  availability-confounded, not quotable as Groq accuracy.
+  Paced 10s, repeated 503s despite 60–180s backoff;
+  benchmark cap 120/1000 at last success, not the blocker.
+  See `eval/RESULTS.md`.
+
 - 2026-12-29 Groq 300 resume, evening leg (docs record,
   local, unpushed): 215 → 218/300 non-error (218 recorded,
   0 error rows in file, 82 remain), exact 0.830 partial

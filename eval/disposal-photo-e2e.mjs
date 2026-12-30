@@ -45,6 +45,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { assessDisposal } from '../src/lib/disposal.ts';
 import { validateDisposalOutput } from '../src/lib/disposal-output.ts';
 import { disposalRowProblems } from './disposal-schema.mjs';
+import { falseRecyclableMetrics } from './disposal-metrics.mjs';
+import { independentSetProblems } from './disposal-provenance.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -98,8 +100,12 @@ if (labelsPath) {
   goldKind = 'independent-labels';
   goldById = new Map();
   for (const l of readJsonl(labelsPath)) {
-    if (!l?.labeller || !l?.labelled_at) {
-      problems.push(`label ${l?.id} missing labeller/labelled_at — independent labelling required`);
+    // --labels claims independent gold, so full provenance is
+    // required per row (blind human, jurisdiction, official
+    // source + evidence), not labeller/date alone.
+    const provProblems = independentSetProblems([l]);
+    if (provProblems.length) {
+      problems.push(...provProblems);
       continue;
     }
     for (const problem of disposalRowProblems(l, 'gold_route', 'gold_recyclable')) {
@@ -114,7 +120,8 @@ if (labelsPath) {
 }
 if (problems.length) {
   console.error('REJECTED: e2e disposal benchmark inputs are not scoreable:');
-  for (const problem of problems) console.error(`  - ${problem}`);
+  for (const problem of problems.slice(0, 20)) console.error(`  - ${problem}`);
+  if (problems.length > 20) console.error(`  - … and ${problems.length - 20} more problem(s)`);
   process.exit(2);
 }
 
@@ -128,12 +135,15 @@ const proxyGold = (fixture) => {
 
 const outRows = [];
 let completed = 0, routeOk = 0, recOk = 0, falseRecyclable = 0;
+let goldNonRecyclableCompleted = 0, goldNonRecyclableExpected = 0;
 let providerFailures = 0, abstentions = 0;
 const confusion = {};
 for (const fixture of fixtures) {
   const pred = preds.get(fixture.id);
   const gold = goldById?.get(fixture.id) ?? proxyGold(fixture);
+  if (gold.gold_recyclable === false) goldNonRecyclableExpected += 1;
   if (!pred) continue;
+  if (gold.gold_recyclable === false) goldNonRecyclableCompleted += 1;
   completed += 1;
   const failed = Boolean(pred.error) || pred.provider_failure === true
     || (typeof pred.http_status === 'number' && pred.http_status >= 400);
@@ -202,5 +212,23 @@ console.log(JSON.stringify({
   recyclable_exact_completed: completed ? recOk / completed : null,
   recyclable_exact_all_expected: expected ? recOk / expected : null,
   false_recyclable: falseRecyclable,
+  // Both denominators, snake_case to match this harness:
+  // all items, and gold non-recyclable items only.
+  false_recyclable_all_completed:
+    falseRecyclableMetrics({ falseRecyclable, completed, expected,
+      goldNonRecyclableCompleted, goldNonRecyclableExpected })
+      .falseRecyclableAllCompleted,
+  false_recyclable_all_expected:
+    falseRecyclableMetrics({ falseRecyclable, completed, expected,
+      goldNonRecyclableCompleted, goldNonRecyclableExpected })
+      .falseRecyclableAllExpected,
+  false_recyclable_gold_non_recyclable_completed:
+    falseRecyclableMetrics({ falseRecyclable, completed, expected,
+      goldNonRecyclableCompleted, goldNonRecyclableExpected })
+      .falseRecyclableGoldNonRecyclableCompleted,
+  false_recyclable_gold_non_recyclable_expected:
+    falseRecyclableMetrics({ falseRecyclable, completed, expected,
+      goldNonRecyclableCompleted, goldNonRecyclableExpected })
+      .falseRecyclableGoldNonRecyclableExpected,
   confusion,
 }, null, 2));

@@ -28,6 +28,12 @@ import { serverDb, serverStorage } from '@/lib/data/supabase';
 import { storageKeyFromUrl, imageUrlForDisplay } from '@/lib/data/storage';
 import { sanitizeImageDataUrl } from '@/lib/image-metadata';
 import {
+  degradedPersistenceWarning,
+  writeScanRowWithFallback,
+  OPTIONAL_SCAN_COLUMN_MIGRATION,
+} from '@/lib/scan-persistence';
+import { warnMissingMigration } from '@/lib/migration-status';
+import {
   assertServiceKey,
   requireUser,
   overAttemptCap,
@@ -231,36 +237,52 @@ export async function POST(request: NextRequest) {
     // moved to now so it reads as a fresh scan in History. The
     // update only touches a row that is still failed, so two retries
     // racing each other cannot both log a 'scanned' action below.
+    // It carries the same condition/disposal fields a fresh scan
+    // stores (0016/0020); a missing optional column drops only
+    // itself and the degraded save is exposed, never silent
+    // (lib/scan-persistence.ts).
     const updatePayload: Record<string, unknown> = {
       product_name: coordinatorResult.data!.product_name,
       materials: coordinatorResult.data!.detected_materials,
       carbon_footprint: researchValue(coordinatorResult.data!.carbon_footprint_kg),
       recyclability_score: researchValue(coordinatorResult.data!.recyclability_score),
       diy_ideas: coordinatorResult.data!.diy_ideas || [],
+      material_condition: coordinatorResult.data!.material_condition ?? null,
+      disposal_recommendation: coordinatorResult.data!.disposal?.disposal_recommendation ?? null,
+      disposal_input: coordinatorResult.data!.disposal_input ?? null,
+      ...(coordinatorResult.data!.packaging_size_band
+        && coordinatorResult.data!.packaging_size_band !== 'unknown'
+        ? { packaging_size_band: coordinatorResult.data!.packaging_size_band }
+        : {}),
       ...(coordinatorResult.data!.scan_source
         ? { scan_source: coordinatorResult.data!.scan_source }
         : {}),
       scan_error: null,
       created_at: new Date().toISOString(),
     };
-    let { data: updatedRows, error: updateError } = await serverDb
-      .from('scans')
-      .update(updatePayload)
-      .eq('id', scanId)
-      .eq('user_id', userId)
-      .not('scan_error', 'is', null)
-      .select('id');
-    if (updateError && /scan_source|42703/.test(
-      `${(updateError as { code?: string }).code || ''} ${(updateError as { message?: string }).message || ''}`,
-    )) {
-      const { scan_source: _droppedSource, ...fallbackPayload } = updatePayload;
-      ({ data: updatedRows, error: updateError } = await serverDb
+    const updateOutcome = await writeScanRowWithFallback(updatePayload, async (rowToWrite) => {
+      const { data, error } = await serverDb
         .from('scans')
-        .update(fallbackPayload)
+        .update(rowToWrite)
         .eq('id', scanId)
         .eq('user_id', userId)
         .not('scan_error', 'is', null)
-        .select('id'));
+        .select('id');
+      return { data, error };
+    });
+    const updatedRows = updateOutcome.data;
+    const updateError = updateOutcome.error;
+    const droppedFields = updateOutcome.droppedFields;
+    for (const field of droppedFields) {
+      const migration = OPTIONAL_SCAN_COLUMN_MIGRATION[field];
+      if (migration) {
+        warnMissingMigration(
+          `scans.${field}`,
+          `not present yet; run ${migration}; scans are saving without ${field}`,
+        );
+      } else {
+        console.warn(`[scan-persistence] scans.${field} missing; saving without it`);
+      }
     }
     if (updateError) {
       console.error('Scan retry: could not save the retried scan:', updateError);
@@ -309,6 +331,9 @@ export async function POST(request: NextRequest) {
       errors: coordinatorResult.errors.length > 0 ? coordinatorResult.errors : undefined,
       executionTimeMs: coordinatorResult.executionTimeMs,
       scanSaved: true,
+      persistenceDegraded: droppedFields.length > 0,
+      droppedFields,
+      saveWarning: degradedPersistenceWarning(droppedFields),
       imageUrl: await imageUrlForDisplay(imageUrl),
       visionFallback,
     });

@@ -85,3 +85,60 @@ Recorded substitute results are in `eval/RESULTS.md`
    gold route, provider failures and abstentions separate,
    prompt version and deployed commit recorded. Quote only
    with the set's provenance and limits.
+
+## False-recyclable: both denominators (2026-12-29)
+
+False-recyclable [predicted recyclable where gold is
+non-recyclable — the load-contaminating error] is always
+reported as a count plus **two** rates
+(`eval/disposal-metrics.mjs`, emitted by
+`eval/disposal-eval.mjs`, `eval/check-disposal-thresholds.mjs`
+and `eval/disposal-photo-e2e.mjs`):
+
+- **All-items rate** [false-recyclable / every scored item]:
+  how often a user sees the dangerous answer. Diluted by
+  however many gold-recyclable items the set contains.
+- **Gold-non-recyclable rate** [false-recyclable / items whose
+  gold is non-recyclable]: given a truly non-recyclable item,
+  how often we wrongly say recycle. This denominator is
+  usually far smaller, so its Wilson 95% upper bound is far
+  wider — e.g. the frozen reserve proxy shape (125 gold
+  recycle / 25 gold general waste): 0 false-recyclable is
+  0/150 all-items (upper ≈ 0.025) but only 0/25 on gold
+  non-recyclable items (upper ≈ 0.133). Quoting the first
+  bound alone overstates the safety evidence fivefold.
+
+Completed and all-expected variants are both emitted for
+partial runs; the all-expected rate uses the observed count
+over every expected item and is a floor, not an estimate,
+while rows are missing. Neither bound may be quoted without
+naming its denominator. Note the adopted independent gate's
+Wilson-upper ≤ 0.02 was written against the all-items
+denominator; applying 0.02 to gold non-recyclable items
+would need ≈188 gold negatives at 0 false-recyclable. That
+tightening is an owner gate change, not applied silently in
+the checker — until adopted, both bounds are reported and
+the gate verdict names the all-items one.
+
+## Independent provenance enforcement (2026-12-29)
+
+"Independent" is checked mechanically, not asserted in
+prose (`eval/disposal-provenance.mjs`). Every label row in a
+set claimed as independent must carry: a named human
+`labeller` (rule-derived/proxy/model labellers rejected),
+an ISO `labelled_at` not in the future, a non-empty
+`jurisdiction`, an https `source_url` for that
+jurisdiction's official guide (EcoVate's own site rejected),
+quoted `source_evidence`, and explicit
+`independent: true` + `blind_to_model_output: true`
+(`label_kind`, when present, must be `"independent_human"`).
+Enforced by `eval/check-disposal-thresholds.mjs
+--dataset-kind independent`, by `--labels` in
+`eval/disposal-photo-e2e.mjs`, and by
+`eval/disposal-eval.mjs --require-independent`; a failing
+set is rejected (exit 2), never scored as independent. The
+oracle labels and the reserve proxy rows fail these checks
+by construction, as they should. This validates the
+attestation shape an auditor needs; it cannot prove the
+labeller really was blind or the quote accurate — that
+remains a human audit of `source_url`/`source_evidence`.

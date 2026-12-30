@@ -1,6 +1,6 @@
 {
   "schema": "ecovate-disposal-reserve-manifest/v1",
-  "status": "frozen_not_evaluated",
+  "status": "evaluated_once",
   "freeze_date": "2026-12-29",
   "specified_at": "2026-12-28",
   "spec": "eval/disposal-reserve/reserve-spec.json",
@@ -8,8 +8,54 @@
   "independent": false,
   "jurisdiction": null,
   "label_kind": "coarse_proxy",
-  "never_evaluated": true,
-  "evaluation_log": [],
+  "never_evaluated": false,
+  "evaluation_log": [
+    {
+      "date": "2026-12-29",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "deployed_commit": "78b8a28",
+      "n": 150,
+      "provider_failures": 0,
+      "abstentions": 3,
+      "material_exact": 0.88,
+      "material_valid_only": 0.898,
+      "material_macro_f1": 0.888,
+      "proxy_route_exact": 0.673,
+      "proxy_recyclable_exact": 0.68,
+      "false_recyclable": 1,
+      "predictions": "eval/predictions-gemini-disposal-reserve.jsonl (gitignored)",
+      "note": "One shipped-prompt measurement per use rule. Coarse-label proxy only: NOT independent disposal accuracy, no jurisdiction, gate 12 remains unmet. Set is now tuning-adjacent; do not re-tune on it.",
+      "prompt_version": "disposal-guidance-v1-revert",
+      "deployed_commit_full": "78b8a2808fcee402b86f9959c06c9a5953651dee",
+      "fixtures_sha256": "fbf3d4ec8e2fb0bd196c682034d20286395015c56ea3928596be3950b5f73170",
+      "predictions_sha256": "aa169a81519e3a53364988cdc3d229cb7320de7b3b6d03b047cd9eac13e1fd0d",
+      "pace_ms": 7000,
+      "max_calls": 170,
+      "attempt_log": null,
+      "attempt_log_note": "Run predates the immutable attempt log (docs/eval/provider-attempt-log.md); provider_failures=0 is error rows in file, total attempts/retries unrecorded, not reconstructable.",
+      "proxy_route_exact_recorded": 0.667,
+      "proxy_route_exact_recorded_count": "100/150",
+      "proxy_route_exact_note": "proxy_route_exact 0.673 (101/150) is locally recomputed e2e; recorded deployed route is 100/150.",
+      "false_recyclable_all_items": {
+        "count": 1,
+        "denominator": 150,
+        "rate": 0.0067,
+        "wilson95_upper": 0.0368
+      },
+      "false_recyclable_gold_non_recyclable": {
+        "count": 1,
+        "denominator": 25,
+        "rate": 0.04,
+        "wilson95_upper": 0.1954
+      },
+      "latency_ms": {
+        "avg": 2441,
+        "p50": 1431,
+        "p95": 7362
+      }
+    }
+  ],
   "source_dataset": {
     "name": "TrashNet",
     "citation": "Thung & Yang, TrashNet (Stanford CS229)",

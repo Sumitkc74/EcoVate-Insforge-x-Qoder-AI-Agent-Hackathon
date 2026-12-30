@@ -16,7 +16,7 @@ import {
   unauthorizedResponse,
   handleRouteError,
 } from '@/lib/auth/server-auth';
-import { diyPointsForScan, parsePackagingSizeBand } from '@/lib/emission-factors';
+import { environmentalImpactMetrics, parsePackagingSizeBand } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
 
 export async function POST(request: NextRequest) {
@@ -108,14 +108,15 @@ export async function POST(request: NextRequest) {
     }
     // Upcycle basis (not recycling): a validated stored
     // correction overrides the assumed weight/split.
-    const factorBasis = diyPointsForScan(
-      (scan as { materials?: string[] | null }).materials,
-      serverPackagingType || (typeof packagingType === 'string' ? packagingType : null),
-      correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
-      parsePackagingSizeBand(
+    const metrics = environmentalImpactMetrics({
+      materials: (scan as { materials?: string[] | null }).materials,
+      packagingType: serverPackagingType || (typeof packagingType === 'string' ? packagingType : null),
+      corrected: correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
+      sizeBand: parsePackagingSizeBand(
         (scan as { packaging_size_band?: unknown }).packaging_size_band,
       ),
-    );
+    });
+    const factorBasis = { saving: metrics.upcycle, points: metrics.pointsIfVerified };
     if (factorBasis.saving) {
       insertRow.estimated_co2_saved = Math.round(factorBasis.saving.central * 10000) / 10000;
     }

@@ -17,6 +17,8 @@
  * with no disposal route.
  */
 import { derivePrimaryMaterial } from './primary-material';
+import { correctionFromScanRow } from './scan-corrections';
+import type { CorrectedBasis } from './emission-factors';
 import { assessCanonicalDisposal, parseCanonicalDisposalInput, parseMaterialConditionValue, type CanonicalDisposalInput, type DisposalAssessment } from './disposal';
 import type { MaterialCondition } from './vision/material-prompt';
 
@@ -27,6 +29,8 @@ export interface StoredScanForDedupe {
   disposal_recommendation?: unknown;
   disposal_input?: unknown;
   recyclability_score?: unknown;
+  corrected_weight_kg?: unknown;
+  corrected_material_breakdown?: unknown;
 }
 
 export interface SubmittedScanDetails {
@@ -68,6 +72,17 @@ export interface DedupeDecision {
    * recomputed material score is available.
    */
   scoreStale: boolean;
+  /**
+   * The stored user correction (weight + material shares),
+   * re-validated, or null. A deduped re-scan must price its
+   * research figures on this basis — before this the dedupe
+   * select never read the correction columns, so re-scanning
+   * the identical photo silently reverted the Impact figures
+   * to the assumed weight/split (and a condition/size change
+   * then persisted that uncorrected footprint over the
+   * corrected one).
+   */
+  corrected: CorrectedBasis | null;
 }
 
 const norm = (v: string) => v.trim().toLowerCase();
@@ -122,7 +137,14 @@ export function decideScanDedupe(
     : scoreStale ? null
     : storedScore;
 
+  const corrected = correctionFromScanRow({
+    materials,
+    corrected_weight_kg: stored.corrected_weight_kg as number | string | null | undefined,
+    corrected_material_breakdown: stored.corrected_material_breakdown,
+  });
+
   return {
+    corrected,
     invalidate,
     materialCondition,
     conditionChanged,

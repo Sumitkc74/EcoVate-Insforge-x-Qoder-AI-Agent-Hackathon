@@ -62,7 +62,7 @@ import { duplicateLookupFilter, formatPhotoHashes, isDuplicatePhoto, parsePhotoH
 import { assessServerPhotoHashAsync } from '@/lib/verify/server-photo-hash';
 import { verifyAwardFields, verifySaveError } from '@/lib/verify/verify-response';
 import { sanitizeImageBytes, sanitizeImageDataUrl } from '@/lib/image-metadata';
-import { diyPointsForScan, parsePackagingSizeBand } from '@/lib/emission-factors';
+import { environmentalImpactMetrics, parsePackagingSizeBand } from '@/lib/emission-factors';
 import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { createHash } from 'node:crypto';
 import { isMissingObjectError, warnMissingMigration } from '@/lib/migration-status';
@@ -387,14 +387,15 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // approved project earns the base 10 points only. Points
     // already awarded under the old AI basis are untouched —
     // this only prices new approvals.
-    const factorBasis = diyPointsForScan(
-      (scan as { materials?: string[] | null }).materials,
-      serverPackagingType,
-      correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
-      parsePackagingSizeBand(
+    const metrics = environmentalImpactMetrics({
+      materials: (scan as { materials?: string[] | null }).materials,
+      packagingType: serverPackagingType,
+      corrected: correctionFromScanRow(scan as Parameters<typeof correctionFromScanRow>[0]),
+      sizeBand: parsePackagingSizeBand(
         (scan as { packaging_size_band?: unknown }).packaging_size_band,
       ),
-    );
+    });
+    const factorBasis = { saving: metrics.upcycle, points: metrics.pointsIfVerified };
 
     // Duplicate-photo guard: one awarded photo cannot earn
     // points again on another scan. Exact bytes are hashed

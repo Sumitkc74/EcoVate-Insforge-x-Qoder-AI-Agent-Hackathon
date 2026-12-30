@@ -41,7 +41,7 @@ for every run — never blended into one number:
 | Gemini `physical-observation-v1` paired sample | 2026-12-28 | `gemini-3.5-flash-lite` | 96 (same ids as disposal-guidance sample) | 0.844 (81/96) | 0.880 (81/92) | 0.867 | 92/96 | 0 |
 | Gemini Garbage Dataset v2 indoor-filtered 240 (external, not household) | 2026-12-26 | `gemini-3.5-flash-lite` | 240 | 0.767 (184/240) | 0.786 (184/234) | 0.777 | 234/240 (0.975) | 0 |
 | Gemini RealWaste residential-waste 60 (external online, not household) | 2026-12-27 | `gemini-3.5-flash-lite` | 60 | 0.833 (50/60) | 0.877 (50/57) | 0.856 | 57/60 (0.950) | 3 |
-| Groq 300 (**partial, do not quote as final**) | 2026-12-29 | `qwen/qwen3.8-27b` | 218 of 300 recorded (all non-error, incl. missing-material/uncertain) | 0.830 (181/218) | 0.874 (181/207) | 0.852 | 207/218 | 0 in file (503s retried) |
+| Groq 300 (**partial, do not quote as final**) | 2026-12-29 | `qwen/qwen3.8-27b` | 220 of 300 recorded (219 non-error + 1 error row, incl. missing-material/uncertain) | 0.831 (182/219) | 0.875 (182/208) | 0.851 | 208/219 | 1 in file (503, retried on resume) |
 | Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) before → 1.000 (117/117) after jurisdiction-aware routing (consistency check) | recyclable exact 0.632 → 1.000 | — | false-recyclable 37 → 0 | — |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
@@ -439,32 +439,32 @@ wording/schema restored verbatim as
 
 **Not a completed run. Do not quote these as Groq accuracy
 or as a provider comparison.** Cumulative recorded:
-218 rows in `eval/predictions-groq-300.jsonl`
+220 rows in `eval/predictions-groq-300.jsonl`
 (gitignored, resumable; error rows are dropped and retried
-on resume, so the file currently holds 0 error rows),
-218 non-error, against seed-42 fixtures in stratified
+on resume, so the file currently holds 1 error row),
+219 non-error, against seed-42 fixtures in stratified
 order — roughly class-balanced, but the first part of the
-order, not a random sample of the 300. 82 non-error rows
+order, not a random sample of the 300. 81 non-error rows
 remain to finish.
 Legs 2026-12-28: 135 → 177 → 182 non-error.
-Legs 2026-12-29: 182 → 185 → 215 → 218 non-error
-(evening leg paced 10s via the connector surrogate token,
-repeated 503s despite 45–60s backoff; benchmark cap
-122/1000 at last success, not the blocker). Partial exact
-**0.830** [non-error recorded rows matching label]
-(181/218), valid-only **0.874** [usable concrete
-predictions correct] (181/207), macro F1 **0.852**
+Legs 2026-12-29: 182 → 185 → 215 → 218 → 219 non-error
+(latest leg paced 10s via the connector surrogate token,
+repeated 503s despite 60–180s backoff; benchmark cap
+120/1000 at last success, not the blocker). Partial exact
+**0.831** [non-error recorded rows matching label]
+(182/219), valid-only **0.875** [usable concrete
+predictions correct] (182/208), macro F1 **0.851**
 [per-class precision/recall balance averaged equally].
 
-### Accuracy (partial, n=218 recorded, reconciled 2026-12-29)
+### Accuracy (partial, n=219 non-error recorded, reconciled 2026-12-29)
 
-- Exact **0.830** [share of non-error recorded rows
-  matching the label] (181/218, Wilson 95% CI
-  0.775–0.874); valid-only **0.874** [accuracy among usable
-  concrete predictions] (181/207, CI 0.822–0.913);
-  macro F1 **0.852** [average per-class precision/recall
+- Exact **0.831** [share of non-error recorded rows
+  matching the label] (182/219, Wilson 95% CI
+  0.776–0.875); valid-only **0.875** [accuracy among usable
+  concrete predictions] (182/208, CI 0.823–0.913);
+  macro F1 **0.851** [average per-class precision/recall
   balance]; 26 incorrect, 10 missing-material, 1 uncertain,
-  0 provider failures in file (503s were retried/dropped).
+  1 provider failure in file (503, retried on resume).
   Availability-confounded: not Groq accuracy, no provider
   comparison until the same 300 complete.
 - Per class (support = recorded rows in that class):
@@ -474,19 +474,19 @@ predictions correct] (181/207), macro F1 **0.852**
   | cardboard | 37 | 0.919 | 0.919 | 0.919 | 37 |
   | glass | 37 | 0.902 | 1.000 | 0.949 | 41 |
   | metal | 36 | 1.000 | 0.806 | 0.892 | 29 |
-  | paper | 36 | 0.871 | 0.750 | 0.806 | 31 |
+  | paper | 37 | 0.875 | 0.757 | 0.812 | 32 |
   | plastic | 36 | 0.966 | 0.778 | 0.862 | 29 |
   | trash | 36 | 0.650 | 0.722 | 0.684 | 40 |
 
 ### Availability and latency (partial, reconciled 2026-12-29)
 
-- **207 valid** (181 correct, 26 incorrect), **10
-  missing-material**, **1 uncertain**, **0 provider
-  failures in file** of 218 recorded; many 503s were
+- **208 valid** (182 correct, 26 incorrect), **10
+  missing-material**, **1 uncertain**, **1 provider
+  failure in file** of 220 recorded; many 503s were
   retried across resumes. Honest statement: Groq could
   not complete 300 calls across 2026-12-25–29; cause
   (quota vs capacity) unconfirmed.
-- Latency valid-only (n=207): avg 845 ms, p50 779 ms,
+- Latency valid-only (n=208): avg 845 ms, p50 779 ms,
   p95 1323 ms. Not comparable to Gemini until complete.
 
 ## Disposal routes — rule-derived gold, oracle-material, 2026-12-27
@@ -781,3 +781,88 @@ model is stronger than on Garbage v2 indoor (0.833 vs
 was curated to intact items, and cardboard→trash remains
 the dominant real miss. This still does not support a
 household-performance claim.
+
+## Disposal reserve 150 — Gemini, evaluated once (2026-12-29)
+
+The frozen reserve (`eval/disposal-reserve/`, 150 TrashNet
+images never previously evaluated, 25/class) was evaluated
+once on the shipped prompt at deployed `78b8a28`, per its
+use rule. 150/150 completed, 0 provider failures,
+3 abstentions (unknown).
+
+- Material exact **0.880** [share of all 150 images with
+  the right coarse material] (132/150, Wilson 95%
+  0.818–0.923); valid-only **0.898** [correct among
+  concrete answers] (132/147); macro F1 **0.888**
+  [average per-class precision/recall balance].
+- Proxy disposal route exact **0.673** [route matching
+  the coarse-label proxy: trash→general waste, else
+  recycle] (101/150); recyclable exact 0.680;
+  false-recyclable 1/150. Confusion is dominated by
+  `recycle -> check_local_rules` (38): the engine
+  abstains to check-local without a jurisdiction, which
+  the 2-route proxy counts as a miss by construction.
+- Per-class material F1: glass 0.958, metal 0.939,
+  plastic 0.906, cardboard 0.868, trash 0.833,
+  paper 0.826 (paper→cardboard 4 is the main miss).
+
+**Limits, plainly:** this is a coarse-label proxy on
+online TrashNet photos — **not** independent disposal
+accuracy, no jurisdiction, no compost/retail/specialist
+routes represented, and it does not meet the mandatory
+independent disposal gate (gate 12). The reserve is now
+evaluated and therefore tuning-adjacent; it must not be
+re-tuned on. Reproduce:
+`node eval/score.mjs --coarse eval/data/fixtures-trashnet-disposal-reserve.jsonl eval/predictions-gemini-disposal-reserve.jsonl`
+and `npx tsx eval/disposal-photo-e2e.mjs --fixtures eval/data/fixtures-trashnet-disposal-reserve.jsonl --predictions eval/predictions-gemini-disposal-reserve.jsonl`
+(predictions/fixtures gitignored).
+
+### Reserve addendum — denominators, recorded vs recomputed route, provenance (2026-12-29)
+
+Appended correction/expansion of the reserve record above;
+nothing above is changed.
+
+- **False-recyclable, both denominators:** count **1**
+  (`trashnet-trash-trash124`: gold trash/general-waste,
+  predicted cardboard, clean, recyclable/recycle).
+  All-items rate [share of all 150 with the dangerous
+  answer] **1/150 = 0.007**, Wilson 95% upper **0.037**.
+  Gold-non-recyclable rate [share of truly non-recyclable
+  items wrongly called recyclable] **1/25 = 0.040**, Wilson
+  95% upper **0.195**. The second bound is the safety
+  evidence; the reserve has only 25 gold negatives, so it
+  is wide. Earlier proxy sets reported 0 false-recyclable;
+  this fresh set does not.
+- **Recorded vs recomputed route:** the 0.673 above is the
+  e2e harness recomputing disposal locally from recorded
+  materials (101/150). The route actually returned by the
+  deployed endpoint and recorded in the predictions file
+  scores **0.667** [proxy route exact] (100/150, Wilson 95%
+  0.588–0.737); recyclable exact **0.680** (102/150) either
+  way. Quote the recorded figure for deployed behaviour,
+  the recomputed figure for current-head engine behaviour,
+  and name which.
+- **Provenance:** prompt `disposal-guidance-v1-revert`
+  (at deployed `78b8a2808fcee402b86f9959c06c9a5953651dee`,
+  verified via `/api/version` 2026-12-29; per-row
+  `prompt_version` was dropped by the runner version used
+  and is now preserved). Fixtures SHA-256
+  `fbf3d4ec8e2fb0bd196c682034d20286395015c56ea3928596be3950b5f73170`
+  (matches freeze spec; all 150 image hashes and selection
+  hashes recomputed, 0 id/hash overlap with the 600
+  development+held-out images). Predictions SHA-256
+  `aa169a81519e3a53364988cdc3d229cb7320de7b3b6d03b047cd9eac13e1fd0d`.
+  Paced 7000 ms via the connector surrogate token
+  (never printed), `--max-calls 170`; benchmark cap was
+  not the blocker.
+- **Attempts:** "0 provider failures" above means 0 error
+  rows in the final file. This run predates the immutable
+  attempt log (`docs/eval/provider-attempt-log.md`), so
+  total attempts/retries are not recorded and must not be
+  reconstructed. Latency (recorded rows): avg 2441 ms,
+  p50 1431 ms, p95 7362 ms.
+- Per-route proxy recall [share of that gold route routed
+  correctly]: recycle 81/125 = 0.648, general_waste
+  19/25 = 0.760 (recorded route). Paper is the weak route:
+  2/25 recycle, 22/25 `check_local_rules` — fail-safe
+  abstention on paper form, counted as proxy misses.

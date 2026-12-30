@@ -20,10 +20,17 @@
 // output flagged partial; duplicates/unknown ids still reject.
 import { readFileSync } from "node:fs";
 import { disposalRowProblems } from "./disposal-schema.mjs";
+import { falseRecyclableMetrics } from "./disposal-metrics.mjs";
+import { independentSetProblems } from "./disposal-provenance.mjs";
 const allowPartial = process.argv.includes("--allow-partial");
+// --require-independent: every label must carry full independent
+// provenance (eval/disposal-provenance.mjs) or the file is
+// REJECTED. Without it this scorer also scores oracle/proxy
+// labels, which must never be described as independent.
+const requireIndependent = process.argv.includes("--require-independent");
 const [labelsPath, predsPath] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 if (!labelsPath || !predsPath) {
-  console.error("usage: node eval/disposal-eval.mjs [--allow-partial] <labels.jsonl> <predictions.jsonl>");
+  console.error("usage: node eval/disposal-eval.mjs [--allow-partial] [--require-independent] <labels.jsonl> <predictions.jsonl>");
   process.exit(2);
 }
 const read = (p) => readFileSync(p, "utf8").split("\n")
@@ -71,17 +78,22 @@ if (duplicateIds.length) {
 if (unknownIds.length) {
   problems.push(`${unknownIds.length} prediction row(s) with no label: ${[...new Set(unknownIds)].slice(0, 10).join(", ")}`);
 }
+if (requireIndependent) problems.push(...independentSetProblems(labels));
 const missingIds = [...labelIds].filter((id) => !preds.has(id));
 if (missingIds.length && !allowPartial) {
   problems.push(`${missingIds.length} label(s) missing a prediction: ${missingIds.slice(0, 10).join(", ")}${missingIds.length > 10 ? ", …" : ""}`);
 }
 if (problems.length) {
   console.error("REJECTED: predictions are not a complete, unambiguous benchmark file:");
-  for (const problem of problems) console.error(`  - ${problem}`);
+  for (const problem of problems.slice(0, 20)) console.error(`  - ${problem}`);
+  if (problems.length > 20) console.error(`  - … and ${problems.length - 20} more problem(s)`);
   console.error("Fix the file (one row per label); use --allow-partial only for a set still in progress.");
   process.exit(2);
 }
 let n = 0, routeOk = 0, recOk = 0, falseRecyclable = 0;
+let goldNonRecyclableCompleted = 0;
+const goldNonRecyclableExpected =
+  labels.filter((l) => l.gold_recyclable === false).length;
 // Per-route support/recall and gold->predicted confusion, so
 // compost vs general_waste vs retail_drop_off errors are
 // visible separately instead of hiding in one exact figure.
@@ -92,6 +104,7 @@ for (const l of labels) {
   n++;
   if (p.disposal_recommendation === l.gold_route) routeOk++;
   if (p.recyclable === l.gold_recyclable) recOk++;
+  if (l.gold_recyclable === false) goldNonRecyclableCompleted++;
   if (p.recyclable === true && l.gold_recyclable === false) falseRecyclable++;
   perRoute[l.gold_route] ??= { support: 0, correct: 0 };
   perRoute[l.gold_route].support++;
@@ -117,7 +130,12 @@ console.log(JSON.stringify({
   routeExactAllExpected: labels.length ? routeOk / labels.length : null,
   recyclableExact: n ? recOk / n : null,
   recyclableExactAllExpected: labels.length ? recOk / labels.length : null,
-  falseRecyclable,
+  // Count plus BOTH denominators (all items; gold
+  // non-recyclable items) — see eval/disposal-metrics.mjs.
+  ...falseRecyclableMetrics({
+    falseRecyclable, completed: n, expected: labels.length,
+    goldNonRecyclableCompleted, goldNonRecyclableExpected,
+  }),
   perRoute,
   confusion,
 }, null, 2));

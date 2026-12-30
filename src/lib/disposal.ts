@@ -136,17 +136,245 @@ export function assessCanonicalDisposal(input: CanonicalDisposalInput, place?: s
     item: input.item, packagingType: input.packaging_type, place,
   });
 }
-/** Targeted clarification for ambiguous items instead of a new
- * prompt: one plain question, or null when route is settled. */
-export function disposalClarificationQuestion(a: DisposalAssessment | null | undefined): string | null {
+/**
+ * Interactive clarification: one targeted question with plain
+ * answer options, instead of asking for a rescan. An answer is
+ * applied to the canonical input locally
+ * (applyDisposalClarificationAnswer) and the recommendation is
+ * recomputed by the same deterministic rules — no rescan and no
+ * AI call. Only asked while the route is still undecided
+ * (unknown / check_local_rules): a settled route (including
+ * specialist collection for a possible hazard) is never
+ * second-guessed by a tap. "Not sure" changes nothing, so the
+ * fail-safe recommendation stands; the caller tracks answered
+ * kinds so a question is never re-asked for the same scan, and
+ * the next undecided question (if any) follows.
+ */
+export type DisposalClarificationKind =
+  | 'material' | 'condition' | 'size' | 'preparation' | 'separability';
+
+export interface DisposalClarificationOption {
+  id: string;
+  label: string;
+}
+
+export interface DisposalClarification {
+  kind: DisposalClarificationKind;
+  question: string;
+  options: DisposalClarificationOption[];
+}
+
+const NOT_SURE: DisposalClarificationOption = { id: 'not_sure', label: 'Not sure' };
+
+export function disposalClarification(
+  a: DisposalAssessment | null | undefined,
+  answeredKinds: readonly DisposalClarificationKind[] = [],
+): DisposalClarification | null {
   if (!a) return null;
-  if (a.uncertainties.includes('material_unknown') || a.disposal_recommendation === 'unknown')
-    return 'What is this mainly made of?';
-  if (a.uncertainties.includes('condition_unknown'))
-    return 'Is it clean and dry, or dirty/wet?';
-  if (a.disposal_recommendation === 'check_local_rules')
-    return 'Can the parts be separated, or is it one mixed piece?';
+  if (a.disposal_recommendation !== 'unknown'
+    && a.disposal_recommendation !== 'check_local_rules') return null;
+  const asked = (kind: DisposalClarificationKind) => answeredKinds.includes(kind);
+  if (!asked('material')
+    && (a.uncertainties.includes('material_unknown') || a.disposal_recommendation === 'unknown')) {
+    return {
+      kind: 'material',
+      question: 'What is this mainly made of?',
+      options: [
+        { id: 'plastic', label: 'Plastic' },
+        { id: 'glass', label: 'Glass' },
+        { id: 'cardboard', label: 'Cardboard or paper' },
+        { id: 'metal', label: 'Metal' },
+        { id: 'mixed', label: 'Mixed materials' },
+        NOT_SURE,
+      ],
+    };
+  }
+  if (!asked('condition') && a.uncertainties.includes('condition_unknown')) {
+    return {
+      kind: 'condition',
+      question: 'Is it clean and dry, or dirty/wet?',
+      options: [
+        { id: 'clean', label: 'Clean and dry' },
+        { id: 'contaminated', label: 'Dirty or wet' },
+        { id: 'mixed_materials', label: 'Mixed materials stuck together' },
+        NOT_SURE,
+      ],
+    };
+  }
+  if (!asked('size') && a.uncertainties.includes('size_unknown')) {
+    return {
+      kind: 'size',
+      question: 'How wide is it?',
+      options: [
+        { id: 'wide', label: '3 inches or wider' },
+        { id: 'narrow', label: 'Under 3 inches' },
+        NOT_SURE,
+      ],
+    };
+  }
+  if (!asked('preparation') && a.uncertainties.includes('preparation_unknown')) {
+    return {
+      kind: 'preparation',
+      question: 'Is it empty, clean and dry?',
+      options: [
+        { id: 'empty_dry', label: 'Yes, empty and dry' },
+        { id: 'not_empty', label: 'No, something is still inside' },
+        NOT_SURE,
+      ],
+    };
+  }
+  // Separability is only asked when mixed evidence is what
+  // blocks the route; for other check-local items (unsupported
+  // form, dirty container, small lid) the answer could not
+  // change the recommendation, so no question is asked.
+  if (!asked('separability') && a.disposal_recommendation === 'check_local_rules'
+    && (a.contamination === 'mixed_materials'
+      || /mixed/.test((a.physical_material || '').toLowerCase()))) {
+    return {
+      kind: 'separability',
+      question: 'Can the parts be separated, or is it one mixed piece?',
+      options: [
+        { id: 'separable', label: 'Parts come apart' },
+        { id: 'mixed_piece', label: 'One mixed piece' },
+        NOT_SURE,
+      ],
+    };
+  }
   return null;
+}
+
+/** Question text only (kept for existing callers/tests). */
+export function disposalClarificationQuestion(a: DisposalAssessment | null | undefined): string | null {
+  return disposalClarification(a)?.question ?? null;
+}
+
+function appendItemPhrase(item: string | null, phrase: string): string {
+  const base = (item || '').trim();
+  if (base.toLowerCase().includes(phrase.toLowerCase())) return base;
+  return base ? `${base}, ${phrase}` : phrase;
+}
+
+function stripItemPhrases(item: string | null, pattern: RegExp): string | null {
+  if (!item) return item;
+  const cleaned = item.replace(pattern, ' ').replace(/\s*,\s*,/g, ', ')
+    .replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim();
+  return cleaned || null;
+}
+
+/**
+ * Apply one clarification answer to the canonical input. The
+ * user's answer is current, first-hand evidence, so it
+ * supersedes the scan's descriptive words where they conflict
+ * (a "dirty" item the user has since cleaned, a material
+ * adjective in the product name): those phrases are replaced,
+ * and material/condition answers carry an explicit
+ * "user confirmed …" marker the feature extraction honours
+ * over the older description. Unknown option ids and
+ * "not sure" return the input unchanged (fail-safe stands).
+ * Pure and local: recomputing the assessment from the result
+ * needs no rescan and no AI.
+ */
+export function applyDisposalClarificationAnswer(
+  input: CanonicalDisposalInput,
+  kind: DisposalClarificationKind,
+  optionId: string,
+): CanonicalDisposalInput {
+  const next: CanonicalDisposalInput = { ...input };
+  if (optionId === 'not_sure') return next;
+  switch (kind) {
+    case 'material': {
+      const materials: Record<string, string> = {
+        plastic: 'plastic', glass: 'glass', cardboard: 'cardboard', metal: 'metal',
+      };
+      if (optionId === 'mixed') {
+        next.physical_material = 'mixed materials';
+        next.contamination = 'mixed_materials';
+        next.item = appendItemPhrase(next.item, 'user confirmed mixed materials');
+      } else if (materials[optionId]) {
+        next.physical_material = materials[optionId];
+        next.item = appendItemPhrase(
+          stripItemPhrases(next.item, /\buser confirmed (?:material: )?\w+\b/gi),
+          `user confirmed material: ${materials[optionId]}`,
+        );
+      }
+      return next;
+    }
+    case 'condition': {
+      if (optionId === 'clean' || optionId === 'contaminated' || optionId === 'mixed_materials') {
+        next.contamination = optionId;
+        next.item = appendItemPhrase(
+          stripItemPhrases(
+            stripItemPhrases(next.item, /\buser confirmed (?:clean and dry|dirty or wet|mixed materials stuck together)\b/gi),
+            // The answer is the current state: older condition
+            // words in the scan description no longer describe it.
+            optionId === 'clean'
+              ? /\bfood-soiled\b|\bgreasy\b|\bdirty\b|\bfood residue\b|\bfood left\b|\bsoaked\b|\bwet\b/gi
+              : optionId === 'contaminated'
+                ? /\bclean\b|\brinsed\b|\bno residue\b/gi
+                : /$^/,
+          ),
+          optionId === 'clean'
+            ? 'user confirmed clean and dry'
+            : optionId === 'contaminated'
+              ? 'user confirmed dirty or wet'
+              : 'user confirmed mixed materials stuck together',
+        );
+      }
+      return next;
+    }
+    case 'size': {
+      if (optionId !== 'wide' && optionId !== 'narrow') return next;
+      // The answer replaces any earlier (possibly contradictory)
+      // size wording, so the size rules read one stated size.
+      next.item = appendItemPhrase(
+        stripItemPhrases(next.item,
+          /\b(?:under|less than|smaller than|over|more than|larger than|bigger than)\s+3\s*(?:inches|inch|in\.?)\b|\b3\s*(?:inches|inch|in\.?)\s+or\s+(?:larger|wider|bigger)\b|\b\d+(?:\.\d+)?\s*(?:inches|inch|in\.|cm)\b/gi),
+        optionId === 'wide' ? '3 inches or wider' : 'under 3 inches',
+      );
+      return next;
+    }
+    case 'preparation': {
+      if (optionId === 'empty_dry') {
+        next.item = appendItemPhrase(
+          stripItemPhrases(next.item,
+            /\bnot (?:totally |completely )?(?:empty|emptied)\b|\bpaint (?:left|remaining|inside)\b|\bhalf[- ]full\b|\bstill full\b/gi),
+          'empty and dry',
+        );
+        if (next.contamination !== 'mixed_materials') next.contamination = 'clean';
+      } else if (optionId === 'not_empty') {
+        next.item = appendItemPhrase(
+          stripItemPhrases(next.item, /\b(?:totally |completely )?empty\b|\bemptied\b/gi),
+          'not empty, residue left',
+        );
+        if (next.contamination !== 'mixed_materials') next.contamination = 'contaminated';
+      }
+      return next;
+    }
+    case 'separability': {
+      if (optionId === 'separable') {
+        next.item = appendItemPhrase(
+          stripItemPhrases(next.item, /\binseparable composite\b|\bone mixed piece\b/gi),
+          'parts can be separated',
+        );
+        // Separated parts are judged on their own condition,
+        // which is not known yet: the condition question follows
+        // instead of assuming clean.
+        if (next.contamination === 'mixed_materials') next.contamination = 'unknown';
+        if ((next.physical_material || '').toLowerCase().includes('mixed')) {
+          next.physical_material = null;
+        }
+      } else if (optionId === 'mixed_piece') {
+        next.item = appendItemPhrase(
+          stripItemPhrases(next.item, /\bparts can be separated\b/gi),
+          'inseparable composite, one mixed piece',
+        );
+        next.contamination = 'mixed_materials';
+      }
+      return next;
+    }
+    default:
+      return next;
+  }
 }
 
 export interface DisposalAssessment {
@@ -220,6 +448,8 @@ interface Features {
   contradictory: boolean;
   soiledStated: boolean;
   cleanStated: boolean;
+  /** User answered the clarification: clean and dry now. */
+  userConfirmedClean: boolean;
 }
 
 const NEGATED_NOUNS =
@@ -252,13 +482,28 @@ function extractFeatures(
     .replace(/\bnon-(?:compostable|recyclable|biodegradable)\b/g, ' ')
     .replace(/\s+/g, ' ').trim();
 
-  const hedged = /\b(possible|possibly|maybe|might be|may be|looks like|appears to be|probably|uncertain|unidentified)\b/.test(rawText);
-  const ambiguous = /\b(fake|imitation|faux|look-alike|lookalike)\b|\b\w+-look(?:ing)?\b|\brecyclable-looking\b/.test(rawText)
-    || (/\bglass\b/.test(text) && !/\b(bottles?|jars?|drinking|window|broken|pane)\b/.test(text) && !/glass/.test(mat));
+  // A clarification answer ("user confirmed …", written only by
+  // applyDisposalClarificationAnswer) is first-hand current
+  // evidence and supersedes the scan's older descriptive words:
+  // it clears hedging/look-alike ambiguity and the stated
+  // condition it replaces. It never overrides a hazard named in
+  // the item — the specialist rules still read the full text.
+  const userConfirmedMaterial = /\buser confirmed material:/.test(rawText);
+  const userConfirmedClean = /\buser confirmed clean and dry\b/.test(rawText);
+  const userConfirmedDirty = /\buser confirmed dirty or wet\b/.test(rawText);
+  const hedged = !userConfirmedMaterial
+    && /\b(possible|possibly|maybe|might be|may be|looks like|appears to be|probably|uncertain|unidentified)\b/.test(rawText);
+  const ambiguous = !userConfirmedMaterial && (
+    /\b(fake|imitation|faux|look-alike|lookalike)\b|\b\w+-look(?:ing)?\b|\brecyclable-looking\b/.test(rawText)
+    || (/\bglass\b/.test(text) && !/\b(bottles?|jars?|drinking|window|broken|pane)\b/.test(text) && !/glass/.test(mat)));
   if (ambiguous) uncertainties.add('ambiguous_item_name');
 
-  const soiledStated = /\bfood-soiled\b|\bgreasy\b|\bdirty\b|\bfood residue\b|\bnot (rinsed|cleaned|empty)\b|\bliquid inside\b|\bsoaked\b|\bwet\b/.test(text);
-  const cleanStated = /\bclean\b|\brinsed\b|\bempty clean dry\b|\bno residue\b/.test(text);
+  const soiledStated = userConfirmedDirty
+    || (!userConfirmedClean
+      && /\bfood-soiled\b|\bgreasy\b|\bdirty\b|\bfood residue\b|\bnot (rinsed|cleaned|empty)\b|\bliquid inside\b|\bsoaked\b|\bwet\b/.test(text));
+  const cleanStated = userConfirmedClean
+    || (!userConfirmedDirty
+      && /\bclean\b|\brinsed\b|\bempty clean dry\b|\bno residue\b/.test(text));
   let contradictory = false;
   if (condition === 'clean' && soiledStated) contradictory = true;
   if (condition === 'contaminated' && cleanStated && !soiledStated
@@ -297,7 +542,7 @@ function extractFeatures(
   const itemFamily = itemMaterial ? family(itemMaterial[1]) : null;
   const mismatch = Boolean(
     physical && matFamily && itemFamily && matFamily !== itemFamily
-    && !/mixed/.test(mat),
+    && !/mixed/.test(mat) && !userConfirmedMaterial,
   );
   if (mismatch) uncertainties.add('material_item_mismatch');
 
@@ -305,7 +550,7 @@ function extractFeatures(
     physical, mat, text, rawText, packaging, condition, jurisdiction,
     source: jurisdiction ? JURISDICTION_SOURCE[jurisdiction] : null,
     uncertainties, hedged, mismatch, ambiguous, contradictory,
-    soiledStated, cleanStated,
+    soiledStated, cleanStated, userConfirmedClean,
   };
 }
 
@@ -514,8 +759,8 @@ export const DISPOSAL_RULES: DisposalRule[] = [
     (c) => {
       const fibrous = c.matHas(/cardboard|paper/)
         || c.has(/\bpizza box\b|\bnapkins?\b|\bpaper towels?\b|\bcoffee filters?\b|\btea bags?\b|\bpaper plates?\b/);
-      const soiled = c.condition === 'contaminated' || c.soiledStated
-        || c.has(/\bused\b/);
+      const soiled = !c.userConfirmedClean
+        && (c.condition === 'contaminated' || c.soiledStated || c.has(/\bused\b/));
       if (!fibrous || !soiled) return null;
       const shinyOrCoated = c.matHas(/poly-coated|coated/)
         || (c.has(/\bshiny\b|\bcoated\b/) && !c.has(/\bno shiny\b/));

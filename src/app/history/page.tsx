@@ -353,6 +353,11 @@ export default function HistoryPage() {
         ...(result.visionFallback ? {
           visionFallback: result.visionFallback,
         } : {}),
+        // Degraded save (saved, some fields not stored yet):
+        // the results page warns instead of implying a full save.
+        ...(result.saveWarning ? {
+          saveWarning: result.saveWarning,
+        } : {}),
       });
       router.push(`/results?${queryParams.toString()}`);
     } catch (e) {

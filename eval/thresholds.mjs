@@ -121,6 +121,11 @@ export const PROPOSED_ACCEPTANCE_GATES = Object.freeze({
       minRecyclableExact: 0.95,
       // A false "recyclable" contaminates a load; it is the
       // safety-critical error, gated as a count and a bound.
+      // The Wilson bound is on the ALL-items denominator as
+      // adopted; the gold-non-recyclable bound (usually far
+      // wider) is reported alongside by the checker and is
+      // not gated until the owner adopts that tightening
+      // (docs/eval/disposal-photo-protocol.md, 2026-12-29).
       maxFalseRecyclable: 0,
       maxFalseRecyclableWilson95Upper: 0.02,
       minSpecialistRecall: 0.95,

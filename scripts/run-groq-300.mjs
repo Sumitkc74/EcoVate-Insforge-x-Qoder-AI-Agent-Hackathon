@@ -47,6 +47,7 @@ import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openAttemptLog, predictionRowHash } from './attempt-log.mjs';
 
 export const GROQ_300_DEFAULT_OUT = 'eval/predictions-groq-300.jsonl';
 
@@ -92,7 +93,7 @@ function parseArgs(argv) {
     const i = argv.indexOf(name);
     return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
   };
-  const known = ['--live', '--score-only', '--max-calls', '--pace-ms', '--out', '--fixtures', '--base-url'];
+  const known = ['--live', '--score-only', '--max-calls', '--pace-ms', '--out', '--fixtures', '--base-url', '--attempt-log'];
   const unknown = argv.filter((a) => a.startsWith('--') && !known.includes(a));
   if (unknown.length) {
     console.error(`unknown flags: ${unknown.join(' ')} (see header)`);
@@ -108,6 +109,9 @@ function parseArgs(argv) {
     out: opt('--out', GROQ_300_DEFAULT_OUT),
     fixturesPath: opt('--fixtures', 'eval/fixtures-trashnet.jsonl'),
     baseUrl: opt('--base-url', process.env.ECOVATE_BASE_URL || 'https://ecovate.sumitkc74.com.np').replace(/\/$/, ''),
+    // Immutable attempt log (scripts/attempt-log.mjs): every
+    // HTTP attempt, hash-chained, never dropped on resume.
+    attemptLog: opt('--attempt-log', null),
   };
 }
 
@@ -156,6 +160,7 @@ async function main() {
     pace_ms: opts.paceMs,
     estimated_pace_minutes: Math.round((callsThisRun * opts.paceMs) / 600) / 100,
     token_present: Boolean(process.env.ECOVATE_BENCHMARK_TOKEN || process.env.ECOVATE_BACKUP_TOKEN),
+    attempt_log: opts.attemptLog || `${opts.out}.attempts.jsonl`,
     cap_note: 'Route cap BENCHMARK_DAILY_CAP defaults to 40/day in Vercel. For one 300-call run the owner must temporarily raise it (e.g. 340), redeploy, then remove it to restore 40. Otherwise this runner stops at the 429 and resumes on later days; progress is kept in the out file.',
   };
   if (opts.scoreOnly) {
@@ -196,6 +201,11 @@ async function main() {
     console.log(`dropped ${retryIds.length} error/duplicate row(s) for retry`);
   }
   const fd = openSync(opts.out, 'a');
+  const attemptLog = openAttemptLog(opts.attemptLog || `${opts.out}.attempts.jsonl`);
+  const logAttempt = (fixture, fields) => {
+    attemptLog.append({ fixture_id: fixture.id, provider: 'groq',
+      attempt_for_fixture: attemptLog.countFor(fixture.id) + 1, ...fields });
+  };
   const appendRow = (row) => {
     appendFileSync(fd, `${JSON.stringify(row)}\n`);
     fsyncSync(fd);
@@ -211,6 +221,7 @@ async function main() {
       const mime = MIME[extname(imagePath).toLowerCase()];
       if (!existsSync(imagePath) || !mime) {
         console.error(`skip ${fixture.id}: image not readable (${fixture.image}) — not recorded, fix and resume`);
+        logAttempt(fixture, { outcome: 'skipped_unreadable', error_class: 'image_not_readable' });
         continue;
       }
       if (callsMade > 0 && opts.paceMs > 0) await sleep(opts.paceMs);
@@ -230,43 +241,75 @@ async function main() {
         });
         json = await res.json().catch(() => ({}));
       } catch (err) {
-        appendRow({
+        const row = {
           id: fixture.id, packaging_type: null, materials: [], provider: 'groq',
           model: null, latency_ms: Date.now() - started,
           error: String(err.message || err).slice(0, 200),
-        });
+        };
+        appendRow(row);
+        logAttempt(fixture, { outcome: 'network_error', latency_ms: row.latency_ms,
+          error_class: err.name || 'network', prediction_sha256: predictionRowHash(row) });
         console.error(`groq ${fixture.id}: ${err.message} (recorded as error, retried on resume)`);
         continue;
       }
       if (res.status === 401) {
+        logAttempt(fixture, { outcome: 'auth_401', http_status: 401, latency_ms: Date.now() - started, error_class: 'unauthorized' });
         stopped = '401 Unauthorized — token rejected; stopping without recording. Check the token matches Vercel, then resume.';
         break;
       }
       if (res.status === 429) {
+        logAttempt(fixture, { outcome: 'cap_429', http_status: 429, latency_ms: Date.now() - started,
+          cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null, error_class: 'daily_cap' });
         stopped = '429 — benchmark daily cap reached; stopping without recording. Resume after the cap window, or raise BENCHMARK_DAILY_CAP in Vercel temporarily (see header), then remove it.';
         break;
       }
       if (!res.ok) {
-        appendRow({
+        const row = {
           id: fixture.id, packaging_type: null, materials: [], provider: 'groq',
           model: json.model || null, latency_ms: json.latency_ms ?? Date.now() - started,
           error: `HTTP ${res.status}`,
-        });
+        };
+        appendRow(row);
+        logAttempt(fixture, { outcome: 'provider_error', http_status: res.status,
+          model: row.model, latency_ms: row.latency_ms, error_class: `http_${res.status}`,
+          cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+          prediction_sha256: predictionRowHash(row) });
         console.error(`groq ${fixture.id}: HTTP ${res.status} (recorded as error, retried on resume)`);
         continue;
       }
-      appendRow({
+      const row = {
         id: fixture.id,
         packaging_type: json.packaging_type ?? null,
         materials: Array.isArray(json.materials) ? json.materials : [],
         provider: json.provider || 'groq',
         model: json.model || null,
         latency_ms: json.latency_ms ?? Date.now() - started,
-      });
+        // Provenance + physical observation + disposal, when
+        // the route returns them (dropping prompt_version made
+        // past runs unattributable to a prompt).
+        ...(json.prompt_version ? { prompt_version: json.prompt_version } : {}),
+        ...(json.condition ? { condition: json.condition } : {}),
+        ...('recyclable' in json ? { recyclable: json.recyclable } : {}),
+        ...(json.disposal_recommendation ? { disposal_recommendation: json.disposal_recommendation } : {}),
+        ...(json.primary_material ? { primary_material: json.primary_material } : {}),
+        ...(Array.isArray(json.secondary_materials) ? { secondary_materials: json.secondary_materials } : {}),
+        ...(json.item ? { item: json.item } : {}),
+        ...(json.construction ? { construction: json.construction } : {}),
+        ...(json.separability ? { separability: json.separability } : {}),
+      };
+      appendRow(row);
+      logAttempt(fixture, { outcome: 'success', http_status: res.status,
+        model: row.model, latency_ms: row.latency_ms,
+        cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+        prediction_sha256: predictionRowHash(row) });
       console.log(`groq ${fixture.id}: ${json.material || 'unknown'} (${json.latency_ms}ms, cap ${json.daily_cap?.used ?? '?'}/${json.daily_cap?.limit ?? 40}, recorded ${kept.length + callsMade}/${fixtures.length})`);
     }
   } finally {
     closeSync(fd);
+    // Anchor for tail-truncation detection: record attempts +
+    // head_hash in eval/RESULTS.md with the run.
+    console.log(JSON.stringify(attemptLog.summary()));
+    attemptLog.close();
   }
 
   const recordedNow = partitionExisting(loadJsonl(opts.out)).kept.length;

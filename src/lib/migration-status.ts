@@ -119,6 +119,15 @@ const PROBES: Probe[] = [
     run: async (serverDb) => serverDb.from('scans').select('packaging_size_band').limit(1),
   },
   {
+    // Canonical disposal input (0020): until it runs, scans save
+    // without disposal_input (degraded, exposed in the scan
+    // response) and reopened scans recompute disposal from the
+    // material/condition fallback instead of the same input.
+    id: 'scans.disposal_input',
+    sql: 'supabase/migrations/0020_scan_disposal_input.sql',
+    run: async (serverDb) => serverDb.from('scans').select('disposal_input').limit(1),
+  },
+  {
     id: 'alert_events',
     sql: 'docs/concurrency-constraints.sql',
     run: async (serverDb) => serverDb.from('alert_events').select('id').limit(1),

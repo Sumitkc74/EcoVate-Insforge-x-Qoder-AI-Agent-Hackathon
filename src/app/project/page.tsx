@@ -23,7 +23,8 @@ import { getCurrentIdentity, authedFetch, readApiJson } from '@/lib/auth/client-
 import { buildVerifyUrl, displayScanName, openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams, supplyGroups, withEffectiveRequirements } from '@/lib/diy-filters';
 import { diySafetyWarnings } from '@/lib/diy-safety';
-import { diyPointsForFactorSaving, estimateUpcycleCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, environmentalImpactMetrics, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
+import { correctionFromScanRow } from '@/lib/scan-corrections';
 import UserMenu from '@/components/UserMenu';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 
@@ -105,6 +106,9 @@ function ProjectContent() {
   // idea's own estimate — is what points come from. Null when
   // no factor covers the material: base points, no figure.
   const [factorSaving, setFactorSaving] = useState<AvoidedEstimate | null>(null);
+  // Reward points from the same metrics calculation the award
+  // uses (corrected basis + cap), not the saving central alone.
+  const [factorPoints, setFactorPoints] = useState<number | null>(null);
 
   useEffect(() => {
     const id = searchParams.get('scanId') || '';
@@ -150,12 +154,23 @@ function ProjectContent() {
         setIdea(withEffectiveRequirements(found));
         setProductName(result.scan?.product_name || '');
         setPackagingType(result.packagingType || 'packaging');
-        setFactorSaving(
-          estimateUpcycleCo2e(
-            result.research?.material_breakdown || [],
-            result.research?.estimated_weight_kg,
-          ),
-        );
+        const metrics = environmentalImpactMetrics({
+          materials: result.scan?.materials || [],
+          packagingType: result.packagingType || null,
+          sizeBand: result.research?.packaging_size_band,
+          corrected: correctionFromScanRow({
+            materials: result.scan?.materials || [],
+            corrected_weight_kg: result.research?.corrected_weight_kg,
+            corrected_material_breakdown: result.research?.corrected_material_breakdown,
+          }),
+          breakdown: result.research?.material_breakdown || [],
+          weightKg: result.research?.estimated_weight_kg,
+          weightRangeKg: result.research?.weight_estimate
+            ? { low: result.research.weight_estimate.lowKg, central: result.research.weight_estimate.centralKg, high: result.research.weight_estimate.highKg }
+            : null,
+        });
+        setFactorSaving(metrics.upcycle);
+        setFactorPoints(metrics.pointsIfVerified);
         let localSteps: number[] = [];
         try {
           const saved = JSON.parse(localStorage.getItem(checklistKey(id, title)) || '[]');
@@ -335,7 +350,7 @@ function ProjectContent() {
               </div>
               <p className="text-xs text-gray-500 mt-2">
                 {factorSaving
-                  ? `Upcycle estimate (landfill diversion + half-displacement scenario), separate from recycling. Finishing earns ${diyPointsForFactorSaving(factorSaving.central)} points if the completion is verified \u2014 the saving stays an estimate, and the AI idea\u2019s own estimate is not used for points.`
+                  ? `Upcycle estimate (landfill diversion + half-displacement scenario), separate from recycling. Finishing earns ${factorPoints ?? diyPointsForFactorSaving(factorSaving.central)} points if the completion is verified \u2014 the saving stays an estimate, and the AI idea\u2019s own estimate is not used for points.`
                   : `No saving figure is shown rather than a guessed one. Finishing earns the base ${diyPointsForFactorSaving(null)} points if the completion is verified \u2014 the saving stays an estimate, and the AI idea\u2019s own estimate is not used for points.`}
               </p>
             </div>

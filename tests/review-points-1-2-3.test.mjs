@@ -89,7 +89,7 @@ for (const sub of [
 }
 // Route wiring: disposal fields selected + returned, update persisted.
 const scanRoute = read('src/app/api/scan/route.ts');
-assert.match(scanRoute, /material_condition, disposal_recommendation, packaging_size_band/);
+assert.match(scanRoute, /'material_condition',\s*'disposal_recommendation', 'packaging_size_band', 'disposal_input',\s*'corrected_weight_kg', 'corrected_material_breakdown'/);
 assert.match(scanRoute, /disposal: decision\.disposal/);
 assert.match(scanRoute, /decision\.conditionChanged \|\| sizeChanged/);
 

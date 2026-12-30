@@ -31,7 +31,8 @@ import UserMenu from '@/components/UserMenu';
 import CameraCapture from '@/components/CameraCapture';
 import { openAddDiy } from '@/lib/diy-continue';
 import { filtersFromSearchParams } from '@/lib/diy-filters';
-import { diyPointsForFactorSaving, estimateUpcycleCo2e, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, environmentalImpactMetrics, formatCo2eRange, type AvoidedEstimate } from '@/lib/emission-factors';
+import { correctionFromScanRow } from '@/lib/scan-corrections';
 import { dhashFromGrayscale } from '@/lib/verify/photo-hash';
 
 // Perceptual hash of the chosen photo, computed here because
@@ -90,6 +91,9 @@ function VerifyContent() {
   // Null until loaded, and null for good when no published
   // factor covers the material (base points only).
   const [factorSaving, setFactorSaving] = useState<AvoidedEstimate | null>(null);
+  // Reward points from the same metrics calculation the award
+  // uses (corrected basis + cap), not the saving central alone.
+  const [factorPoints, setFactorPoints] = useState<number | null>(null);
   const [factorSavingLoaded, setFactorSavingLoaded] = useState(false);
   // Photo tips tailored to this project: the DIY agent writes 2–3
   // per idea at scan time ("show the wick, the water reservoir").
@@ -293,12 +297,23 @@ function VerifyContent() {
         if (cancelled || !response.ok || !result.success) return;
         const found = ((result.diyIdeas || []) as DIYIdea[]).find((d) => d.title === projectTitle);
         if (found) setPhotoTips((found.photo_tips || []).filter((t) => typeof t === 'string' && t.trim() !== ''));
-        setFactorSaving(
-          estimateUpcycleCo2e(
-            result.research?.material_breakdown || [],
-            result.research?.estimated_weight_kg,
-          ),
-        );
+        const metrics = environmentalImpactMetrics({
+          materials: result.scan?.materials || [],
+          packagingType: result.packagingType || null,
+          sizeBand: result.research?.packaging_size_band,
+          corrected: correctionFromScanRow({
+            materials: result.scan?.materials || [],
+            corrected_weight_kg: result.research?.corrected_weight_kg,
+            corrected_material_breakdown: result.research?.corrected_material_breakdown,
+          }),
+          breakdown: result.research?.material_breakdown || [],
+          weightKg: result.research?.estimated_weight_kg,
+          weightRangeKg: result.research?.weight_estimate
+            ? { low: result.research.weight_estimate.lowKg, central: result.research.weight_estimate.centralKg, high: result.research.weight_estimate.highKg }
+            : null,
+        });
+        setFactorSaving(metrics.upcycle);
+        setFactorPoints(metrics.pointsIfVerified);
         setFactorSavingLoaded(true);
       })
       .catch(() => {
@@ -811,7 +826,7 @@ function VerifyContent() {
           <h1 className="font-semibold text-gray-900 mb-1">{projectTitle}</h1>
           <p className="text-sm text-gray-500">
             {factorSaving
-              ? `Potential saving if verified: ${formatCo2eRange(factorSaving)} — from published factors for this item, worth ${diyPointsForFactorSaving(factorSaving.central)} points. The AI idea\u2019s own estimate is not used for points.`
+              ? `Potential saving if verified: ${formatCo2eRange(factorSaving)} — from published factors for this item, worth ${factorPoints ?? diyPointsForFactorSaving(factorSaving.central)} points. The AI idea\u2019s own estimate is not used for points.`
               : factorSavingLoaded
                 ? `No published factor covers this material, so no saving figure — verification earns the base ${diyPointsForFactorSaving(null)} points. The AI idea\u2019s own estimate is not used for points.`
                 : 'Points come from published emission factors for this item, not the AI idea\u2019s estimate.'}

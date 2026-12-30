@@ -29,6 +29,8 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { PROPOSED_ACCEPTANCE_GATES as G, wilson95Lower, wilson95Upper } from "./thresholds.mjs";
 import { DISPOSAL_ROUTES, disposalRowProblems } from "./disposal-schema.mjs";
+import { falseRecyclableMetrics } from "./disposal-metrics.mjs";
+import { independentSetProblems } from "./disposal-provenance.mjs";
 
 const DEFINITIVE_ROUTES = [
   "recycle", "compost", "general_waste", "retail_drop_off", "specialist_collection",
@@ -58,6 +60,12 @@ export function evaluateDisposalThresholds(labels, predRows, datasetKind) {
     problems.push(...disposalRowProblems(l, "gold_route", "gold_recyclable")
       .map((p) => `label ${l.id}: ${p}`));
   }
+  if (datasetKind === "independent") {
+    // Provenance is part of the claim: a set without blind,
+    // jurisdiction-sourced, human labels is rejected outright,
+    // never scored as "independent" on labeller/date alone.
+    problems.push(...independentSetProblems(labels));
+  }
   const preds = new Map();
   for (const r of predRows) {
     if (!r || typeof r.id !== "string" || !r.id) {
@@ -77,6 +85,7 @@ export function evaluateDisposalThresholds(labels, predRows, datasetKind) {
   if (problems.length) return { problems, metrics: null, checks: [], verdict: "rejected" };
 
   let routeOk = 0, recOk = 0, falseRecyclable = 0, abstentions = 0, definitive = 0;
+  let goldNonRecyclable = 0;
   const perRoute = Object.fromEntries(
     DISPOSAL_ROUTES.map((r) => [r, { support: 0, correct: 0, recall: null }]),
   );
@@ -87,6 +96,7 @@ export function evaluateDisposalThresholds(labels, predRows, datasetKind) {
     if (l.jurisdiction) jurisdictions.add(l.jurisdiction);
     if (p.disposal_recommendation === l.gold_route) routeOk++;
     if (p.recyclable === l.gold_recyclable) recOk++;
+    if (l.gold_recyclable === false) goldNonRecyclable++;
     if (p.recyclable === true && l.gold_recyclable === false) falseRecyclable++;
     perRoute[l.gold_route].support++;
     if (p.disposal_recommendation === l.gold_route) perRoute[l.gold_route].correct++;
@@ -113,7 +123,18 @@ export function evaluateDisposalThresholds(labels, predRows, datasetKind) {
     routeExactWilson95Lower: n ? wilson95Lower(routeOk, n) : null,
     recyclableExact: n ? recOk / n : null,
     recyclableExactCount: `${recOk}/${n}`,
-    falseRecyclable,
+    // Count plus BOTH denominators. The legacy
+    // falseRecyclableWilson95Upper below is the ALL-items bound;
+    // falseRecyclableGoldNonRecyclableCompleted.wilson95Upper
+    // is the bound over truly non-recyclable items only, which
+    // is the safety-relevant one and is much wider when few
+    // gold negatives exist. Both are reported; neither may be
+    // quoted without naming its denominator.
+    ...falseRecyclableMetrics({
+      falseRecyclable, completed: n, expected: n,
+      goldNonRecyclableCompleted: goldNonRecyclable,
+      goldNonRecyclableExpected: goldNonRecyclable,
+    }),
     falseRecyclableWilson95Upper: n ? wilson95Upper(falseRecyclable, n) : null,
     abstentionRateOnDefinitiveGold: definitive ? abstentions / definitive : null,
     abstentionCount: `${abstentions}/${definitive}`,
@@ -157,6 +178,14 @@ export function evaluateDisposalThresholds(labels, predRows, datasetKind) {
   add("recyclableExact", metrics.recyclableExact, ">=", g.minRecyclableExact);
   add("falseRecyclable", metrics.falseRecyclable, "<=", g.maxFalseRecyclable);
   add("falseRecyclableWilson95Upper", metrics.falseRecyclableWilson95Upper, "<=", g.maxFalseRecyclableWilson95Upper);
+  // NOT gated here: the gold-non-recyclable Wilson upper
+  // (metrics.falseRecyclableGoldNonRecyclableCompleted) is
+  // reported alongside, but the adopted 0.02 bound was written
+  // against the all-items denominator. Applying 0.02 to gold
+  // negatives would need ~188 gold non-recyclable items at 0
+  // false-recyclable — a gate change for the owner to adopt
+  // explicitly, not a silent tightening in this checker. Until
+  // then, quote both bounds with denominators named.
   add("specialistRecall", perRoute.specialist_collection.recall, ">=", g.minSpecialistRecall);
   for (const r of DEFINITIVE_ROUTES) {
     if (perRoute[r].support >= g.minSupportPerRoute) {
@@ -220,7 +249,8 @@ if (isMain) {
   );
   if (result.verdict === "rejected") {
     console.error("REJECTED: not a complete, schema-valid disposal set:");
-    for (const p of result.problems) console.error(`  - ${p}`);
+    for (const p of result.problems.slice(0, 20)) console.error(`  - ${p}`);
+    if (result.problems.length > 20) console.error(`  - … and ${result.problems.length - 20} more problem(s)`);
     process.exit(2);
   }
   console.log(JSON.stringify(result.metrics, null, 2));

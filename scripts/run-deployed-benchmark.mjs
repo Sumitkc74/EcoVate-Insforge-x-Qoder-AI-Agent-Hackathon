@@ -24,6 +24,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { openAttemptLog, predictionRowHash } from './attempt-log.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -123,11 +124,17 @@ let callsMade = 0;
 let stopped = null;
 for (const provider of providers) {
   const rows = [];
+  // Immutable attempt log per provider (scripts/attempt-log.mjs).
+  const attemptLog = openAttemptLog(join(outDir, `predictions-${provider}.jsonl.attempts.jsonl`));
+  const logAttempt = (fixture, fields) => attemptLog.append({
+    fixture_id: fixture.id, provider,
+    attempt_for_fixture: attemptLog.countFor(fixture.id) + 1, ...fields });
   for (const fixture of selected) {
     if (stopped) break;
     const image = fixtureDataUrl(fixture);
     if (!image) {
       console.error(`skip ${fixture.id}: image not readable (${fixture.image})`);
+      logAttempt(fixture, { outcome: 'skipped_unreadable', error_class: 'image_not_readable' });
       continue;
     }
     if (callsMade > 0 && paceMs > 0) await sleep(paceMs);
@@ -145,45 +152,71 @@ for (const provider of providers) {
       });
       const json = await res.json().catch(() => ({}));
       if (res.status === 401) {
+        logAttempt(fixture, { outcome: 'auth_401', http_status: 401, latency_ms: Date.now() - started, error_class: 'unauthorized' });
         stopped = '401 Unauthorized — token rejected; stopping. Check ECOVATE_BACKUP_TOKEN matches BACKUP_TOKEN in Vercel.';
         break;
       }
       if (res.status === 429) {
+        logAttempt(fixture, { outcome: 'cap_429', http_status: 429, latency_ms: Date.now() - started,
+          cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null, error_class: 'daily_cap' });
         stopped = '429 — benchmark daily cap reached; stopping. Remaining fixtures not run.';
         break;
       }
       if (!res.ok) {
         // Counted in the score as a provider failure: it is a
         // benchmark result, not a skip and not a trash claim.
-        rows.push({
+        const row = {
           id: fixture.id, packaging_type: null, materials: [],
           provider, model: json.model || null,
           latency_ms: json.latency_ms ?? Date.now() - started,
           error: `HTTP ${res.status}`,
-        });
+        };
+        rows.push(row);
+        logAttempt(fixture, { outcome: 'provider_error', http_status: res.status,
+          model: row.model, latency_ms: row.latency_ms, error_class: `http_${res.status}`,
+          cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+          prediction_sha256: predictionRowHash(row) });
         console.error(`${provider} ${fixture.id}: HTTP ${res.status} (counted as provider failure)`);
         continue;
       }
-      rows.push({
+      const row = {
         id: fixture.id,
         packaging_type: json.packaging_type ?? null,
         materials: Array.isArray(json.materials) ? json.materials : [],
         ...(json.uncertain ? { uncertain: true } : {}),
         ...(json.condition ? { condition: json.condition } : {}),
+        ...(json.prompt_version ? { prompt_version: json.prompt_version } : {}),
+        ...('recyclable' in json ? { recyclable: json.recyclable } : {}),
+        ...(json.disposal_recommendation ? { disposal_recommendation: json.disposal_recommendation } : {}),
+        ...(json.primary_material ? { primary_material: json.primary_material } : {}),
+        ...(Array.isArray(json.secondary_materials) ? { secondary_materials: json.secondary_materials } : {}),
+        ...(json.item ? { item: json.item } : {}),
+        ...(json.construction ? { construction: json.construction } : {}),
+        ...(json.separability ? { separability: json.separability } : {}),
         provider: json.provider || provider,
         model: json.model || null,
         latency_ms: json.latency_ms ?? Date.now() - started,
-      });
+      };
+      rows.push(row);
+      logAttempt(fixture, { outcome: 'success', http_status: res.status,
+        model: row.model, latency_ms: row.latency_ms,
+        cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+        prediction_sha256: predictionRowHash(row) });
       console.log(`${provider} ${fixture.id}: ${json.material || 'unknown'} (${json.latency_ms}ms, cap ${json.daily_cap?.used ?? '?'}/${json.daily_cap?.limit ?? 40})`);
     } catch (err) {
-      rows.push({
+      const row = {
         id: fixture.id, packaging_type: null, materials: [],
         provider, model: null, latency_ms: Date.now() - started,
         error: String(err.message || err).slice(0, 200),
-      });
+      };
+      rows.push(row);
+      logAttempt(fixture, { outcome: 'network_error', latency_ms: row.latency_ms,
+        error_class: err.name || 'network', prediction_sha256: predictionRowHash(row) });
       console.error(`${provider} ${fixture.id}: ${err.message} (counted as provider failure)`);
     }
   }
+  console.log(JSON.stringify(attemptLog.summary()));
+  attemptLog.close();
   const out = join(outDir, `predictions-${provider}.jsonl`);
   writeFileSync(out, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''));
   console.log(`${provider}: wrote ${rows.length} predictions to ${out}`);

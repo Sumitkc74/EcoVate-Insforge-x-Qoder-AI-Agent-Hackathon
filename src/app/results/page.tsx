@@ -21,9 +21,10 @@ import { municipalRulesForPlace } from '@/lib/municipal-recycling';
 import { diySafetyWarnings } from '@/lib/diy-safety';
 import { earth911RecyclingSearchUrl, RECYCLE_PLACE_STORAGE_KEY } from '@/lib/local-recycling';
 import { getSeattleRules, isSeattlePlace, SEATTLE_GENERAL_RULES, SEATTLE_RULES_SOURCE } from '@/lib/seattle-recycling';
-import { diyPointsForFactorSaving, estimateProductionCo2e, estimateRecyclingCo2e, estimateUpcycleCo2e, formatCo2eRange, formatWeightEstimate, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
+import { diyPointsForFactorSaving, environmentalImpactMetrics, formatCo2eRange, formatWeightEstimate, uncertaintyRange, EMISSION_FACTOR_REFERENCES, UPCYCLE_ESTIMATE_LABEL } from '@/lib/emission-factors';
+import { correctionFromScanRow, correctionImpact } from '@/lib/scan-corrections';
 import UserMenu from '@/components/UserMenu';
-import { assessCanonicalDisposal, assessDisposal, disposalClarificationQuestion, disposalLabel, localEligibilityLabel, materialRecyclabilityLabel, recyclingBenefitStatus } from '@/lib/disposal';
+import { applyDisposalClarificationAnswer, assessCanonicalDisposal, disposalClarification, disposalLabel, localEligibilityLabel, materialRecyclabilityLabel, recyclingBenefitStatus, type CanonicalDisposalInput, type DisposalClarificationKind } from '@/lib/disposal';
 import { materialCompositionNote, normalizeMaterialShares } from '@/lib/primary-material';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
 import { retryIcon } from '@/components/action-buttons';
@@ -260,21 +261,65 @@ function ResultsContent() {
   const seattleRules = isSeattlePlace(recycleCity)
     ? getSeattleRules(recyclingMaterials, scanData?.packaging_type)
     : [];
+  // Interactive disposal clarification: when the route is still
+  // undecided, one targeted question with answer buttons. An
+  // answer updates the canonical input in this browser and the
+  // recommendation below recomputes from the same deterministic
+  // rules — no rescan, no AI, nothing sent to the server. A
+  // different scan starts from its own observations again.
+  const [clarifiedDisposalInput, setClarifiedDisposalInput] =
+    useState<CanonicalDisposalInput | null>(null);
+  const [answeredClarifications, setAnsweredClarifications] =
+    useState<DisposalClarificationKind[]>([]);
+  const [clarificationNote, setClarificationNote] = useState<string | null>(null);
+  useEffect(() => {
+    setClarifiedDisposalInput(null);
+    setAnsweredClarifications([]);
+    setClarificationNote(null);
+  }, [scanId]);
   // Jurisdiction-aware disposal: recomputed here, in the
   // browser, from the saved place (which never leaves this
   // browser) plus the item form. The server-side assessment
   // has no place, so it stays jurisdiction-blind fail-safe;
   // typing a covered city/ZIP above refines the route live.
-  const effectiveDisposal = scanData?.disposal_input
-    ? assessCanonicalDisposal(scanData.disposal_input, recycleCity)
-    : scanData?.disposal
-      ? assessDisposal(scanData.disposal.physical_material, scanData.material_condition ?? scanData.disposal.contamination, {
+  const baseDisposalInput: CanonicalDisposalInput | null = scanData?.disposal_input
+    ?? (scanData?.disposal
+      ? {
+          physical_material: scanData.disposal.physical_material,
+          contamination: scanData.material_condition ?? scanData.disposal.contamination,
           item: scanData.product_name,
-          packagingType: scanData.packaging_type,
-          place: recycleCity,
-        })
-      : scanData?.disposal;
-  const clarificationQuestion = disposalClarificationQuestion(effectiveDisposal);
+          packaging_type: scanData.packaging_type,
+        }
+      : null);
+  const effectiveDisposalInput = clarifiedDisposalInput ?? baseDisposalInput;
+  const effectiveDisposal = effectiveDisposalInput
+    ? assessCanonicalDisposal(effectiveDisposalInput, recycleCity)
+    : scanData?.disposal;
+  const clarification = disposalClarification(effectiveDisposal, answeredClarifications);
+  const answerClarification = (optionId: string) => {
+    if (!clarification || !effectiveDisposalInput) return;
+    setClarifiedDisposalInput(
+      applyDisposalClarificationAnswer(effectiveDisposalInput, clarification.kind, optionId),
+    );
+    setAnsweredClarifications((prev) => {
+      // "Parts come apart" reopens what the separated part is
+      // made of and its condition, so those may be asked again.
+      const kept = clarification.kind === 'separability' && optionId === 'separable'
+        ? prev.filter((kind) => kind !== 'material' && kind !== 'condition')
+        : prev;
+      return [...kept, clarification.kind];
+    });
+    setClarificationNote(
+      optionId === 'not_sure'
+        ? 'Kept the safer recommendation. No new scan or AI was used.'
+        : 'Updated from your answer. No new scan or AI was used.',
+    );
+  };
+  const resetClarification = () => {
+    setClarifiedDisposalInput(null);
+    setAnsweredClarifications([]);
+    setClarificationNote(null);
+  };
   // Material recycling potential: a material-based hypothetical
   // (published factor table, estimated weight/split) that does
   // NOT change when the place changes. Whether it may count as
@@ -285,31 +330,49 @@ function ResultsContent() {
   const weightRange = scanData?.weight_estimate
     ? { low: scanData.weight_estimate.lowKg, central: scanData.weight_estimate.centralKg, high: scanData.weight_estimate.highKg }
     : null;
-  const recyclingPotential = scanData
-    ? estimateRecyclingCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
+  // One metrics calculation for every Impact figure and the
+  // points preview (environmentalImpactMetrics): a saved
+  // correction prices on its own weight/shares with no assumed
+  // weight range, and points carry the same reward cap the
+  // award applies — the preview used to skip that cap.
+  const savedCorrection = scanData
+    ? correctionFromScanRow({
+        materials: scanData.detected_materials,
+        corrected_weight_kg: scanData.corrected_weight_kg,
+        corrected_material_breakdown: scanData.corrected_material_breakdown,
+      })
     : null;
+  const impactMetrics = scanData && (scanData.material_breakdown?.length || 0) > 0 &&
+      (savedCorrection || scanData.estimated_weight_kg != null)
+    ? environmentalImpactMetrics({
+        materials: scanData.detected_materials,
+        packagingType: scanData.packaging_type,
+        sizeBand: scanData.packaging_size_band,
+        corrected: savedCorrection,
+        breakdown: scanData.material_breakdown || [],
+        weightKg: scanData.estimated_weight_kg,
+        weightRangeKg: savedCorrection ? null : weightRange,
+      })
+    : null;
+  const recyclingPotential = impactMetrics?.recycling ?? null;
   const benefitStatus = recyclingBenefitStatus(effectiveDisposal);
   // Upcycle route, separate from recycling: landfill diversion
   // plus a disclosed half-displacement production scenario
   // (lib/emission-factors). The two potentials are alternatives
   // for one item and are never added together.
-  const upcyclePotential = scanData
-    ? estimateUpcycleCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
-    : null;
+  const upcyclePotential = impactMetrics?.upcycle ?? null;
   // Same factor basis for the production footprint, only to
   // surface its known share: a material with no published
   // factor contributes nothing to the figure, and the Impact
   // tab says what share of the packaging it covers (mirrors
   // the potential-saving note below).
-  const productionEstimate = scanData
-    ? estimateProductionCo2e(scanData.material_breakdown || [], scanData.estimated_weight_kg, weightRange)
-    : null;
+  const productionEstimate = impactMetrics?.production ?? null;
   // A DIY project's estimated saving and points use the
   // UPCYCLE basis above (not the recycling figure), recomputed
   // server-side — the AI idea's own CO2 estimate is not shown
   // as the saving and never drives points. Completion can be
   // verified; the saving itself stays an estimate.
-  const diyPointsIfVerified = diyPointsForFactorSaving(upcyclePotential?.central);
+  const diyPointsIfVerified = impactMetrics?.pointsIfVerified ?? diyPointsForFactorSaving(null);
   // Weight/material corrections (Impact tab): validated and
   // persisted via /api/scan-corrections, which recalculates the
   // footprint and points basis. Until the correction columns
@@ -346,14 +409,24 @@ function ResultsContent() {
           percentage: parsedShares[i],
         })))
       : null;
-  const correctedRecyclingPotential =
+  // Preview through correctionImpact — the exact function the
+  // saved correction and (via environmentalImpactMetrics) the
+  // reward use. The footprint preview used to scale the old
+  // footprint by the weight ratio, ignoring share changes,
+  // and points skipped the reward cap.
+  const correctedImpact =
     correctedBreakdown && weightValid
-      ? estimateRecyclingCo2e(correctedBreakdown, parsedWeightG / 1000)
+      ? correctionImpact(
+          { weightKg: parsedWeightG / 1000, breakdown: correctedBreakdown },
+          {
+            materials: scanData?.detected_materials,
+            packagingType: scanData?.packaging_type,
+            sizeBand: scanData?.packaging_size_band,
+          },
+        )
       : null;
-  const correctedUpcyclePotential =
-    correctedBreakdown && weightValid
-      ? estimateUpcycleCo2e(correctedBreakdown, parsedWeightG / 1000)
-      : null;
+  const correctedRecyclingPotential = correctedImpact?.recycling ?? null;
+  const correctedUpcyclePotential = correctedImpact?.upcycle ?? null;
   const [correctionSaving, setCorrectionSaving] = useState(false);
   const [correctionNote, setCorrectionNote] = useState<string | null>(null);
   const saveCorrection = async () => {
@@ -380,13 +453,21 @@ function ResultsContent() {
           : 'Preview only — the server cannot store corrections yet, so your saved scan is unchanged.',
       );
       if (result.persisted && scanData) {
+        // Refresh every derived metric from the saved response:
+        // leaving weight_estimate in place kept the assumed
+        // range in the ranges/text, and the score, corrected
+        // basis, and intensities went stale until a reload.
         setScanData({
           ...scanData,
           estimated_weight_kg: result.correctedWeightKg,
-          material_breakdown: (result.correctedMaterialBreakdown || []).map(
-            (b: { material: string; percentage: number }) => ({
+          weight_estimate: null,
+          corrected_weight_kg: result.correctedWeightKg,
+          corrected_material_breakdown: result.correctedMaterialBreakdown,
+          recyclability_score: result.recyclabilityScore ?? scanData.recyclability_score,
+          material_breakdown: (result.materialBreakdown || result.correctedMaterialBreakdown || []).map(
+            (b: { material: string; percentage: number; carbon_intensity?: number }) => ({
               ...b,
-              carbon_intensity: scanData.material_breakdown.find(
+              carbon_intensity: b.carbon_intensity ?? scanData.material_breakdown.find(
                 (m) => m.material === b.material,
               )?.carbon_intensity,
             }),
@@ -405,10 +486,7 @@ function ResultsContent() {
       setCorrectionSaving(false);
     }
   };
-  const correctedFootprintKg =
-    scanData?.carbon_footprint_kg != null && assumedWeightG != null && assumedWeightG > 0 && weightValid
-      ? scanData.carbon_footprint_kg * (parsedWeightG / assumedWeightG)
-      : null;
+  const correctedProduction = correctedImpact?.production ?? null;
   const correctionsChanged =
     correctedWeightG !== null || correctedShares !== null;
   const resetCorrections = () => {
@@ -423,6 +501,10 @@ function ResultsContent() {
     hasCustomAvatar?: boolean;
   } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Degraded save: the scan saved, but some fields could not be
+  // stored yet (a migration has not run). Shown as its own
+  // warning, never folded into the not-saved error above.
+  const [saveWarning, setSaveWarning] = useState<string | null>(null);
   const [apiVersion, setApiVersion] = useState<string>('');
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const [detailWarning, setDetailWarning] = useState<string | null>(null);
@@ -481,6 +563,7 @@ function ResultsContent() {
       setScanId(idParam);
     }
     setSaveError(searchParams.get('saveError'));
+    setSaveWarning(searchParams.get('saveWarning'));
     setApiVersion(searchParams.get('version') || '');
     setImageUploadError(searchParams.get('imageUploadError'));
     setDetailWarning(searchParams.get('detailWarning'));
@@ -735,6 +818,12 @@ function ResultsContent() {
             {apiVersion && <p className="text-xs text-red-500 mt-1">Scan API: {apiVersion}</p>}
           </div>
         )}
+        {saveWarning && !saveError && !scanId.startsWith('temp_') && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-6">
+            <p className="text-sm font-semibold text-amber-700">This scan was only partly saved.</p>
+            <p className="text-sm text-amber-700 mt-1">{saveWarning}</p>
+          </div>
+        )}
         {imageUploadError && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-6">
             <p className="text-sm font-semibold text-amber-700">Your photo could not be uploaded, so it won&apos;t show in History.</p>
@@ -919,7 +1008,7 @@ function ResultsContent() {
                     <h2 className="font-semibold text-gray-900">Estimated Carbon Footprint</h2>
                     <span className="text-2xl font-bold text-red-600">{scanData.carbon_footprint_kg == null ? 'Unavailable' : formatCo2eRange(productionEstimate ?? uncertaintyRange(scanData.carbon_footprint_kg))}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan.' : scanData.weight_estimate ? `Estimated CO₂ equivalent from production, using standard factors and an assumed weight of ${formatWeightEstimate(scanData.weight_estimate)}. ${scanData.weight_estimate.basis} The range covers that weight range and the factor range; it is an estimate, not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}` : 'Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.'}</p>
+                  <p className="text-sm text-gray-600">{scanData.carbon_footprint_kg == null ? 'No figure is available for this scan.' : savedCorrection ? `Estimated CO₂ equivalent from production, using standard factors and your corrected weight of ${Math.round(savedCorrection.weightKg * 1000)} g. The range covers the factor range; it is an estimate, not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}` : scanData.weight_estimate ? `Estimated CO₂ equivalent from production, using standard factors and an assumed weight of ${formatWeightEstimate(scanData.weight_estimate)}. ${scanData.weight_estimate.basis} The range covers that weight range and the factor range; it is an estimate, not a measurement.${productionEstimate && productionEstimate.knownSharePercent < 100 ? ` It covers about ${productionEstimate.knownSharePercent}% of the packaging, since the rest has no published factor.` : ''}` : 'Estimate from standard factors, with roughly 30% allowed either way. Not a measurement.'}</p>
                 </div>
 
                 {/* Two alternative routes for one item, shown
@@ -935,7 +1024,7 @@ function ResultsContent() {
                     <h2 className="font-semibold text-gray-900">Material Recycling Potential</h2>
                     <span className="text-2xl font-bold text-green-700">{recyclingPotential ? formatCo2eRange(recyclingPotential) : 'Unavailable'}</span>
                   </div>
-                  <p className="text-sm text-gray-600">{recyclingPotential ? `Hypothetical for the material, compared with landfill, using published recycling factors and the estimated weight${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. This figure does not change with your place. ${benefitStatus === 'countable_if_recycled' ? 'The route here is recycling, so it counts only if the item is actually recycled — not saved yet.' : `The route here is ${effectiveDisposal ? disposalLabel(effectiveDisposal.disposal_recommendation).toLowerCase() : 'not confirmed'}, so this is not a saving for this item here; it would only count if a program accepted and recycled it.`}` : 'No published emission factor covers this material, so no potential figure is shown rather than a guessed one.'}</p>
+                  <p className="text-sm text-gray-600">{recyclingPotential ? `Hypothetical for the material, compared with landfill, using published recycling factors and ${savedCorrection ? 'your corrected weight' : 'the estimated weight'}${recyclingPotential.knownSharePercent < 100 ? ` — this covers about ${recyclingPotential.knownSharePercent}% of the packaging, since the rest has no published factor` : ''}. This figure does not change with your place. ${benefitStatus === 'countable_if_recycled' ? 'The route here is recycling, so it counts only if the item is actually recycled — not saved yet.' : `The route here is ${effectiveDisposal ? disposalLabel(effectiveDisposal.disposal_recommendation).toLowerCase() : 'not confirmed'}, so this is not a saving for this item here; it would only count if a program accepted and recycled it.`}` : 'No published emission factor covers this material, so no potential figure is shown rather than a guessed one.'}</p>
                 </div>
                 <div className="bg-gradient-to-br from-teal-50 to-green-50 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-2">
@@ -1101,16 +1190,16 @@ function ResultsContent() {
                         </span>{' '}
                         (alternatives — not added together)
                       </p>
-                      {correctedFootprintKg != null && (
+                      {correctedProduction != null && (
                         <p>
-                          Footprint at this weight:{' '}
+                          Footprint with your numbers:{' '}
                           <span className="font-semibold text-gray-900">
-                            {formatCo2eRange(uncertaintyRange(correctedFootprintKg))}
+                            {formatCo2eRange(correctedProduction)}
                           </span>
                         </p>
                       )}
                       <p>
-                        Points preview on the upcycle basis: {diyPointsForFactorSaving(correctedUpcyclePotential?.central)}{' '}
+                        Points preview on the upcycle basis: {correctedImpact?.pointsIfVerified ?? diyPointsForFactorSaving(null)}{' '}
                         (scan basis: {diyPointsIfVerified}). The final award is set when your
                         project completion is verified.
                       </p>
@@ -1564,8 +1653,39 @@ function ResultsContent() {
                           ? 'the material potential on the Impact tab is hypothetical for this item here — local recycling acceptance is not confirmed for this route, so it is not a saving unless a program accepts and recycles it.'
                           : 'no recycling saving applies to this material.'}
                     </p>
-                    {clarificationQuestion && <p className="text-sm text-gray-600">To be sure: {clarificationQuestion} You can correct the details above and scan again.</p>}
-                    {scanData.material_condition && <p className="text-sm text-gray-600">Condition seen: {scanData.material_condition.replace('_',' ')}.</p>}
+                    {clarification && (
+                      <div className="space-y-2">
+                        <p className="text-sm text-gray-600">
+                          <span className="font-medium text-gray-900">To be sure:</span>{' '}
+                          {clarification.question} Tap an answer and the recommendation updates here — no new scan needed.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {clarification.options.map((option) => (
+                            <button
+                              key={option.id}
+                              type="button"
+                              onClick={() => answerClarification(option.id)}
+                              className="bg-white border-2 border-gray-200 hover:border-green-400 text-gray-700 text-sm font-semibold py-2 px-3 rounded-xl transition-all duration-200"
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {clarificationNote && (
+                      <p className="text-sm text-gray-600" role="status">
+                        {clarificationNote}{' '}
+                        <button
+                          type="button"
+                          onClick={resetClarification}
+                          className="font-medium text-green-700 underline"
+                        >
+                          Undo my answers
+                        </button>
+                      </p>
+                    )}
+                    {effectiveDisposal.contamination && <p className="text-sm text-gray-600">Condition used: {effectiveDisposal.contamination.replace('_',' ')}.</p>}
                   </div>
                 )}
                 {scanData.recyclability_score != null ? (

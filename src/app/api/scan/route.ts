@@ -21,6 +21,13 @@ import { acquireLock } from '@/lib/inflight-lock';
 import { decideScanDedupe } from '@/lib/scan-dedupe';
 import { parsePackagingSizeBand } from '@/lib/emission-factors';
 import {
+  degradedPersistenceWarning,
+  selectScanColumnsWithFallback,
+  writeScanRowWithFallback,
+  OPTIONAL_SCAN_COLUMN_MIGRATION,
+} from '@/lib/scan-persistence';
+import { warnMissingMigration } from '@/lib/migration-status';
+import {
   assertServiceKey,
   requireUser,
   overAttemptCap,
@@ -136,6 +143,24 @@ function researchValue(value: number | null | undefined): number | null {
   return typeof value === 'number' ? value : null;
 }
 
+// A dropped optional column is a missing migration, not a
+// silent degrade: warn the owner (once per hour per column,
+// plus the migration alert) naming the SQL file that adds it,
+// while the response exposes the degraded save to the user.
+function warnDroppedScanFields(droppedFields: readonly string[]): void {
+  for (const field of droppedFields) {
+    const migration = OPTIONAL_SCAN_COLUMN_MIGRATION[field];
+    if (migration) {
+      warnMissingMigration(
+        `scans.${field}`,
+        `not present yet; run ${migration}; scans are saving without ${field}`,
+      );
+    } else {
+      console.warn(`[scan-persistence] scans.${field} missing; saving without it`);
+    }
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     assertServiceKey();
@@ -220,30 +245,35 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     // analysis); a condition or size change recalculates the
     // deterministic parts (disposal, material score, weight/CO2e)
     // and persists them — see lib/scan-dedupe.ts. The disposal
-    // columns need migration 0016 and packaging_size_band
-    // 0017; until they exist the select falls back to the older
-    // column set and dedupe still answers, with disposal
-    // recalculated from whatever condition was submitted.
+    // columns need migration 0016, packaging_size_band 0017 and
+    // disposal_input 0020; until a column exists the select
+    // drops only that named column (lib/scan-persistence.ts)
+    // and dedupe still answers from the rest, with disposal
+    // recalculated from whatever condition was submitted. The
+    // dropped fields are exposed in the response, never silent.
     const imageHash = createHash('sha256').update(base64Image).digest('hex');
     try {
-      const dedupeSelect = (columns: string) => serverDb
-        .from('scans')
-        .select(columns)
-        .eq('user_id', userId)
-        .eq('image_hash', imageHash)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      let { data: existing, error: dedupeError } = await dedupeSelect(
-        'id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error, material_condition, disposal_recommendation, packaging_size_band, disposal_input',
+      const dedupeOutcome = await selectScanColumnsWithFallback(
+        ['id', 'product_name', 'materials', 'carbon_footprint', 'recyclability_score',
+          'image_url', 'diy_ideas', 'scan_source', 'scan_error', 'material_condition',
+          'disposal_recommendation', 'packaging_size_band', 'disposal_input',
+          'corrected_weight_kg', 'corrected_material_breakdown'],
+        async (columns) => {
+          const { data, error } = await serverDb
+            .from('scans')
+            .select(columns)
+            .eq('user_id', userId)
+            .eq('image_hash', imageHash)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          return { data, error };
+        },
       );
-      if (dedupeError && /material_condition|disposal_recommendation|packaging_size_band|disposal_input|42703|PGRST204/.test(
-        `${(dedupeError as { code?: string }).code || ''} ${dedupeError.message || ''}`,
-      )) {
-        ({ data: existing, error: dedupeError } = await dedupeSelect(
-          'id, product_name, materials, carbon_footprint, recyclability_score, image_url, diy_ideas, scan_source, scan_error',
-        ));
-      }
+      const existing = dedupeOutcome.data;
+      const dedupeError = dedupeOutcome.error;
+      const droppedReadFields = dedupeOutcome.droppedFields;
+      warnDroppedScanFields(droppedReadFields);
       if (!dedupeError && existing && !(existing as { scan_error?: string | null }).scan_error) {
         const row = existing as unknown as Record<string, unknown>;
         const { data: action } = await serverDb
@@ -264,8 +294,15 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         const storedSize = parsePackagingSizeBand(row.packaging_size_band);
         const sizeChanged = submittedSize !== 'unknown' && submittedSize !== storedSize;
         const effectiveSize = sizeChanged ? submittedSize : storedSize;
+        // Preserve a saved user correction across the re-scan:
+        // research prices weight/shares/footprint/score on the
+        // corrected basis, exactly as /api/diy-ideas does on a
+        // return trip. Without this the deduped answer (and a
+        // condition/size update persisted from it) reverted to
+        // the assumed weight/split.
         const research = await runResearchAgent(materials, packagingType, {
           materialUnknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
+          corrected: decision.corrected,
           sizeBand: effectiveSize,
         });
         // Re-decide with the recomputed research score: the
@@ -281,8 +318,13 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
         // Persist a condition/size change so History, the
         // results page and points pricing (which re-read the
         // scan row) see the same figures this answer carries.
-        // Best effort: a missing 0016/0017 column must not fail
-        // the deduped answer, which is already recalculated.
+        // A missing optional column drops only itself: derived
+        // disposal fields (disposal_input / disposal_recommendation,
+        // recomputed on reopen) may degrade with the loss exposed
+        // in the response, but the condition/size the figures are
+        // priced from must land or the answer would split from
+        // stored state — that still fails closed below.
+        let droppedUpdateFields: string[] = [];
         if (decision.conditionChanged || sizeChanged) {
           const update: Record<string, unknown> = {
             material_condition: decision.materialCondition,
@@ -292,21 +334,38 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
             carbon_footprint: research.result?.carbon_footprint_kg ?? row.carbon_footprint,
           };
           if (effectiveSize !== 'unknown') update.packaging_size_band = effectiveSize;
-          const { error: updateError } = await serverDb
-            .from('scans').update(update).eq('id', row.id as string).eq('user_id', userId);
-          if (updateError) {
+          const updateOutcome = await writeScanRowWithFallback(update, async (rowToWrite) => {
+            const { data, error } = await serverDb
+              .from('scans').update(rowToWrite).eq('id', row.id as string).eq('user_id', userId)
+              .select('id');
+            return { data, error };
+          });
+          droppedUpdateFields = updateOutcome.droppedFields;
+          warnDroppedScanFields(droppedUpdateFields);
+          const criticalDropped = droppedUpdateFields.filter(
+            (field) => field === 'material_condition'
+              || (field === 'packaging_size_band' && sizeChanged),
+          );
+          if (updateOutcome.error || criticalDropped.length > 0) {
             // Never report a correction as saved when it was not:
             // History/points re-read the row, so serving the new
             // figures would split the answer from stored state.
-            console.warn('Deduped scan condition/size update not stored:', updateError.message);
+            console.warn('Deduped scan condition/size update not stored:',
+              (updateOutcome.error as { message?: string } | null)?.message
+              || `missing column(s): ${criticalDropped.join(', ')}`);
             return NextResponse.json({
               success: false,
               error: 'Your change could not be saved. Please try again.',
               scanSaved: true,
               correctionSaved: false,
+              persistenceDegraded: true,
+              droppedFields: [...new Set([...droppedReadFields, ...droppedUpdateFields])],
+              saveWarning: degradedPersistenceWarning(
+                [...new Set([...droppedReadFields, ...droppedUpdateFields])]),
             }, { status: 503 });
           }
         }
+        const droppedFields = [...new Set([...droppedReadFields, ...droppedUpdateFields])];
         return NextResponse.json({
           success: true,
           scanId: row.id,
@@ -328,13 +387,20 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
             material_breakdown_basis: research.result?.material_breakdown_basis ?? 'unknown',
             material_breakdown_estimated: research.result?.material_breakdown_estimated ?? false,
             material_breakdown_note: research.result?.material_breakdown_note ?? 'Material split unknown, so no shares are shown.',
+            corrected_weight_kg: decision.corrected?.weightKg ?? null,
+            corrected_material_breakdown: decision.corrected?.breakdown ?? null,
             diy_ideas: Array.isArray(row.diy_ideas) ? row.diy_ideas : [],
             scan_source: row.scan_source ?? undefined,
             material_unknown: materials.length === 1 && materials[0].toLowerCase() === 'mixed plastic',
           },
           version: SCAN_API_VERSION,
           scanSaved: true,
-          correctionSaved: true,
+          // Fully saved only when nothing was dropped; a degraded
+          // save (e.g. disposal_input missing pre-0020) says so.
+          correctionSaved: droppedFields.length === 0,
+          persistenceDegraded: droppedFields.length > 0,
+          droppedFields,
+          saveWarning: degradedPersistenceWarning(droppedFields),
           imageUrl: await imageUrlForDisplay(typeof row.image_url === 'string' ? row.image_url : null),
         });
       }
@@ -611,11 +677,13 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
 
     // Save scan to database. The DIY ideas are stored with the scan,
     // so "Add DIY" later shows the same three ideas the results page
-    // showed — instead of generating a fresh set every time. The
-    // column needs the one-time SQL (ALTER TABLE public.scans ADD
-    // COLUMN IF NOT EXISTS diy_ideas JSONB); until it exists, the
-    // insert falls back to the columns that do, and Add DIY
-    // regenerates ideas as before.
+    // showed — instead of generating a fresh set every time. Some
+    // columns need one-time migrations (diy_ideas, scan_source,
+    // image_hash, 0016 disposal, packaging_size_band, 0020
+    // disposal_input); until one exists, the insert drops only
+    // that named column and retries (lib/scan-persistence.ts) —
+    // unrelated fields are never dropped with it — and the
+    // response exposes the degraded save instead of hiding it.
     const scanData: Record<string, unknown> = {
       user_id: userId,
       product_name: coordinatorResult.data!.product_name,
@@ -635,30 +703,24 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     };
 
     let scanId: string | null = null;
+    let droppedFields: string[] = [];
 
     try {
-      let { data: scanRecord, error: dbError } = await serverDb
-        .from('scans')
-        .insert([scanData])
-        .select()
-        .single();
-
-      if (dbError && /diy_ideas|scan_source|image_hash|material_condition|disposal_recommendation|packaging_size_band|disposal_input|42703/.test(
-        `${(dbError as { code?: string }).code || ''} ${(dbError as { message?: string }).message || ''}`,
-      )) {
-        const { diy_ideas: _dropped, scan_source: _droppedSource, image_hash: _droppedHash, material_condition: _dc, disposal_recommendation: _dd, packaging_size_band: _ds, disposal_input: _di, ...fallbackData } = scanData;
-        ({ data: scanRecord, error: dbError } = await serverDb
+      const insertOutcome = await writeScanRowWithFallback(scanData, async (rowToWrite) => {
+        const { data, error } = await serverDb
           .from('scans')
-          .insert([fallbackData])
+          .insert([rowToWrite])
           .select()
-          .single());
-      }
-
-      if (dbError) {
+          .single();
+        return { data, error };
+      });
+      droppedFields = insertOutcome.droppedFields;
+      warnDroppedScanFields(droppedFields);
+      if (insertOutcome.error) {
         dbErrorMsg = 'Scan could not be saved to History.';
-        console.error('Database error:', dbError);
-      } else if (scanRecord) {
-        scanId = scanRecord.id;
+        console.error('Database error:', insertOutcome.error);
+      } else if (insertOutcome.data) {
+        scanId = (insertOutcome.data as { id: string }).id;
       }
     } catch (dbErr) {
       dbErrorMsg = 'Scan could not be saved to History.';
@@ -707,6 +769,12 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
       version: SCAN_API_VERSION,
       scanSaved: scanId !== null && !scanId.startsWith('temp_'),
       saveError: dbErrorMsg,
+      // Degraded persistence is exposed, never silent: the row
+      // saved, but these fields could not be stored (a migration
+      // such as 0020 has not run yet).
+      persistenceDegraded: droppedFields.length > 0,
+      droppedFields,
+      saveWarning: degradedPersistenceWarning(droppedFields),
       profileError: profileErrorMsg,
       // Signed for display: the stored URL is the unsigned proxy
       // form, and a scan photo must only render on a short-lived

@@ -7,7 +7,8 @@
  * stored on the scan row (corrected_weight_kg +
  * corrected_material_breakdown, docs/analytics.sql) and then
  * becomes the basis for the Impact figures and the DIY points
- * preview/selection. Until that SQL is run the API reports
+ * preview/selection/award (one calculation:
+ * environmentalImpactMetrics in lib/emission-factors.ts). Until that SQL is run the API reports
  * persisted:false and the page labels the correction
  * preview-only — never silently "saved".
  *
@@ -19,12 +20,10 @@
  */
 
 import {
-  diyPointsForFactorSaving,
-  estimateProductionCo2e,
-  estimateRecyclingCo2e,
-  estimateUpcycleCo2e,
+  environmentalImpactMetrics,
   type AvoidedEstimate,
   type CorrectedBasis,
+  type PackagingSizeBand,
 } from './emission-factors';
 import { normalizeMaterialShares } from './primary-material';
 
@@ -133,21 +132,40 @@ export function correctionFromScanRow(scan: {
 export interface CorrectionImpact {
   /** Production footprint on the corrected basis (central, kg). */
   carbonFootprintKg: number | null;
+  /** Full production estimate (range + known share). */
+  production: AvoidedEstimate | null;
   recycling: AvoidedEstimate | null;
   upcycle: AvoidedEstimate | null;
+  /** Reward points, capped exactly as the award prices them. */
   pointsIfVerified: number;
 }
 
-/** Recalculated figures on a validated corrected basis. */
-export function correctionImpact(basis: CorrectedBasis): CorrectionImpact {
-  const production = estimateProductionCo2e(basis.breakdown, basis.weightKg);
-  const upcycle = estimateUpcycleCo2e(basis.breakdown, basis.weightKg);
+/** Scan context the reward cap prices against (assumed range). */
+export interface CorrectionContext {
+  materials?: string[] | null;
+  packagingType?: string | null;
+  sizeBand?: PackagingSizeBand;
+}
+
+/**
+ * Recalculated figures on a validated corrected basis.
+ * Delegates to environmentalImpactMetrics — the same function
+ * the results-page preview, the saved correction, and the DIY
+ * reward use — so a share change moves the footprint (not
+ * just a weight-ratio scaling) and points carry the reward
+ * cap on weight above the assumed range in every surface.
+ */
+export function correctionImpact(
+  basis: CorrectedBasis,
+  context: CorrectionContext = {},
+): CorrectionImpact {
+  const metrics = environmentalImpactMetrics({ ...context, corrected: basis });
   return {
-    carbonFootprintKg:
-      production === null ? null : Math.round(production.central * 1000) / 1000,
-    recycling: estimateRecyclingCo2e(basis.breakdown, basis.weightKg),
-    upcycle,
-    pointsIfVerified: diyPointsForFactorSaving(upcycle?.central),
+    carbonFootprintKg: metrics.carbonFootprintKg,
+    production: metrics.production,
+    recycling: metrics.recycling,
+    upcycle: metrics.upcycle,
+    pointsIfVerified: metrics.pointsIfVerified,
   };
 }
 

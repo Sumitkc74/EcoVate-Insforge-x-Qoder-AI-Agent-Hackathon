@@ -5,7 +5,7 @@ independent online disposal photo dataset was found** that meets
 the criteria below, so the mandatory independent disposal gate
 (`docs/eval/acceptance-thresholds.md`) remains **unmet**. What
 exists after this search is a proxy reserve set (below;
-specified 2026-12-28, frozen 2026-12-29, not evaluated) plus
+specified 2026-12-28, frozen 2026-12-29, evaluated once 2026-12-29) plus
 this search record. Nothing here is independent disposal
 accuracy, and nothing here has been evaluated.
 
@@ -66,7 +66,7 @@ the labels would still have to be created blind, and the
 result would be an online-photo set, never household
 performance.
 
-## Reserve set — labelled proxy, fresh and untouched (frozen 2026-12-29, not evaluated)
+## Reserve set — labelled proxy, fresh and untouched (frozen 2026-12-29, evaluated once 2026-12-29)
 
 Purpose: one fresh measurement of the shipped prompt on
 TrashNet images EcoVate has never evaluated, scored against
@@ -125,7 +125,7 @@ meet the independent gate.
   measurement makes it tuning-adjacent like the held-out set,
   and it must be described that way thereafter.
 
-### Freeze status — frozen 2026-12-29, not evaluated
+### Freeze status — frozen 2026-12-29, evaluated once 2026-12-29
 
 The manifest was generated on 2026-12-29 after the owner
 approved processing the local TrashNet files: `manifest.json`
@@ -145,3 +145,26 @@ Fixtures were generated at
 (gitignored). No reserve image has been viewed, scored, or
 sent to any model, and the independent disposal gate remains
 unmet — this freeze does not change that.
+
+### Evaluation — once, 2026-12-29
+
+Evaluated once on the shipped Gemini prompt at deployed
+`78b8a28` (150/150, 0 provider failures): material exact
+0.880, valid-only 0.898, macro F1 0.888; coarse-proxy
+route exact 0.673, false-recyclable 1. Full record in
+`eval/RESULTS.md`; run appended to the manifest
+evaluation log. This remains a proxy, not independent
+disposal accuracy, and gate 12 remains unmet. The set is
+now tuning-adjacent — do not re-tune on it.
+
+Addendum (2026-12-29): false-recyclable is 1 on both
+denominators — 1/150 all-items (Wilson 95% upper 0.037)
+and 1/25 gold-non-recyclable (rate 0.040, upper 0.195);
+quote both. Recorded deployed route exact is 0.667
+(100/150); 0.673 is the locally recomputed e2e figure.
+Prompt `disposal-guidance-v1-revert` at deployed
+`78b8a2808fcee402b86f9959c06c9a5953651dee`. No attempt log
+exists for this run (it predates
+`docs/eval/provider-attempt-log.md`); provider failures
+are 0 in file, total attempts/retries unrecorded. Full
+addendum in `eval/RESULTS.md`.

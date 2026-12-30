@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-const { assessDisposal, assessCanonicalDisposal, parseCanonicalDisposalInput, disposalClarificationQuestion, disposalJurisdictionForPlace, DISPOSAL_ROUTES, DISPOSAL_RULES, recyclingBenefitStatus } = await import('../src/lib/disposal.ts');
+const { assessDisposal, assessCanonicalDisposal, parseCanonicalDisposalInput, disposalClarification, disposalClarificationQuestion, applyDisposalClarificationAnswer, disposalJurisdictionForPlace, DISPOSAL_ROUTES, DISPOSAL_RULES, recyclingBenefitStatus } = await import('../src/lib/disposal.ts');
 const route = (material, condition, context) =>
   assessDisposal(material, condition, context).disposal_recommendation;
 
@@ -110,7 +110,8 @@ const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 assert.match(read('src/lib/agents/coordinator-agent.ts'), /disposal_input = \{[\s\S]*?item: \[partialData\.product_name, disposalItemContext\]/);
 assert.match(read('src/lib/results-scan.ts'), /parseCanonicalDisposalInput\(scan\.disposal_input\)/);
 assert.match(read('src/lib/scan-dedupe.ts'), /parseCanonicalDisposalInput\(stored\.disposal_input\)/);
-assert.match(read('src/app/results/page.tsx'), /place: recycleCity/);
+assert.match(read('src/app/results/page.tsx'), /assessCanonicalDisposal\(effectiveDisposalInput, recycleCity\)/,
+  'results page passes the browser-only place as the canonical assessment place');
 assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
 
 // --- Item 1: material vs local eligibility vs route vs benefit.
@@ -290,10 +291,10 @@ assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
   assert.equal(oracle.metrics.falseRecyclable, 0);
   assert.equal(oracle.metrics.perRoute.compost.support, 13);
   assert.equal(oracle.metrics.perRoute.retail_drop_off.support, 2);
-  // Same rows as "independent" are below the reporting floor:
-  // no reliability verdict may be drawn from the oracle set.
+  // Same rows as "independent" are rejected on provenance:
+  // rule-derived oracle labels are not independent human labels.
   assert.equal(evaluateDisposalThresholds(labels, oraclePreds, 'independent').verdict,
-    'reporting_only');
+    'rejected');
   // A retired combined route value is rejected, never scored.
   const retired = oraclePreds.map((r) => r.id === 'seattle-015'
     ? { ...r, disposal_recommendation: 'compost' + '_or_general_waste' } : r);
@@ -314,14 +315,14 @@ assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
   for (const [args, status, verdict] of [
     [[labelsPath, predsPath], 0, 'proposed disposal gates (oracle): met'],
     [[labelsPath, predsPath, '--dataset-kind', 'oracle'], 0, 'proposed disposal gates (oracle): met'],
-    [[labelsPath, predsPath, '--dataset-kind', 'independent'], 0, 'proposed disposal gates (independent): reporting_only'],
+    [[labelsPath, predsPath, '--dataset-kind', 'independent'], 2, 'REJECTED'],
     [[labelsPath, predsPath, '--enforce'], 0, 'proposed disposal gates (oracle): met'],
     [[labelsPath, predsPath, '--dataset-kind', 'oracle', '--enforce'], 0, 'proposed disposal gates (oracle): met'],
-    [[labelsPath, predsPath, '--dataset-kind', 'independent', '--enforce'], 1, 'proposed disposal gates (independent): reporting_only'],
+    [[labelsPath, predsPath, '--dataset-kind', 'independent', '--enforce'], 2, 'REJECTED'],
   ]) {
     const r = runChecker(args);
     assert.equal(r.status, status, `checker ${args.join(' ')}: ${r.stderr}`);
-    assert.ok(r.stdout.includes(verdict), `checker ${args.join(' ')} stdout: ${r.stdout}`);
+    assert.ok((r.stdout + r.stderr).includes(verdict), `checker ${args.join(' ')} stdout: ${r.stdout}`);
   }
   // Missing paths / dangling flag value still refuse with usage.
   for (const args of [[], [labelsPath], [labelsPath, predsPath, '--dataset-kind']]) {
@@ -340,6 +341,80 @@ assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
   assert.equal(parseCanonicalDisposalInput('nope'), null);
   assert.match(disposalClarificationQuestion(assessDisposal(null, null, {})) ?? '', /made of/);
   assert.equal(disposalClarificationQuestion(assessDisposal('plastic', 'clean', { item: 'water bottle', packagingType: 'bottle', place: 'Seattle' })), null);
+}
+
+// Interactive clarification: answers update the recommendation
+// locally from the canonical input — no rescan, no AI. Each
+// answer kind is exercised through the same apply+reassess path
+// the results page uses.
+{
+  const ask = (input, place, answered = []) =>
+    disposalClarification(assessCanonicalDisposal(input, place), answered);
+  const answerRoute = (input, kind, option, place) =>
+    assessCanonicalDisposal(applyDisposalClarificationAnswer(input, kind, option), place)
+      .disposal_recommendation;
+
+  // Condition: unknown-condition bottle is undecided; clean
+  // recycles, dirty does not (general waste where sourced).
+  const bottle = { physical_material: 'plastic', contamination: 'unknown', item: 'water bottle', packaging_type: 'bottle' };
+  assert.equal(ask(bottle).kind, 'condition');
+  assert.ok(ask(bottle).options.some((o) => o.id === 'not_sure'));
+  assert.equal(answerRoute(bottle, 'condition', 'clean'), 'recycle');
+  assert.equal(answerRoute(bottle, 'condition', 'contaminated'), 'check_local_rules');
+  assert.equal(answerRoute(bottle, 'condition', 'contaminated', 'Seattle'), 'general_waste');
+  // "Not sure" and unknown options change nothing (fail-safe).
+  assert.deepEqual(applyDisposalClarificationAnswer(bottle, 'condition', 'not_sure'), bottle);
+  assert.deepEqual(applyDisposalClarificationAnswer(bottle, 'condition', 'bogus'), bottle);
+  // An answered kind is never re-asked for the same scan.
+  assert.equal(ask(bottle, null, ['condition']), null,
+    'dirty/unknown bottle with condition answered: no irrelevant separability question');
+
+  // Material: unknown-material bottle; the answer decides, and
+  // supersedes a wrong material adjective in the item name.
+  const mystery = { physical_material: null, contamination: 'clean', item: 'bottle', packaging_type: 'bottle' };
+  assert.equal(ask(mystery).kind, 'material');
+  assert.equal(answerRoute(mystery, 'material', 'glass'), 'recycle');
+  assert.equal(answerRoute(mystery, 'material', 'plastic'), 'recycle');
+  assert.equal(answerRoute(mystery, 'material', 'mixed'), 'check_local_rules');
+  assert.equal(answerRoute({ ...mystery, item: 'plastic bottle' }, 'material', 'glass'), 'recycle',
+    'user-confirmed material overrides the name adjective, no mismatch deadlock');
+
+  // Separability chains: mixed piece -> parts come apart ->
+  // condition question -> clean recycles. Never assumes clean.
+  const mixedBox = { physical_material: 'cardboard', contamination: 'mixed_materials', item: 'cardboard box, inseparable composite', packaging_type: 'box' };
+  assert.equal(ask(mixedBox).kind, 'separability');
+  const separated = applyDisposalClarificationAnswer(mixedBox, 'separability', 'separable');
+  assert.equal(separated.contamination, 'unknown');
+  assert.equal(ask(separated).kind, 'condition');
+  assert.equal(answerRoute(separated, 'condition', 'clean'), 'recycle');
+  assert.equal(answerRoute(mixedBox, 'separability', 'mixed_piece'), 'check_local_rules');
+
+  // Size: loose lid in Bellevue flips on the stated width.
+  const lid = { physical_material: 'plastic', contamination: 'clean', item: 'loose plastic lid', packaging_type: 'lid' };
+  assert.equal(ask(lid, 'Bellevue').kind, 'size');
+  assert.equal(answerRoute(lid, 'size', 'wide', 'Bellevue'), 'recycle');
+  assert.equal(answerRoute(lid, 'size', 'narrow', 'Bellevue'), 'check_local_rules');
+
+  // Preparation: paint can in Portland flips on empty/dry vs
+  // residue left (specialist), never recycling with paint in it.
+  const paint = { physical_material: 'steel', contamination: 'clean', item: 'metal paint can', packaging_type: 'can' };
+  assert.equal(ask(paint, 'Portland').kind, 'preparation');
+  assert.equal(answerRoute(paint, 'preparation', 'empty_dry', 'Portland'), 'recycle');
+  assert.equal(answerRoute(paint, 'preparation', 'not_empty', 'Portland'), 'specialist_collection');
+
+  // Settled routes are never second-guessed: a possible hazard
+  // stays specialist with no question, whatever is unknown.
+  assert.equal(ask({ physical_material: 'battery', contamination: 'unknown', item: 'household batteries', packaging_type: null }), null);
+  assert.equal(ask({ physical_material: 'plastic', contamination: 'clean', item: 'water bottle', packaging_type: 'bottle' }, 'Seattle'), null);
+
+  // Results page wiring: answers apply locally (no fetch in the
+  // handler), the rescan wording is gone, undo is offered.
+  const page = read('src/app/results/page.tsx');
+  assert.match(page, /applyDisposalClarificationAnswer\(effectiveDisposalInput, clarification\.kind, optionId\)/);
+  assert.match(page, /no new scan needed/);
+  assert.match(page, /Undo my answers/);
+  assert.ok(!page.includes('correct the details above and scan again'),
+    'clarification no longer tells the user to rescan');
 }
 
 console.log('disposal: all passed (oracle 117/117 route, 117/117 recyclable, 0 false-recyclable)');

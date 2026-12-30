@@ -673,7 +673,7 @@ console.log(`\n${passed} passed`);
     && diyRoute.includes('base64 ? await runVisionAgent(base64) : { result: null }'));
   const resultsPage = readFileSync(new URL('../src/app/results/page.tsx', import.meta.url), 'utf8');
   check('followup results surfaces production known share',
-    resultsPage.includes('estimateProductionCo2e(scanData.material_breakdown')
+    resultsPage.includes('environmentalImpactMetrics({')
     && resultsPage.includes('productionEstimate.knownSharePercent < 100'));
   console.log(`\n${passed} passed total`);
 }

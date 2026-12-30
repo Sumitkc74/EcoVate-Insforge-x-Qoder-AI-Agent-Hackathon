@@ -845,6 +845,8 @@ export default function ScanPage() {
       // through, so the results page can warn that the photo will
       // not show in History instead of silently showing a placeholder.
       // And pass a low-confidence detail warning through the same way.
+      // A degraded save (saved, but some fields could not be
+      // stored yet) rides as saveWarning, distinct from saveError.
       const queryParams = new URLSearchParams({
         scanId: result.scanId || '',
         // Saved scans are fetched by scanId with ownership check;
@@ -856,6 +858,9 @@ export default function ScanPage() {
           saveError: result.saveError,
           version: result.version || '',
           scanSaved: String(result.scanSaved ?? false),
+        } : {}),
+        ...(result.saveWarning ? {
+          saveWarning: result.saveWarning,
         } : {}),
         ...(result.imageUploadError ? {
           imageUploadError: result.imageUploadError,
