@@ -224,10 +224,29 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // The original scan photo, for the match check: the model sees
     // both the finished project and the packaging it was supposedly
     // made from. Read straight from storage (service key), never
-    // through the stored URL — it is a signed proxy link now. A
-    // missing photo is not fatal: the check is skipped and the
-    // verification proceeds as before.
+    // through the stored URL — it is a signed proxy link now.
+    // Points mode requires this evidence: without the original
+    // packaging photo the project cannot be tied to the scan, so
+    // verification is inconclusive before any cap claim or AI
+    // call (no attempt spent, no row, no points). Feedback-only
+    // checks may still run without it — they award nothing.
     const scanPhoto = await downloadScanPhoto((scan as { image_url?: string | null }).image_url ?? null);
+    if (!feedbackOnly && !scanPhoto) {
+      return NextResponse.json({
+        success: true,
+        verified: false,
+        approved: false,
+        confidence: null,
+        outcome: 'inconclusive',
+        inconclusive: true,
+        reasonCode: 'original_photo_missing',
+        failureReason: 'Inconclusive — the original scan photo could not be loaded, so the project could not be compared with your packaging.',
+        retryGuidance: 'No points yet, and this is not a failure. Reopen the scan so its photo loads, then verify again with a fresh code.',
+        feedback: 'The original scan photo could not be loaded, so no comparison was made.',
+        impactScore: 0,
+        originalPhotoMissing: true,
+      });
+    }
 
     // Resolve the project and packaging from server rows, for
     // both modes. The saved choice (diy_selected) and the ideas
@@ -681,6 +700,10 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
       physicalScene: verdict.physicalScene,
       physicalSceneConfidence: verdict.physicalSceneConfidence,
       verificationUnavailable,
+      // Defense in depth: the early return above already
+      // stops points mode without the original photo; the
+      // classifier refuses approval on its own too.
+      originalPhotoPresent: Boolean(scanPhoto),
     });
     const isApproved = classification.isApproved;
     // Stored/shown match confidence: the model's number only

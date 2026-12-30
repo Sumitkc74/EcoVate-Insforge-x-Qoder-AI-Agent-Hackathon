@@ -334,18 +334,26 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
             carbon_footprint: research.result?.carbon_footprint_kg ?? row.carbon_footprint,
           };
           if (effectiveSize !== 'unknown') update.packaging_size_band = effectiveSize;
+          // Critical fields are declared up front: if the
+          // database lacks the condition (or the size being
+          // changed), the helper refuses the drop-and-retry, so
+          // NO part of this update lands — previously derived
+          // fields saved and only then did the route 503,
+          // splitting stored condition from stored figures.
           const updateOutcome = await writeScanRowWithFallback(update, async (rowToWrite) => {
             const { data, error } = await serverDb
               .from('scans').update(rowToWrite).eq('id', row.id as string).eq('user_id', userId)
               .select('id');
             return { data, error };
+          }, {
+            criticalColumns: [
+              'material_condition',
+              ...(sizeChanged ? ['packaging_size_band'] : []),
+            ],
           });
           droppedUpdateFields = updateOutcome.droppedFields;
           warnDroppedScanFields(droppedUpdateFields);
-          const criticalDropped = droppedUpdateFields.filter(
-            (field) => field === 'material_condition'
-              || (field === 'packaging_size_band' && sizeChanged),
-          );
+          const criticalDropped = updateOutcome.criticalDroppedFields ?? [];
           if (updateOutcome.error || criticalDropped.length > 0) {
             // Never report a correction as saved when it was not:
             // History/points re-read the row, so serving the new

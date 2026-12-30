@@ -294,20 +294,25 @@ function ResultsContent() {
   // undecided, one targeted question with answer buttons. An
   // answer updates the canonical input in this browser and the
   // recommendation below recomputes from the same deterministic
-  // rules — no rescan, no AI, nothing sent to the server. A
-  // different scan starts from its own observations again.
-  // Answers are keyed by scan id: a different scan derives the
-  // empty state again, no reset effect needed.
+  // rules — no rescan, no AI. That update is TEMPORARY and
+  // labelled as such; "Save corrected details" sends the
+  // answers to /api/scan-clarification, which replays them
+  // over the stored input, persists the observations and
+  // recalculates the dependent figures. A different scan
+  // starts from its own observations again. Answers are keyed
+  // by scan id: a different scan derives the empty state
+  // again, no reset effect needed.
   const [clarificationState, setClarificationState] = useState<{
     scanId: string;
     input: CanonicalDisposalInput | null;
     answered: DisposalClarificationKind[];
+    answers: { kind: DisposalClarificationKind; optionId: string }[];
     note: string | null;
-  }>({ scanId: '', input: null, answered: [], note: null });
+  }>({ scanId: '', input: null, answered: [], answers: [], note: null });
   const clarificationForScan =
     clarificationState.scanId === scanId
       ? clarificationState
-      : { scanId, input: null, answered: [], note: null };
+      : { scanId, input: null, answered: [], answers: [], note: null };
   const clarifiedDisposalInput = clarificationForScan.input;
   const answeredClarifications = clarificationForScan.answered;
   const clarificationNote = clarificationForScan.note;
@@ -341,13 +346,64 @@ function ResultsContent() {
       scanId,
       input: applyDisposalClarificationAnswer(effectiveDisposalInput, clarification.kind, optionId),
       answered: [...kept, clarification.kind],
+      answers: [...clarificationForScan.answers, { kind: clarification.kind, optionId }],
       note: optionId === 'not_sure'
-        ? 'Kept the safer recommendation. No new scan or AI was used.'
-        : 'Updated from your answer. No new scan or AI was used.',
+        ? 'Kept the safer recommendation. This is temporary — not saved yet.'
+        : 'Updated from your answer. This is temporary — not saved yet.',
     });
   };
   const resetClarification = () => {
-    setClarificationState({ scanId, input: null, answered: [], note: null });
+    setClarificationState({ scanId, input: null, answered: [], answers: [], note: null });
+  };
+  const [clarificationSaving, setClarificationSaving] = useState(false);
+  const [clarificationSaveNote, setClarificationSaveNote] = useState<string | null>(null);
+  const saveClarification = async () => {
+    if (!scanId || scanId.startsWith('temp_') || clarificationForScan.answers.length === 0) return;
+    setClarificationSaving(true);
+    setClarificationSaveNote(null);
+    try {
+      const response = await authedFetch('/api/scan-clarification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scanId, answers: clarificationForScan.answers }),
+      });
+      const result = await readApiJson(response);
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Could not save your corrected details');
+      }
+      if (scanData) {
+        // Refresh every dependent figure from the saved
+        // response: disposal, materials, footprint, score and
+        // breakdown now price the corrected observations.
+        setScanData({
+          ...scanData,
+          detected_materials: result.materials ?? scanData.detected_materials,
+          material_condition: result.materialCondition ?? scanData.material_condition,
+          disposal: result.disposal ?? scanData.disposal,
+          disposal_input: result.disposalInput ?? scanData.disposal_input,
+          carbon_footprint_kg: result.carbonFootprintKg ?? scanData.carbon_footprint_kg,
+          recyclability_score: result.recyclabilityScore ?? scanData.recyclability_score,
+          estimated_weight_kg: result.estimatedWeightKg ?? scanData.estimated_weight_kg,
+          weight_estimate: result.weightEstimate ?? null,
+          material_breakdown: result.materialBreakdown ?? scanData.material_breakdown,
+          material_breakdown_basis: result.materialBreakdownBasis ?? scanData.material_breakdown_basis,
+          material_breakdown_estimated: result.materialBreakdownEstimated ?? scanData.material_breakdown_estimated,
+          material_breakdown_note: result.materialBreakdownNote ?? scanData.material_breakdown_note,
+          corrected_weight_kg: result.correctedWeightKg ?? null,
+          corrected_material_breakdown: result.correctedMaterialBreakdown ?? null,
+        });
+      }
+      resetClarification();
+      setClarificationSaveNote(
+        result.saveWarning
+          ? `Saved. ${result.saveWarning}`
+          : 'Saved. Reopening this scan keeps your corrected details and figures.',
+      );
+    } catch (e) {
+      setClarificationSaveNote((e as Error).message);
+    } finally {
+      setClarificationSaving(false);
+    }
   };
   // Material recycling potential: a material-based hypothetical
   // (published factor table, estimated weight/split) that does
@@ -1703,16 +1759,31 @@ function ResultsContent() {
                       </div>
                     )}
                     {clarificationNote && (
-                      <p className="text-sm text-gray-600" role="status">
-                        {clarificationNote}{' '}
-                        <button
-                          type="button"
-                          onClick={resetClarification}
-                          className="font-medium text-green-700 underline"
-                        >
-                          Undo my answers
-                        </button>
-                      </p>
+                      <div className="space-y-2">
+                        <p className="text-sm text-gray-600" role="status">
+                          {clarificationNote}{' '}
+                          <button
+                            type="button"
+                            onClick={resetClarification}
+                            className="font-medium text-green-700 underline"
+                          >
+                            Undo my answers
+                          </button>
+                        </p>
+                        {scanId && !scanId.startsWith('temp_') && clarificationForScan.answers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={saveClarification}
+                            disabled={clarificationSaving}
+                            className="bg-white border-2 border-gray-200 hover:border-green-400 text-gray-700 text-sm font-semibold py-2 px-3 rounded-xl transition-all duration-200 disabled:opacity-50"
+                          >
+                            {clarificationSaving ? 'Saving…' : 'Save corrected details'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {clarificationSaveNote && (
+                      <p className="text-sm text-gray-600" role="status">{clarificationSaveNote}</p>
                     )}
                     {effectiveDisposal.contamination && <p className="text-sm text-gray-600">Condition used: {effectiveDisposal.contamination.replace('_',' ')}.</p>}
                   </div>

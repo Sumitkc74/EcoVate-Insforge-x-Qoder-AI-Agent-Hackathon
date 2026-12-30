@@ -273,3 +273,15 @@ previous targeted opt-out queries.
 - Grants are checked for `anon` vs `service_role`; the
   `authenticated` role is revoked in the same statements and
   covered offline by `validate-db-config.mjs`.
+
+## 0020 / 0021 — run status (2026-12-29)
+
+Owner ran both migrations in **production and staging** on
+2026-12-29: 0020 (`scans.disposal_input`, canonical disposal
+input) and 0021 (users RLS: no self-update, restricted
+insert). Recorded from the owner's report; the live SELECT
+checks above remain the way to re-prove either project.
+`ECOVATE_SIGNING_SECRET` is separate from migrations: still
+to be set by the owner in Vercel (production + preview,
+different values); signing falls back to the service key
+until then, and setting it re-mints guest tokens once.

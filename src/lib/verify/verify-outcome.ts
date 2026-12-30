@@ -58,6 +58,15 @@ export interface VerifyVerdictInput {
   physicalScene: boolean;
   physicalSceneConfidence: number;
   verificationUnavailable?: boolean;
+  /**
+   * Whether the original scan photograph was retrieved for the
+   * match comparison. Points require it: without the original
+   * packaging evidence the project cannot be tied to the scan,
+   * so the outcome is inconclusive however strong the rest
+   * looks. Undefined = caller did not check (legacy tests);
+   * the points route always passes it explicitly.
+   */
+  originalPhotoPresent?: boolean;
 }
 
 export interface VerifyClassification {
@@ -111,6 +120,25 @@ export function classifyVerifyOutcome(verdict: VerifyVerdictInput): VerifyClassi
       reasonCode: 'verification_unavailable',
       failureReason: 'The check could not run this time.',
       retryGuidance: 'Your project is saved as pending. Retry later with a fresh code.',
+    };
+  }
+
+  // Original-evidence guard: points verification compares the
+  // finished project with the original scan photograph. When
+  // that photo cannot be retrieved the comparison never ran,
+  // so no verdict — however confident — can award points.
+  // Inconclusive, not failed: the project may be genuine, the
+  // evidence chain is what is missing. Feedback-only checks
+  // (no points) do not use this classifier.
+  if (verdict.originalPhotoPresent === false) {
+    return {
+      outcome: 'inconclusive',
+      isApproved: false,
+      actionType: 'diy_pending',
+      reasonCode: 'original_photo_missing',
+      failureReason: 'Inconclusive — the original scan photo could not be loaded, so the project could not be compared with your packaging.',
+      retryGuidance:
+        'No points yet, and this is not a failure. Reopen the scan so its photo loads, then verify again with a fresh code.',
     };
   }
 

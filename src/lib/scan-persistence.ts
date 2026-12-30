@@ -127,6 +127,12 @@ export interface PersistenceOutcome<T> {
   droppedFields: string[];
   /** True when the row saved without every field it should carry. */
   persistenceDegraded: boolean;
+  /**
+   * Critical columns the database lacks (write helper only).
+   * Non-empty means NO write landed: the caller must fail
+   * without any partial persistence to reconcile.
+   */
+  criticalDroppedFields?: string[];
 }
 
 /**
@@ -139,7 +145,18 @@ export interface PersistenceOutcome<T> {
 export async function writeScanRowWithFallback<T>(
   row: Record<string, unknown>,
   attempt: (row: Record<string, unknown>) => Promise<PersistenceAttemptResult<T>>,
+  options: { criticalColumns?: readonly string[] } = {},
 ): Promise<PersistenceOutcome<T>> {
+  // Critical columns are decided BEFORE any retry: when the
+  // database lacks one, the write must not land at all. The
+  // dedupe pathway used to drop-and-retry first and only then
+  // notice a critical field (condition/size) was missing, so
+  // derived fields saved while the API reported 503 — stored
+  // condition and stored figures split apart. A missing-column
+  // error means that attempt wrote nothing (PostgREST/Postgres
+  // reject the whole statement), so refusing the retry makes
+  // the failure atomic: no partial persistence.
+  const critical = new Set(options.criticalColumns ?? []);
   let current: Record<string, unknown> = { ...row };
   const droppedFields: string[] = [];
   for (;;) {
@@ -148,6 +165,7 @@ export async function writeScanRowWithFallback<T>(
       return {
         data, error: null, droppedFields,
         persistenceDegraded: droppedFields.length > 0,
+        criticalDroppedFields: [],
       };
     }
     const candidates = OPTIONAL_SCAN_COLUMNS.filter(
@@ -158,6 +176,15 @@ export async function writeScanRowWithFallback<T>(
       return {
         data: null, error, droppedFields,
         persistenceDegraded: droppedFields.length > 0,
+        criticalDroppedFields: [],
+      };
+    }
+    if (critical.has(missing)) {
+      return {
+        data: null, error,
+        droppedFields: [...droppedFields, missing],
+        persistenceDegraded: true,
+        criticalDroppedFields: [missing],
       };
     }
     droppedFields.push(missing);

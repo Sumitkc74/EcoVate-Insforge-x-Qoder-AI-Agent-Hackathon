@@ -24,7 +24,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { openAttemptLog, predictionRowHash } from './attempt-log.mjs';
+import { openAttemptLog, predictionRowHash, writeRunManifest } from './attempt-log.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -175,6 +175,9 @@ for (const provider of providers) {
         logAttempt(fixture, { outcome: 'provider_error', http_status: res.status,
           model: row.model, latency_ms: row.latency_ms, error_class: `http_${res.status}`,
           cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+          deployed_commit: json.deployed_commit ?? null,
+          prompt_version: json.prompt_version ?? null,
+          wall_ms: Date.now() - started,
           prediction_sha256: predictionRowHash(row) });
         console.error(`${provider} ${fixture.id}: HTTP ${res.status} (counted as provider failure)`);
         continue;
@@ -193,6 +196,10 @@ for (const provider of providers) {
         ...(json.item ? { item: json.item } : {}),
         ...(json.construction ? { construction: json.construction } : {}),
         ...(json.separability ? { separability: json.separability } : {}),
+        ...(json.rule_id ? { rule_id: json.rule_id } : {}),
+        ...(Array.isArray(json.uncertainties) ? { uncertainties: json.uncertainties } : {}),
+        ...(json.deployed_commit ? { deployed_commit: json.deployed_commit } : {}),
+        ...(json.claim_ms != null ? { claim_ms: json.claim_ms } : {}),
         provider: json.provider || provider,
         model: json.model || null,
         latency_ms: json.latency_ms ?? Date.now() - started,
@@ -201,6 +208,9 @@ for (const provider of providers) {
       logAttempt(fixture, { outcome: 'success', http_status: res.status,
         model: row.model, latency_ms: row.latency_ms,
         cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+        deployed_commit: json.deployed_commit ?? null,
+        prompt_version: json.prompt_version ?? null,
+        wall_ms: Date.now() - started,
         prediction_sha256: predictionRowHash(row) });
       console.log(`${provider} ${fixture.id}: ${json.material || 'unknown'} (${json.latency_ms}ms, cap ${json.daily_cap?.used ?? '?'}/${json.daily_cap?.limit ?? 40})`);
     } catch (err) {
@@ -219,6 +229,17 @@ for (const provider of providers) {
   attemptLog.close();
   const out = join(outDir, `predictions-${provider}.jsonl`);
   writeFileSync(out, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''));
+  const manifest = writeRunManifest({
+    manifestPath: `${out}.manifest.json`,
+    predictionsPath: out,
+    attemptLogPath: join(outDir, `predictions-${provider}.jsonl.attempts.jsonl`),
+    fixturesPath,
+    provider,
+    deployedCommit: rows.find((r) => r.deployed_commit)?.deployed_commit ?? null,
+    promptVersions: rows.map((r) => r.prompt_version),
+  });
+  console.log(JSON.stringify({ manifest: `${out}.manifest.json`,
+    head_hash: manifest.attempt_log.head_hash }));
   console.log(`${provider}: wrote ${rows.length} predictions to ${out}`);
   if (rows.length) {
     const scored = spawnSync(

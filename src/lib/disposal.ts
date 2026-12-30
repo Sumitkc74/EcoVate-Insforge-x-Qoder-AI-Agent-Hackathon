@@ -93,7 +93,7 @@ export type DisposalUncertainty =
   | 'material_unknown' | 'condition_unknown' | 'condition_contradictory'
   | 'description_contradictory' | 'material_item_mismatch'
   | 'ambiguous_item_name' | 'size_unknown' | 'preparation_unknown'
-  | 'jurisdiction_unknown' | 'specialist_unconfirmed';
+  | 'jurisdiction_unknown' | 'specialist_unconfirmed' | 'form_unknown';
 
 export interface DisposalContext {
   /** Item description, e.g. product name or "plastic bag". */
@@ -151,7 +151,7 @@ export function assessCanonicalDisposal(input: CanonicalDisposalInput, place?: s
  * the next undecided question (if any) follows.
  */
 export type DisposalClarificationKind =
-  | 'material' | 'condition' | 'size' | 'preparation' | 'separability';
+  | 'material' | 'condition' | 'size' | 'preparation' | 'separability' | 'form';
 
 export interface DisposalClarificationOption {
   id: string;
@@ -219,6 +219,25 @@ export function disposalClarification(
       options: [
         { id: 'empty_dry', label: 'Yes, empty and dry' },
         { id: 'not_empty', label: 'No, something is still inside' },
+        NOT_SURE,
+      ],
+    };
+  }
+  // Paper form: clean paper with no recognised form abstains
+  // (unsupported-clean-form) because tissue/receipt/coated
+  // paper must not recycle on material alone — in the fresh
+  // reserve that was 22/25 paper rows, all clean, item form
+  // missing. The user can supply the form directly; only the
+  // sourced loose-paper forms resolve to recycling.
+  if (!asked('form') && a.uncertainties.includes('form_unknown')
+    && /paper|cardboard/.test((a.physical_material || '').toLowerCase())) {
+    return {
+      kind: 'form',
+      question: 'What form is the paper?',
+      options: [
+        { id: 'loose_paper', label: 'Newspaper, magazine, mail or office paper' },
+        { id: 'tissue_paper', label: 'Tissue, towel, napkin or receipt' },
+        { id: 'coated_paper', label: 'Shiny or coated paper' },
         NOT_SURE,
       ],
     };
@@ -347,6 +366,21 @@ export function applyDisposalClarificationAnswer(
           'not empty, residue left',
         );
         if (next.contamination !== 'mixed_materials') next.contamination = 'contaminated';
+      }
+      return next;
+    }
+    case 'form': {
+      const forms: Record<string, string> = {
+        loose_paper: 'office paper',
+        tissue_paper: 'paper towel',
+        coated_paper: 'coated paper',
+      };
+      if (forms[optionId]) {
+        next.item = appendItemPhrase(
+          stripItemPhrases(next.item,
+            /\buser confirmed form: [^,]+/gi),
+          `user confirmed form: ${forms[optionId]}`,
+        );
       }
       return next;
     }
@@ -1110,7 +1144,7 @@ export const DISPOSAL_RULES: DisposalRule[] = [
   rule('paper-forms',
     'Clean dry newspaper/magazines/mail/office paper; King County excerpt does not confirm paper forms.',
     (c) => {
-      const paperForm = c.has(/\bnewspapers?\b|\bmagazines?\b|\boffice paper\b|\bcolored paper\b|\bcatalogues?\b|\bcatalogs?\b|\bmail\b|\bphone books?\b|\bnewsprint\b|\bpaperboard\b/);
+      const paperForm = c.has(/\bnewspapers?\b|\bmagazines?\b|\boffice paper\b|\bcolored paper\b|\bcatalogues?\b|\bcatalogs?\b|\bmail\b|\bphone books?\b|\bnewsprint\b|\bpaperboard\b|\badvertising supplements?\b/);
       if (!paperForm || !c.matHas(/paper|cardboard/)) return null;
       if (c.jurisdiction === 'king-county') {
         return c.check(null, 'Paper forms are not confirmed in the King County guide excerpt used here — check your hauler.');
@@ -1123,7 +1157,8 @@ export const DISPOSAL_RULES: DisposalRule[] = [
   rule('unsupported-clean-form',
     'Clean but unsupported/uncertain item form: fail safe.',
     (c) => c.check(null,
-      `Clean ${c.physical} alone does not confirm curbside acceptance — the item form matters.`)),
+      `Clean ${c.physical} alone does not confirm curbside acceptance — the item form matters.`,
+      { uncertainties: ['form_unknown'] })),
 ];
 
 export function assessDisposal(

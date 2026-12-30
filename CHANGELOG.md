@@ -5,6 +5,29 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-30 review-19 batch (local, unpushed): critical
+  scan-persistence columns are declared up front and fail
+  atomically (no partial dedupe update reported as 503);
+  disposal clarification answers can be saved explicitly
+  (temporary in-browser update labelled as such;
+  /api/scan-clarification replays answers server-side,
+  persists observations, recalculates dependent figures);
+  points verification requires the original scan photo
+  (missing = inconclusive, no attempt spent; feedback-only
+  unchanged); paper-form clarification for clean paper with
+  no recognised form (reserve paper abstentions were form
+  evidence missing, not condition); attempt log gains an
+  exclusive lock, per-attempt deployed_commit/prompt_version,
+  wall_ms/image_bytes, and a committed run manifest anchor
+  (verify-attempt-log --manifest); benchmark route returns
+  deployed_commit + claim_ms; Groq bounded legs 219 ->
+  223/300 non-error, attempt log 4/8 first-attempt success,
+  exact 0.830 partial — availability finding stands, resume
+  only in bounded legs. Migrations 0020 and 0021 ran in
+  production and staging (owner, 2026-12-29).
+  ECOVATE_SIGNING_SECRET still owner-set in Vercel (fallback
+  to service key until then).
+
 - 2026-12-29 fix-first review batch (local, unpushed): orphan
   storage cleanup moved out of guest creation into the
   maintenance job only (the in-app sweep read unpaged, so past
@@ -13,7 +36,8 @@ Dates are when the change landed on `main`.
   actions take project title/packaging from server rows, never
   the form; image ownership fallback matches percent-encoded
   stored keys; migration 0021 removes users self-update RLS
-  and restricts insert (owner SQL run pending, prod+staging);
+  and restricts insert (owner ran it prod+staging
+  2026-12-29);
   dedicated ECOVATE_SIGNING_SECRET with service-key fallback
   until set, guest tokens now expire (7 days, sliding refresh,
   legacy tokens accepted and upgraded); fake dedupe test

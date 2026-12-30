@@ -152,8 +152,8 @@ backfilled by inference. The Gemini disposal-prompt re-run
 (exact 0.887, 266/300) has a sidecar
 (`eval/predictions-gemini-disposal-20261226.run.json`, deployed
 commit null — not verifiable at run time). No sidecar yet for
-the Groq 300: still in progress on 2026-12-29 (220 recorded /
-219 non-error, exact 0.831 partial); its sidecar is written
+the Groq 300: still in progress on 2026-12-29 (224 recorded /
+223 non-error, exact 0.831 partial); its sidecar is written
 when it finishes, with deployed commit and prompt version
 recorded then. Benchmark cap is still raised to
 1000/day for those runs; restore the default 40/day only
@@ -195,3 +195,29 @@ additionally requires a non-null deployed commit and a
 prompt version matching the shipped prompt. Partial scores
 report completed and all-expected accuracy; disposal rows
 are schema-validated (route enum, recyclable boolean/null).
+
+## Attempt log and run manifest (2026-12-29/30)
+
+Prediction files are resumable working files; the immutable
+provider attempt log (`<out>.attempts.jsonl`, hash-chained,
+`scripts/attempt-log.mjs`) records every attempt including
+503 retries, cap/auth stops and latency. Opening a log takes
+an exclusive lockfile so concurrent runners cannot interleave
+and corrupt the chain (stale locks from crashed runners may
+be taken over after 30 minutes). Each attempt carries
+`deployed_commit` and `prompt_version` as returned by the
+benchmark route, plus provider `latency_ms`, runner
+`wall_ms` and `image_bytes`, so attempts are never pooled
+across versions unattributed and latency can be split
+(provider vs claim/network). At exit runners write
+`<out>.manifest.json` linking predictions/fixtures hashes,
+the attempt log's `head_hash` + count (the external
+truncation anchor — commit the manifest), and any result
+artifact. Verify with
+`node scripts/verify-attempt-log.mjs <out>.attempts.jsonl --manifest <out>.manifest.json`.
+Latency note: the reserve p95 7.36s is one Gemini call's
+provider tail at n=150 (p50 1.43s), not payload or pacing;
+the 6s figure is a proposed held-out-300 gate, not a
+reserve gate. No timeout cut or downscale was applied —
+both would distort the measurement; instrumentation above
+is the prerequisite for any latency claim.

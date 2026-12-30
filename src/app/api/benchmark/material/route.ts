@@ -218,7 +218,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const claimStarted = Date.now();
   const used = await claimBenchmarkCall(requested);
+  const claimMs = Date.now() - claimStarted;
   if (used === null) {
     return NextResponse.json(
       { error: `Benchmark daily cap reached (${BENCHMARK_DAILY_CAP}/day). Try again tomorrow.` },
@@ -238,10 +240,17 @@ export async function POST(request: NextRequest) {
     if (guess) provider = 'groq';
   }
   const latencyMs = Date.now() - started;
+  // Per-attempt provenance: the exact deployed commit that
+  // served this call, so attempt logs never pool prompt/commit
+  // versions unattributed. Null locally, never invented.
+  const commitSha = process.env.VERCEL_GIT_COMMIT_SHA || '';
+  const deployedCommit = /^[0-9a-f]{40}$/i.test(commitSha)
+    ? commitSha.toLowerCase() : null;
   if (!guess || !provider) {
     recordAiMetric('benchmark', 'error', { latencyMs, provider: requested, unavailable: true, cacheHit: false });
     return NextResponse.json(
-      { error: 'Benchmark provider unavailable', provider: requested, latency_ms: latencyMs },
+      { error: 'Benchmark provider unavailable', provider: requested, latency_ms: latencyMs,
+        claim_ms: claimMs, prompt_version: MATERIAL_PROMPT_VERSION, deployed_commit: deployedCommit },
       { status: 503 },
     );
   }
@@ -273,6 +282,8 @@ export async function POST(request: NextRequest) {
       })),
       uncertain: obs.uncertain,
       latency_ms: latencyMs,
+      claim_ms: claimMs,
+      deployed_commit: deployedCommit,
       daily_cap: { limit: BENCHMARK_DAILY_CAP, used: used > 0 ? used : null },
     },
     { headers: { 'Cache-Control': 'no-store' } },

@@ -47,7 +47,7 @@ import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openAttemptLog, predictionRowHash } from './attempt-log.mjs';
+import { openAttemptLog, predictionRowHash, writeRunManifest } from './attempt-log.mjs';
 
 export const GROQ_300_DEFAULT_OUT = 'eval/predictions-groq-300.jsonl';
 
@@ -273,6 +273,9 @@ async function main() {
         logAttempt(fixture, { outcome: 'provider_error', http_status: res.status,
           model: row.model, latency_ms: row.latency_ms, error_class: `http_${res.status}`,
           cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+          deployed_commit: json.deployed_commit ?? null,
+          prompt_version: json.prompt_version ?? null,
+          wall_ms: Date.now() - started,
           prediction_sha256: predictionRowHash(row) });
         console.error(`groq ${fixture.id}: HTTP ${res.status} (recorded as error, retried on resume)`);
         continue;
@@ -296,11 +299,18 @@ async function main() {
         ...(json.item ? { item: json.item } : {}),
         ...(json.construction ? { construction: json.construction } : {}),
         ...(json.separability ? { separability: json.separability } : {}),
+        ...(json.rule_id ? { rule_id: json.rule_id } : {}),
+        ...(Array.isArray(json.uncertainties) ? { uncertainties: json.uncertainties } : {}),
+        ...(json.deployed_commit ? { deployed_commit: json.deployed_commit } : {}),
+        ...(json.claim_ms != null ? { claim_ms: json.claim_ms } : {}),
       };
       appendRow(row);
       logAttempt(fixture, { outcome: 'success', http_status: res.status,
         model: row.model, latency_ms: row.latency_ms,
         cap_used: json.daily_cap?.used ?? null, cap_limit: json.daily_cap?.limit ?? null,
+        deployed_commit: json.deployed_commit ?? null,
+        prompt_version: json.prompt_version ?? null,
+        wall_ms: Date.now() - started,
         prediction_sha256: predictionRowHash(row) });
       console.log(`groq ${fixture.id}: ${json.material || 'unknown'} (${json.latency_ms}ms, cap ${json.daily_cap?.used ?? '?'}/${json.daily_cap?.limit ?? 40}, recorded ${kept.length + callsMade}/${fixtures.length})`);
     }
@@ -310,6 +320,18 @@ async function main() {
     // head_hash in eval/RESULTS.md with the run.
     console.log(JSON.stringify(attemptLog.summary()));
     attemptLog.close();
+    // Run manifest: links predictions + attempt-log head_hash
+    // anchor + fixtures, so tail truncation is detectable
+    // against a committed file.
+    const manifest = writeRunManifest({
+      manifestPath: `${opts.out}.manifest.json`,
+      predictionsPath: opts.out,
+      attemptLogPath: opts.attemptLog || `${opts.out}.attempts.jsonl`,
+      fixturesPath: opts.fixturesPath,
+      provider: 'groq',
+    });
+    console.log(JSON.stringify({ manifest: `${opts.out}.manifest.json`,
+      head_hash: manifest.attempt_log.head_hash }));
   }
 
   const recordedNow = partitionExisting(loadJsonl(opts.out)).kept.length;

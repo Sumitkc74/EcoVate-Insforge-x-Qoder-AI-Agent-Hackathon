@@ -1,0 +1,24 @@
+{
+  "schema": "ecovate-benchmark-run-manifest/v1",
+  "generated_at": "2026-12-30T08:57:25.053Z",
+  "provider": "groq",
+  "deployed_commit": null,
+  "prompt_versions": [],
+  "predictions": {
+    "path": "eval/predictions-groq-300.jsonl",
+    "sha256": "87424f5c0a41d68b87e9efb8efea72f83891e3fcbf6fce8576ccc70d6d2b7e91"
+  },
+  "fixtures": {
+    "path": "eval/fixtures-trashnet.jsonl",
+    "sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c"
+  },
+  "attempt_log": {
+    "path": "eval/predictions-groq-300.jsonl.attempts.jsonl",
+    "sha256": "5f032dabb839c5949bdbe1d106406100186e2bbf8721414ac8b3da837cd2581a",
+    "attempts": 8,
+    "head_hash": "d30a897985141ba43481966e423603dbe530a4513acb46032e1a3fb15fa55d2f",
+    "chain_ok": true
+  },
+  "result": null,
+  "run": null
+}

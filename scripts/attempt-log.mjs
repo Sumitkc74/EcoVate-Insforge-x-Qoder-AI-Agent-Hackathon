@@ -30,6 +30,17 @@
 //   (null when no row was written) are enough to audit spend
 //   and failures without leaking anything.
 //
+// Run isolation (review 2026-12-30): opening a log takes an
+// exclusive lockfile (<path>.lock, O_EXCL) so two benchmark
+// processes cannot interleave appends and corrupt the chain;
+// a lock older than the stale window (crashed runner) may be
+// taken over. Each entry carries deployed_commit +
+// prompt_version when the route reports them, so attempts are
+// never pooled across versions unattributed. Runners write a
+// run manifest (<out>.manifest.json) at exit linking the
+// predictions file hash, this log's head_hash (the external
+// truncation anchor), fixtures hash and result artifact.
+//
 // Canonical JSON: recursively key-sorted, no whitespace, UTF-8.
 // The Python connector runner (custom.ecovate benchmark.py)
 // implements the identical canonicalisation and chain, so logs
@@ -38,7 +49,8 @@
 // Python serialise them identically.
 import {
   appendFileSync, closeSync, existsSync, fsyncSync,
-  mkdirSync, openSync, readFileSync,
+  mkdirSync, openSync, readFileSync, renameSync, statSync,
+  unlinkSync, writeFileSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
@@ -100,8 +112,66 @@ export function verifyAttemptEntries(entries) {
   };
 }
 
-export function verifyAttemptLog(path) {
-  return verifyAttemptEntries(readAttemptLog(path));
+export function verifyAttemptLog(path, { anchorHeadHash = null, anchorAttempts = null } = {}) {
+  const result = verifyAttemptEntries(readAttemptLog(path));
+  if (anchorHeadHash !== null && result.head_hash !== anchorHeadHash) {
+    result.ok = false;
+    result.problems.push(
+      `head_hash ${result.head_hash} != anchor ${anchorHeadHash} (tail truncated or extended since the anchor was recorded)`);
+  }
+  if (anchorAttempts !== null && result.attempts !== anchorAttempts) {
+    result.ok = false;
+    result.problems.push(
+      `attempts ${result.attempts} != anchor ${anchorAttempts}`);
+  }
+  return result;
+}
+
+export const fileSha256 = (path) =>
+  existsSync(path)
+    ? createHash("sha256").update(readFileSync(path)).digest("hex")
+    : null;
+
+/**
+ * Write the run manifest linking every artifact of a benchmark
+ * run: predictions file, attempt log (with head_hash anchor),
+ * fixtures, and the scored result artifact when given. Written
+ * atomically (tmp + rename) and safe to commit — hashes and
+ * counts only, no rows. Overwritten on each resume so the
+ * anchor always describes the latest state.
+ */
+export function writeRunManifest({
+  manifestPath, predictionsPath, attemptLogPath, fixturesPath = null,
+  resultPath = null, provider = null, deployedCommit = null,
+  promptVersions = [], summary = null,
+}) {
+  const attempts = attemptLogPath ? verifyAttemptLog(attemptLogPath) : null;
+  const manifest = {
+    schema: "ecovate-benchmark-run-manifest/v1",
+    generated_at: new Date().toISOString(),
+    provider,
+    deployed_commit: deployedCommit,
+    prompt_versions: [...new Set(promptVersions.filter(Boolean))],
+    predictions: predictionsPath
+      ? { path: predictionsPath, sha256: fileSha256(predictionsPath) } : null,
+    fixtures: fixturesPath
+      ? { path: fixturesPath, sha256: fileSha256(fixturesPath) } : null,
+    attempt_log: attemptLogPath ? {
+      path: attemptLogPath,
+      sha256: fileSha256(attemptLogPath),
+      attempts: attempts?.attempts ?? null,
+      head_hash: attempts?.head_hash ?? null,
+      chain_ok: attempts?.ok ?? null,
+    } : null,
+    result: resultPath
+      ? { path: resultPath, sha256: fileSha256(resultPath) } : null,
+    run: summary,
+  };
+  mkdirSync(dirname(manifestPath) || ".", { recursive: true });
+  const tmp = `${manifestPath}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(manifest, null, 2)}\n`);
+  renameSync(tmp, manifestPath);
+  return manifest;
 }
 
 /**
@@ -117,14 +187,48 @@ export function verifyAttemptLog(path) {
  * cap_used / cap_limit (int or null), error_class (short
  * sanitised string or null), prediction_sha256 (or null).
  */
-export function openAttemptLog(path, { runId = randomUUID() } = {}) {
-  const existing = readAttemptLog(path);
+export function openAttemptLog(path, { runId = randomUUID(), lock = true, staleLockMs = 30 * 60 * 1000 } = {}) {
+  mkdirSync(dirname(path) || ".", { recursive: true });
+  // Exclusive lock: a second runner on the same log would
+  // interleave seq/prev_hash and corrupt the chain. A lock
+  // older than staleLockMs is from a crashed runner and may
+  // be taken over; a fresh lock refuses with the holder info.
+  const lockPath = `${path}.lock`;
+  let lockHeld = false;
+  if (lock) {
+    for (let attempt = 0; attempt < 2 && !lockHeld; attempt += 1) {
+      try {
+        const lockFd = openSync(lockPath, "wx");
+        writeFileSync(lockFd, JSON.stringify(
+          { pid: process.pid, run_id: runId, ts: new Date().toISOString() }));
+        closeSync(lockFd);
+        lockHeld = true;
+      } catch (err) {
+        if (err.code !== "EEXIST") throw err;
+        const ageMs = Date.now() - statSync(lockPath).mtimeMs;
+        if (ageMs <= staleLockMs) {
+          let holder = "";
+          try { holder = readFileSync(lockPath, "utf8").slice(0, 200); } catch { /* raced */ }
+          throw new Error(
+            `attempt log ${path} is locked by another benchmark process (${holder}); refusing to append concurrently`);
+        }
+        unlinkSync(lockPath); // stale: crashed runner, take over
+      }
+    }
+  }
+  const releaseLock = () => {
+    if (lockHeld) { try { unlinkSync(lockPath); } catch { /* already gone */ } lockHeld = false; }
+  };
+  let existing;
+  try {
+    existing = readAttemptLog(path);
+  } catch (err) { releaseLock(); throw err; }
   const check = verifyAttemptEntries(existing);
   if (!check.ok) {
+    releaseLock();
     throw new Error(
       `attempt log ${path} fails verification, refusing to append: ${check.problems.join("; ")}`);
   }
-  mkdirSync(dirname(path) || ".", { recursive: true });
   const fd = openSync(path, "a");
   let seq = existing.length;
   let prev = check.head_hash;
@@ -158,6 +262,10 @@ export function openAttemptLog(path, { runId = randomUUID() } = {}) {
         error_class: fields.error_class
           ? String(fields.error_class).slice(0, 120) : null,
         prediction_sha256: fields.prediction_sha256 ?? null,
+        deployed_commit: fields.deployed_commit ?? null,
+        prompt_version: fields.prompt_version ?? null,
+        image_bytes: fields.image_bytes ?? null,
+        wall_ms: fields.wall_ms == null ? null : Math.round(fields.wall_ms),
         prev_hash: prev,
       };
       entry.entry_hash = entryHash(entry);
@@ -174,7 +282,7 @@ export function openAttemptLog(path, { runId = randomUUID() } = {}) {
       return { attempt_log: path, attempts: seq, head_hash: prev, run_id: runId };
     },
     close() {
-      if (!closed) { closeSync(fd); closed = true; }
+      if (!closed) { closeSync(fd); closed = true; releaseLock(); }
     },
   };
 }
