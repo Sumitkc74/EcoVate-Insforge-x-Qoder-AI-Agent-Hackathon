@@ -5,6 +5,15 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-29 Groq 300 resume, evening leg (docs record,
+  local, unpushed): 215 → 218/300 non-error (218 recorded,
+  0 error rows in file, 82 remain), exact 0.830 partial
+  (181/218), valid-only 0.874, macro F1 0.852 —
+  availability-confounded, not quotable as Groq accuracy.
+  Paced 10s, repeated 503s despite 45–60s backoff;
+  benchmark cap 122/1000 at last success, not the blocker.
+  See `eval/RESULTS.md`.
+
 - 2026-12-29 Groq 300 resume, later leg (docs record,
   local, unpushed): 185 → 215/300 non-error (224 recorded,
   9 error rows, 85 remain), exact 0.799 partial (179/224),
@@ -39,7 +48,7 @@ Dates are when the change landed on `main`.
   release-gate wording (2026-12-28), no longer merely
   proposed — and unmet, with no independent dataset.
   Still partial/blocked, named: independent disposal
-  dataset (none), Groq 215/300 non-error, real verify
+  dataset (none), Groq 218/300 non-error, real verify
   photos (0 labelled rows), fresh untouched dataset
   (none), staging photo-file restore/open (unproven),
   multi-account auth (owner only proven), snapshot
@@ -265,8 +274,8 @@ Prepared 2026-12-24. `package.json` stays `0.2.0` and no
 TrashNet Gemini run is done and corrected (exact 0.777, macro
 F1 0.737, trash recall 0.00), the fixed prompt measured
 held-out at exact 0.913 and Garbage v2 indoor at 0.767, Groq
-300 is still in progress (215/300 non-error, 224 recorded,
-exact 0.799 partial, no completed run
+300 is still in progress (218/300 non-error, 218 recorded,
+exact 0.830 partial, no completed run
 or quotable comparison), independent disposal accuracy is a
 mandatory gate with adopted thresholds and no independent
 dataset (unmet), and verification thresholds are still

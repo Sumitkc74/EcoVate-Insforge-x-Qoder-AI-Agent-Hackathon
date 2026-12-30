@@ -41,7 +41,7 @@ for every run — never blended into one number:
 | Gemini `physical-observation-v1` paired sample | 2026-12-28 | `gemini-3.5-flash-lite` | 96 (same ids as disposal-guidance sample) | 0.844 (81/96) | 0.880 (81/92) | 0.867 | 92/96 | 0 |
 | Gemini Garbage Dataset v2 indoor-filtered 240 (external, not household) | 2026-12-26 | `gemini-3.5-flash-lite` | 240 | 0.767 (184/240) | 0.786 (184/234) | 0.777 | 234/240 (0.975) | 0 |
 | Gemini RealWaste residential-waste 60 (external online, not household) | 2026-12-27 | `gemini-3.5-flash-lite` | 60 | 0.833 (50/60) | 0.877 (50/57) | 0.856 | 57/60 (0.950) | 3 |
-| Groq 300 (**partial, do not quote as final**) | 2026-12-29 | `qwen/qwen3.8-27b` | 224 of 300 recorded (215 non-error rows incl. missing-material/uncertain) | 0.799 (179/224) | 0.877 (179/204) | 0.836 | 204/224 | 9 |
+| Groq 300 (**partial, do not quote as final**) | 2026-12-29 | `qwen/qwen3.8-27b` | 218 of 300 recorded (all non-error, incl. missing-material/uncertain) | 0.830 (181/218) | 0.874 (181/207) | 0.852 | 207/218 | 0 in file (503s retried) |
 | Disposal routes, oracle-material (rule-derived gold, not photos) | 2026-12-27 | `assessDisposal` logic | 117 cases | route exact 0.581 (68/117) before → 1.000 (117/117) after jurisdiction-aware routing (consistency check) | recyclable exact 0.632 → 1.000 | — | false-recyclable 37 → 0 | — |
 | Gemini smoke 20 (superseded) | 2026-12-24 | `gemini-3.5-flash-lite` | 20 | 0.850 (17/20) | 0.895 (17/19) | 0.800 | 19/20 (0.950) | 0 |
 | Groq smoke 20 (reliability only) | 2026-12-24 | `qwen/qwen3.8-27b` | 20 | 0.150 (3/20) | 3/3, too small to quote | 0.217 | 3/20 (0.150) | 17 |
@@ -439,77 +439,55 @@ wording/schema restored verbatim as
 
 **Not a completed run. Do not quote these as Groq accuracy
 or as a provider comparison.** Cumulative recorded:
-224 rows in `eval/predictions-groq-300.jsonl`
-(gitignored, resumable; 9 error rows preserved and
-retried on resume — the runner drops retried error rows),
-215 non-error, against seed-42 fixtures
-in stratified order — roughly class-balanced, but the first
-part of the order, not a random sample of the 300.
-76 fixtures were never attempted; 85 non-error rows
-remain to finish (76 untouched + 9 error retries).
-Legs 2026-12-28: 135 → 177 → 182 non-error
-(benchmark cap 175/1000 at last success, not the blocker;
-paced 10s via the connector surrogate token, stopped
-after 5 consecutive Groq 503s despite 60–180s backoff).
-
-Legs 2026-12-29: 182 → 185 non-error (15 calls, stopped
-after 6 consecutive 503s at 15s pace; cap 171/1000), then
-185 → 215 non-error (224 recorded, 9 error rows, 85
-remain; 51 calls incl. a 1-call smoke, paced 10s with a
-brief 20s-pace trial that was no better, 60–180s backoff,
-stopped after 5 consecutive 503s; cap 145/1000 at last
-success, not the blocker). Partial exact
-**0.799** [recorded rows matching label, failures count
-against] (179/224), valid-only **0.877** [usable concrete
-predictions correct] (179/204), macro F1 **0.836**
+218 rows in `eval/predictions-groq-300.jsonl`
+(gitignored, resumable; error rows are dropped and retried
+on resume, so the file currently holds 0 error rows),
+218 non-error, against seed-42 fixtures in stratified
+order — roughly class-balanced, but the first part of the
+order, not a random sample of the 300. 82 non-error rows
+remain to finish.
+Legs 2026-12-28: 135 → 177 → 182 non-error.
+Legs 2026-12-29: 182 → 185 → 215 → 218 non-error
+(evening leg paced 10s via the connector surrogate token,
+repeated 503s despite 45–60s backoff; benchmark cap
+122/1000 at last success, not the blocker). Partial exact
+**0.830** [non-error recorded rows matching label]
+(181/218), valid-only **0.874** [usable concrete
+predictions correct] (181/207), macro F1 **0.852**
 [per-class precision/recall balance averaged equally].
-Tables below are the 2026-12-29 snapshot.
 
-### Accuracy (partial, n=224 recorded, reconciled 2026-12-29)
+### Accuracy (partial, n=218 recorded, reconciled 2026-12-29)
 
-- Exact **0.799** [share of recorded rows matching the
-  label, failures count against] (179/224, Wilson 95% CI
-  0.742–0.846); valid-only **0.877** [accuracy among usable
-  concrete predictions] (179/204, CI 0.825–0.916);
-  macro F1 **0.836** [average per-class precision/recall
-  balance]; 25 incorrect, 10 missing-material, 1 uncertain,
-  9 provider failures (all HTTP 503, preserved).
-  Availability-
-  confounded: not Groq accuracy, no provider comparison
-  until the same 300 complete.
+- Exact **0.830** [share of non-error recorded rows
+  matching the label] (181/218, Wilson 95% CI
+  0.775–0.874); valid-only **0.874** [accuracy among usable
+  concrete predictions] (181/207, CI 0.822–0.913);
+  macro F1 **0.852** [average per-class precision/recall
+  balance]; 26 incorrect, 10 missing-material, 1 uncertain,
+  0 provider failures in file (503s were retried/dropped).
+  Availability-confounded: not Groq accuracy, no provider
+  comparison until the same 300 complete.
 - Per class (support = recorded rows in that class):
 
   | Class | Support | Precision | Recall | F1 | Predicted |
   | --- | ---: | ---: | ---: | ---: | ---: |
   | cardboard | 37 | 0.919 | 0.919 | 0.919 | 37 |
-  | glass | 38 | 0.900 | 0.947 | 0.923 | 40 |
-  | metal | 37 | 1.000 | 0.784 | 0.879 | 29 |
-  | paper | 38 | 0.871 | 0.711 | 0.783 | 31 |
-  | plastic | 37 | 0.964 | 0.730 | 0.831 | 28 |
-  | trash | 37 | 0.667 | 0.703 | 0.684 | 39 |
-
-- Confusion (rows = gold, columns = predicted):
-
-  | Gold \ Pred | cardboard | glass | metal | paper | plastic | trash | missing/uncertain | failure |
-  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-  | cardboard | 34 | 0 | 0 | 0 | 0 | 3 | 0 | 0 |
-  | glass | 0 | 36 | 0 | 0 | 0 | 0 | 0 | 2 |
-  | metal | 0 | 1 | 29 | 0 | 0 | 3 | 2 | 2 |
-  | paper | 2 | 0 | 0 | 27 | 0 | 5 | 2 | 2 |
-  | plastic | 0 | 3 | 0 | 0 | 27 | 2 | 3 | 2 |
-  | trash | 1 | 0 | 0 | 4 | 1 | 26 | 4 | 1 |
+  | glass | 37 | 0.902 | 1.000 | 0.949 | 41 |
+  | metal | 36 | 1.000 | 0.806 | 0.892 | 29 |
+  | paper | 36 | 0.871 | 0.750 | 0.806 | 31 |
+  | plastic | 36 | 0.966 | 0.778 | 0.862 | 29 |
+  | trash | 36 | 0.650 | 0.722 | 0.684 | 40 |
 
 ### Availability and latency (partial, reconciled 2026-12-29)
 
-- **204 valid** (179 correct, 25 incorrect), **10
-  missing-material**, **1 uncertain**, **9 provider
-  failures** (HTTP 503, preserved) of 224 recorded. Many more 503s were retried
-  across resumes (21 of 51 calls in the last leg). Honest
-  statement: Groq could not complete 300 calls across
-  2026-12-25–29; cause (quota vs capacity) unconfirmed.
-  Resume: `PACE=10 python3 ~/workspace/run-groq100.py 300`.
-- Latency valid-only (n=204): avg 842 ms, p50 779 ms,
-  p95 1314 ms. Not comparable to Gemini until complete.
+- **207 valid** (181 correct, 26 incorrect), **10
+  missing-material**, **1 uncertain**, **0 provider
+  failures in file** of 218 recorded; many 503s were
+  retried across resumes. Honest statement: Groq could
+  not complete 300 calls across 2026-12-25–29; cause
+  (quota vs capacity) unconfirmed.
+- Latency valid-only (n=207): avg 845 ms, p50 779 ms,
+  p95 1323 ms. Not comparable to Gemini until complete.
 
 ## Disposal routes — rule-derived gold, oracle-material, 2026-12-27
 

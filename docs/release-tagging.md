@@ -51,8 +51,8 @@ Do not bump `package.json` to `1.0.0` or tag `v1.0.0` yet.
 Blockers (full checklist in `docs/release-notes-v1.0.0.md`,
 updated 2026-12-28): the Gemini 300s are done (held-out exact
 0.913; disposal-prompt re-run 0.887; Garbage v2 indoor 0.767),
-but Groq is still partial (224 recorded / 215 non-error,
-exact 0.799 partial — no completed run or provider
+but Groq is still partial (218 recorded / 218 non-error,
+exact 0.830 partial — no completed run or provider
 comparison), the benchmark cap is still raised to 1000,
 verify thresholds have no real labelled photos (synthetic
 scaffold only), and live staging isolation / scratch-restore
