@@ -27,8 +27,7 @@ const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
 // Browser client (cookie-based session, so API routes can read it).
-// Safe to construct on the server too; it only touches cookies when
-// an auth call actually runs.
+// It only touches cookies when an auth call actually runs.
 //
 // detectSessionInUrl is OFF on purpose: the /auth/callback page
 // exchanges the ?code= itself. With auto-detection on (the default),
@@ -37,13 +36,31 @@ const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 // found in storage" — while the session it just saved sits unused.
 // That double exchange is what broke the first Google sign-in after
 // the Supabase move (Nov 25, 2026).
-export const supabase: SupabaseClient = createBrowserClient(
-  SUPABASE_URL,
-  SUPABASE_ANON_KEY,
-  {
-    auth: { detectSessionInUrl: false },
+//
+// Lazy via Proxy, like serverDb below: constructing the client also
+// constructs the realtime client, which throws on Node 20 (no native
+// WebSocket; supabase-js requires Node 22+ for that). This module is
+// imported by server code and by unit tests that never use the
+// browser client, so import alone must not construct it — that is
+// what turned CI red on 9e36372 (npm test under Node 20). The client
+// is created on first property access, which only browser auth/db
+// call sites do.
+let browserClient: SupabaseClient | null = null;
+function getBrowserClient(): SupabaseClient {
+  if (!browserClient) {
+    browserClient = createBrowserClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { detectSessionInUrl: false },
+    });
+  }
+  return browserClient;
+}
+export const supabase: SupabaseClient = new Proxy({} as SupabaseClient, {
+  get(_target, prop) {
+    const client = getBrowserClient();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === 'function' ? value.bind(client) : value;
   },
-);
+});
 
 // Normalized user shape, matching what the pages already expect.
 export interface EcoUser {
@@ -117,7 +134,18 @@ export const auth = {
 // Database: the Supabase client itself is the query builder
 // (db.from('scans').select() ...), same as before.
 export const db: SupabaseClient = supabase;
-export const storage = supabase.storage;
+// Lazy for the same reason as the browser client above: reading
+// .storage here would construct it at import time.
+export const storage: SupabaseClient['storage'] = new Proxy(
+  {} as SupabaseClient['storage'],
+  {
+    get(_target, prop) {
+      const browserStorage = getBrowserClient().storage;
+      const value = Reflect.get(browserStorage, prop, browserStorage);
+      return typeof value === 'function' ? value.bind(browserStorage) : value;
+    },
+  },
+);
 
 // Server-side database client with the service-role key (bypasses RLS).
 // Only use in API routes, never expose to the client. The key must NOT

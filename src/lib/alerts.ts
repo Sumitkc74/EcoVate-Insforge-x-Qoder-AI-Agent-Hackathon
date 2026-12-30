@@ -222,11 +222,24 @@ async function recordCost(costUsd: number, budgetUsdPerHour: number, cooldownMs:
 }
 
 function schedule(task: () => Promise<void>, label: string): void {
+  // Alert delivery must never crash the request or process: a
+  // throw anywhere in the task (DB client construction, claim
+  // insert, delivery) is logged, not an unhandled rejection.
+  // Under Node 20 the Supabase client construction itself throws
+  // (realtime needs native WebSocket), which crashed CI's test
+  // run as an unhandled rejection from this fallback path.
+  const guarded = async () => {
+    try {
+      await task();
+    } catch (err) {
+      console.error('Alert task failed:', label, err);
+    }
+  };
   try {
-    after(task);
+    after(guarded);
   } catch (err) {
     console.error('Alert after() registration failed:', label, err);
-    void task();
+    void guarded();
   }
 }
 
