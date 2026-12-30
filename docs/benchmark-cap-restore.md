@@ -1,8 +1,10 @@
 # Benchmark cap restore (prepared, not yet executed)
 
-Status 2026-12-27: **blocked until the Groq 300 benchmark
-finishes.** Production `BENCHMARK_DAILY_CAP` is still raised to
-1000 in Vercel for that run. Do not restore early: the runner
+Status 2026-12-29: **blocked until the Groq 300 benchmark
+finishes** (215/300 non-error, 224 recorded, 85 remain;
+cap 145/1000 at last success). Production
+`BENCHMARK_DAILY_CAP` is still raised to 1000 in Vercel
+for that run. Do not restore early: the runner
 would stop at the 429 with fixtures unrun. Nothing in this
 document changes production by itself.
 

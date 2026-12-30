@@ -71,7 +71,11 @@ A weekly backup is a pair of files from the same date:
   absent (older backup). Limits: write-then-revert to identical
   bytes between reads is invisible (harmless — bytes match),
   and the photos ZIP is a separate request, so the JSON/ZIP
-  pair seam remains. For a transactional snapshot use a
+  pair seam remains. Live marker verified 2026-12-29:
+  production export `second_pass_verified: true`, attempts 1,
+  no changed tables, counts verified (users 4, scans 13,
+  actions 22, usage 7); photos ZIP manifest 5 files, CRC clean.
+  Still not point-in-time. For a transactional snapshot use a
   database-level backup (Supabase PITR, or `pg_dump` inside a
   REPEATABLE READ transaction) — the JSON export complements
   it (portable rows + photo keys), it does not replace it.

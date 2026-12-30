@@ -4,6 +4,10 @@ Status: harness built and run on online labelled photos with
 proxy gold (2026-12-27). An independently labelled disposal
 photo set does not exist yet; this protocol is how it gets
 built, and the harness scores it unchanged when it does.
+A web search on 2026-12-29 for an existing public set with
+material/item/contamination/jurisdiction/route labels found
+none that meets the gate; candidates and licences are
+recorded in `docs/eval/disposal-dataset-search-2026-12-29.md`.
 
 ## What the substitute run is (and is not)
 

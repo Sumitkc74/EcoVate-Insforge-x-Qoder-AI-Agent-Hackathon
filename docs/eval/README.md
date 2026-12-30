@@ -12,6 +12,8 @@ in this folder turns a protocol into a result.
 | [acceptance-thresholds.md](acceptance-thresholds.md) | Shipped lib constants (mirror) + pass/fail gates | Constants measured from `src/lib` 2026-12-26; disposal thresholds **adopted 2026-12-28 as a mandatory v1 gate, unmet** (no independent dataset); other gates proposed |
 | [household-smartphone-protocol.md](household-smartphone-protocol.md) | Real phone-photo dataset: quotas, labelling, splits, gates | **Protocol only — dataset does not exist**; collection kit in `eval/collection-kit/` (templates/checklist/validator, synthetic dry run only) |
 | [weights-validation-protocol.md](weights-validation-protocol.md) | Measuring assumed packaging weights | **Protocol only — no measured weights exist**; entry template + weigh list + validator in `eval/collection-kit/weights/` |
+| [disposal-photo-protocol.md](disposal-photo-protocol.md) | End-to-end disposal photo benchmark: proxy run + independent-set protocol | Proxy measured 2026-12-27; **independent set does not exist** |
+| [disposal-dataset-search-2026-12-29.md](disposal-dataset-search-2026-12-29.md) | Web search for an existing independently labelled disposal photo dataset, with licence evaluation | **None found that meets the gate** (searched 2026-12-29); gate stays unmet |
 
 Existing docs this builds on (not duplicated here):
 `eval/RESULTS.md` (published TrashNet numbers),
