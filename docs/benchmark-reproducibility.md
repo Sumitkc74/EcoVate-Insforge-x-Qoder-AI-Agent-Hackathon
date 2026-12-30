@@ -219,5 +219,16 @@ Latency note: the reserve p95 7.36s is one Gemini call's
 provider tail at n=150 (p50 1.43s), not payload or pacing;
 the 6s figure is a proposed held-out-300 gate, not a
 reserve gate. No timeout cut or downscale was applied —
-both would distort the measurement; instrumentation above
-is the prerequisite for any latency claim.
+both would distort the measurement. Bounded live probe
+2026-12-30 (18 Gemini calls, held-out fixtures, 7s pace,
+deployed d6db624): provider p50 ~1.5s with 2/18 over 6.5s
+(provider tail again); the 6-call split leg measured claim
+(cap DB) p50 603 ms and wall p50 3.24s, so claim + network
+adds ~1.4s around the provider call. Fixes applied locally
+(not yet deployed): exact head counts instead of fetching
+cap+1 claim/attempt rows, parallel post-claim counts, and
+claim_ms preserved in both attempt-log runners (the Python
+connector runner previously dropped claim/wall/image_bytes).
+Re-probe after deploy before claiming any p95 improvement;
+provider tail remains the dominant term and is not
+controllable without timeout/downscale distortion.

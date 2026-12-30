@@ -421,7 +421,13 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     // The cap counts attempts, not surviving scans rows — deleting a
     // scan used to refund the quota (scan, delete, scan again).
     const scanCap = user.isAnonymous ? 2 : 30;
-    if (await overAttemptCap(userId, 'scan', 'scans', null, scanCap)) {
+    // Independent pre-checks run together; claimAttemptWithId
+    // below remains the enforcement, these only fail fast.
+    const [scanOverCap, guestPool] = await Promise.all([
+      overAttemptCap(userId, 'scan', 'scans', null, scanCap),
+      user.isAnonymous ? guestPoolUsed() : Promise.resolve(0),
+    ]);
+    if (scanOverCap) {
       return NextResponse.json(
         {
           success: false,
@@ -436,7 +442,7 @@ async function handleScan(user: AuthedUser, body: Record<string, unknown>) {
     // Shared guest pool: all guests together get 40 scans +
     // verifications a day. Once it is used up, guest scans stop for
     // the day; signed-in users are unaffected.
-    if (user.isAnonymous && (await guestPoolUsed()) >= GUEST_DAILY_POOL) {
+    if (user.isAnonymous && guestPool >= GUEST_DAILY_POOL) {
       return NextResponse.json(
         { success: false, error: await guestPoolMessage() },
         { status: 429 },

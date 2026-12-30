@@ -266,6 +266,7 @@ export function openAttemptLog(path, { runId = randomUUID(), lock = true, staleL
         prompt_version: fields.prompt_version ?? null,
         image_bytes: fields.image_bytes ?? null,
         wall_ms: fields.wall_ms == null ? null : Math.round(fields.wall_ms),
+        claim_ms: fields.claim_ms == null ? null : Math.round(fields.claim_ms),
         prev_hash: prev,
       };
       entry.entry_hash = entryHash(entry);

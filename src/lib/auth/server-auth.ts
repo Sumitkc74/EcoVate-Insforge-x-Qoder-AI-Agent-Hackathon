@@ -236,8 +236,12 @@ export const GUEST_POOL_MESSAGE =
 // silently missed newer guests and under-counted. Throws on a
 // page error; callers fail closed.
 async function allGuestIds(): Promise<string[]> {
+  // Filter guests in the DB instead of paging every user row
+  // into the request; the suffix check below stays as belt.
   const users = await fetchAllRows<{ id: string; email: string | null }>((from, to) =>
-    serverDb.from('users').select('id, email').order('id', { ascending: true }).range(from, to),
+    serverDb.from('users').select('id, email')
+      .like('email', '%@anon.ecovate.local')
+      .order('id', { ascending: true }).range(from, to),
   );
   return users
     .filter((u) => typeof u.email === 'string' && u.email.endsWith('@anon.ecovate.local'))
@@ -254,18 +258,13 @@ export async function guestPoolUsed(): Promise<number> {
     // and DIY refreshes count too — they used to be outside the
     // pool, so minting a fresh guest bought 10 more of each with no
     // aggregate limit, and each one burns AI quota.
-    const { data: attempts, error: attemptsError } = await serverDb
+    const { count: attemptsCount, error: attemptsError } = await serverDb
       .from('usage_attempts')
-      .select('id, created_at')
+      .select('id', { count: 'exact', head: true })
       .in('user_id', guestIds)
       .in('kind', ['scan', 'verify', 'verify_feedback', 'material_guess', 'diy_refresh'])
-      .order('created_at', { ascending: false })
-      .limit(GUEST_DAILY_POOL + 1);
-    if (!attemptsError) {
-      return ((attempts || []) as { created_at: string }[]).filter(
-        (r) => r.created_at >= since,
-      ).length;
-    }
+      .gte('created_at', since);
+    if (!attemptsError && attemptsCount !== null) return attemptsCount;
     // A missing table (one-time SQL not run yet) falls back to
     // counting surviving rows, the old behavior. Any other counting
     // failure fails CLOSED: returning 0 would silently disable the
@@ -355,15 +354,16 @@ export const GLOBAL_AI_MESSAGE =
 async function globalAiUsed(): Promise<number | 'missing' | 'error'> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   try {
-    const { data, error } = await serverDb
+    // Exact head count instead of fetching cap+1 rows (601 by
+    // default) on every AI claim's critical path.
+    const { count, error } = await serverDb
       .from('usage_attempts')
-      .select('id, created_at')
-      .order('created_at', { ascending: false })
-      .limit(GLOBAL_AI_DAILY_CAP + 1);
-    if (error) return isMissingTableError(error) ? 'missing' : 'error';
-    return ((data || []) as { created_at: string }[]).filter(
-      (r) => r.created_at >= since,
-    ).length;
+      .select('id', { count: 'exact', head: true })
+      .gte('created_at', since);
+    if (error || count === null) {
+      return error && isMissingTableError(error) ? 'missing' : 'error';
+    }
+    return count;
   } catch (err) {
     return isMissingTableError(err) ? 'missing' : 'error';
   }
@@ -585,17 +585,17 @@ async function countAttempts(
 ): Promise<number | 'missing' | 'error'> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   try {
-    const { data, error } = await serverDb
+    void cap; // exact count; callers compare against their cap
+    const { count, error } = await serverDb
       .from('usage_attempts')
-      .select('id, created_at')
+      .select('id', { count: 'exact', head: true })
       .eq('user_id', userId)
       .eq('kind', kind)
-      .order('created_at', { ascending: false })
-      .limit(cap + 1);
-    if (error) return isMissingTableError(error) ? 'missing' : 'error';
-    return ((data || []) as { created_at: string }[]).filter(
-      (r) => r.created_at >= since,
-    ).length;
+      .gte('created_at', since);
+    if (error || count === null) {
+      return error && isMissingTableError(error) ? 'missing' : 'error';
+    }
+    return count;
   } catch (err) {
     return isMissingTableError(err) ? 'missing' : 'error';
   }
@@ -751,23 +751,27 @@ export async function claimAttemptWithId(
       return { overCap: true, attemptId: null, reason: 'project' };
     }
   }
-  const attempts = await countAttempts(userId, kind, cap);
+  // Post-claim counts are independent reads of the landed claim
+  // row, so they run together instead of serially delaying the
+  // provider call; decisions below keep the same order/refunds.
+  // Aggregate enforcement stays post-claim: the guest pool and
+  // global budget were check-then-act before, so concurrent
+  // requests could all pass and overshoot.
+  const [attempts, guestPool, globalUsed] = await Promise.all([
+    countAttempts(userId, kind, cap),
+    isGuest ? guestPoolUsed() : Promise.resolve(0),
+    globalAiUsed(),
+  ]);
   if (typeof attempts !== 'number') {
     // A count failure after a successful insert fails closed.
     console.error('Attempt claim count failed (fail-closed):', kind, userId);
     return { overCap: true, attemptId, reason: 'cap' };
   }
   if (attempts > cap) return { overCap: true, attemptId, reason: 'cap' };
-  // Post-claim aggregate enforcement: the guest pool and the
-  // global budget were check-then-act before, so concurrent
-  // requests could all pass and overshoot. Now the claim row is
-  // counted first; an over-limit claim refunds itself and is
-  // rejected before any AI runs.
-  if (isGuest && (await guestPoolUsed()) > GUEST_DAILY_POOL) {
+  if (isGuest && guestPool > GUEST_DAILY_POOL) {
     await refundAttempt(attemptId, userId);
     return { overCap: true, attemptId: null, reason: 'pool' };
   }
-  const globalUsed = await globalAiUsed();
   if (globalUsed === 'error' || (typeof globalUsed === 'number' && globalUsed > GLOBAL_AI_DAILY_CAP)) {
     await refundAttempt(attemptId, userId);
     return { overCap: true, attemptId: null, reason: 'global' };
@@ -828,16 +832,13 @@ export const AI_VELOCITY_LIMIT = 6;
 export async function aiVelocityExceeded(userId: string): Promise<boolean> {
   const since = new Date(Date.now() - 60 * 1000).toISOString();
   try {
-    const { data, error } = await serverDb
+    const { count, error } = await serverDb
       .from('usage_attempts')
-      .select('id, created_at')
+      .select('id', { count: 'exact', head: true })
       .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(AI_VELOCITY_LIMIT + 1);
-    if (error) return !isMissingTableError(error);
-    return ((data || []) as { created_at: string }[]).filter(
-      (r) => r.created_at >= since,
-    ).length >= AI_VELOCITY_LIMIT;
+      .gte('created_at', since);
+    if (error || count === null) return !(error && isMissingTableError(error));
+    return count >= AI_VELOCITY_LIMIT;
   } catch (err) {
     return !isMissingTableError(err);
   }

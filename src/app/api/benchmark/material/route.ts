@@ -108,15 +108,17 @@ async function claimBenchmarkCall(provider: string): Promise<number | null> {
       .from('ai_metrics')
       .insert([{ route: 'benchmark', outcome: 'claim', provider }]);
     if (error) throw error;
-    const { data, error: countError } = await serverDb
+    // Exact head count: fetching cap+1 claim rows (1001 at the
+    // temporary benchmark cap) put a needless payload on every
+    // call's critical path before the provider even started.
+    const { count, error: countError } = await serverDb
       .from('ai_metrics')
-      .select('id')
+      .select('id', { count: 'exact', head: true })
       .eq('route', 'benchmark')
       .eq('outcome', 'claim')
-      .gte('created_at', since)
-      .limit(BENCHMARK_DAILY_CAP + 1);
-    if (countError) throw countError;
-    const used = (data || []).length;
+      .gte('created_at', since);
+    if (countError || count === null) throw countError ?? new Error('claim count unavailable');
+    const used = count;
     return benchmarkOverCap(used) ? null : used;
   } catch {
     // Table missing/unreachable: cap this instance in memory.

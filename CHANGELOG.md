@@ -5,6 +5,14 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-30 latency: exact head counts
+  for benchmark/attempt/guest-pool/global/velocity caps
+  (no cap+1 row fetches), parallel post-claim counts and
+  scan pre-checks, claim_ms kept in attempt logs. Live
+  probe: provider p50 ~1.5s, claim p50 603 ms, wall p50
+  3.24s (n=6 split leg); reserve p95 7.36s remains
+  provider tail — no timeout/downscale distortion.
+
 - 2026-12-30 Groq bounded leg (local, unpushed): 223 ->
   225/300 non-error (226 recorded, 75 remain), capped at 30
   calls, paced 10s, stopped by repeated HTTP 503 after 4
