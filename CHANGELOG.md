@@ -5,6 +5,13 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-30 Groq bounded leg (local, unpushed): 223 ->
+  225/300 non-error (226 recorded, 75 remain), capped at 30
+  calls, paced 10s, stopped by repeated HTTP 503 after 4
+  calls; attempt log 12 attempts (6 success, 6
+  provider_error), exact 0.831 partial — availability
+  finding stands, resume only in bounded legs.
+
 - 2026-12-30 review-19 batch (local, unpushed): critical
   scan-persistence columns are declared up front and fail
   atomically (no partial dedupe update reported as 503);

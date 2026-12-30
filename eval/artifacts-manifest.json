@@ -4,9 +4,9 @@
   "regenerate": "node scripts/eval-manifest.mjs",
   "check": "node scripts/eval-manifest.mjs --check",
   "repository": {
-    "head_at_generation": "a2aa38a472da8e2c58d13fad7d0b922dbaa162af",
-    "results_last_commit": "a2aa38a472da8e2c58d13fad7d0b922dbaa162af",
-    "results_last_commit_subject": "Partials 2: Groq 185/300, disposal reserve frozen 150"
+    "head_at_generation": "b8ba8bcf8aa3da8d89001f5f370f158ccf231aa4",
+    "results_last_commit": "b8ba8bcf8aa3da8d89001f5f370f158ccf231aa4",
+    "results_last_commit_subject": "Review-19: atomic critical persistence, persisted clarification, original-photo verify, attempt-log run isolation, Groq 223/300"
   },
   "results_doc": {
     "path": "eval/RESULTS.md",
@@ -23,6 +23,7 @@
     ],
     "fixture_files_mentioned": [
       "fixtures-realwaste-household.jsonl",
+      "fixtures-trashnet-disposal-reserve.jsonl",
       "fixtures-trashnet-heldout.jsonl",
       "fixtures-trashnet.jsonl"
     ],
@@ -30,6 +31,7 @@
       "predictions-assessdisposal-oracle.jsonl",
       "predictions-gemini-300.jsonl",
       "predictions-gemini-disposal-20261226.jsonl",
+      "predictions-gemini-disposal-reserve.jsonl",
       "predictions-gemini-garbage-v2-indoor.jsonl",
       "predictions-gemini-heldout.jsonl",
       "predictions-gemini-physical-paired96.jsonl",
@@ -39,7 +41,9 @@
       "predictions-groq-300.jsonl",
       "predictions-groq.jsonl"
     ],
-    "commit_ids_mentioned": [],
+    "commit_ids_mentioned": [
+      "78b8a2808fcee402b86f9959c06c9a5953651dee"
+    ],
     "commit_note": "eval/RESULTS.md records no deployed-code commit id for any run. repository.results_last_commit below is only the last commit that touched the results doc; it does not identify the prompt that ran. Future runs must record the deployed commit (docs/eval/artifacts-manifest.md)."
   },
   "fixture_overlap_dev_vs_heldout_ids": 0,
@@ -86,15 +90,15 @@
       "model": "qwen/qwen3.8-27b",
       "dataset": "trashnet",
       "sample_seed": 42,
-      "attempted_in_results": 224,
+      "attempted_in_results": 226,
       "fixtures": "eval/fixtures-trashnet.jsonl",
       "predictions": "eval/predictions-groq-300.jsonl",
       "fixtures_present": true,
       "fixtures_rows": 300,
       "fixtures_sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
       "predictions_present": true,
-      "predictions_rows_local": 224,
-      "predictions_sha256": "2be6b1a1feda3bc35618549ddd204ddc79571fc7b9361e206545b984208a795a",
+      "predictions_rows_local": 226,
+      "predictions_sha256": "e1c68417ac4eca24f3f7a12c52827d89b52f922693b3533c046631b8f32d2d7e",
       "predictions_rows_match_results": true,
       "deployed_commit": null
     },
@@ -141,24 +145,24 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 11379,
-      "sha256": "2f6a45725b210684579d3886c6a18400327d3ecae2d0d39bad24f0c7c8643318"
+      "bytes": 11385,
+      "sha256": "5b48a3aa05d85a12b18e14128b8074b2d23ec400c6f6b0f1c9915a4f7694795f"
     },
     {
       "path": "eval/RESULTS.md",
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 39767,
-      "sha256": "b63ceb419269a33ca81901f558be1dbf96440b5a64ce7c2ad5d385a2db2af804"
+      "bytes": 44071,
+      "sha256": "54db2efc803b219044d97d697f52050646ec2b918d059894909f819f59198a83"
     },
     {
       "path": "eval/check-disposal-thresholds.mjs",
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 9936,
-      "sha256": "164fb02bc3b46b8084e17a7e734800e56cf69f3f9ba4f7416a4fa588ffa10884"
+      "bytes": 11638,
+      "sha256": "f2cac0f1861331db71e0d64c405c620d6e02896f69b63e4ea136890bc90d7faf"
     },
     {
       "path": "eval/check-thresholds.mjs",
@@ -189,16 +193,32 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 5489,
-      "sha256": "3ecfc1eef6da7c13e0f9d93a2d511431af1d840944e35d06cceb1bc833cb4433"
+      "bytes": 6594,
+      "sha256": "4c29cb3cd8f499a93bbf9665941e835f5711990c7c7bb929d5faead70e6b454c"
+    },
+    {
+      "path": "eval/disposal-metrics.mjs",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 3204,
+      "sha256": "e2bf952fc398387757da9ba926476534b7d2d257536eb16857cff641b6cbe4f0"
     },
     {
       "path": "eval/disposal-photo-e2e.mjs",
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 8709,
-      "sha256": "8950b2b658d0423154dc161005484612882744b7f28ff02896311c0cf957d76f"
+      "bytes": 10280,
+      "sha256": "1f423c55cc4bc5f11186f6c9e74ec848be97489ff45277279cc540dc57ed6f70"
+    },
+    {
+      "path": "eval/disposal-provenance.mjs",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 4665,
+      "sha256": "bf934f0802754a944907e52b41e8da87942d7687257498ac26095cde1b0d1236"
     },
     {
       "path": "eval/disposal-schema.mjs",
@@ -390,6 +410,25 @@
       "sha256": "ba822625952fd3677ee5684946309963776a9f16a13bdd33152db76b72299a23"
     },
     {
+      "path": "eval/predictions-gemini-disposal-reserve.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 37542,
+      "sha256": "aa169a81519e3a53364988cdc3d229cb7320de7b3b6d03b047cd9eac13e1fd0d",
+      "jsonl": {
+        "rows": 150,
+        "unparseable_rows": 0,
+        "unique_ids": 150,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "gemini/gemini-3.5-flash-lite": 150
+        },
+        "error_rows": 0,
+        "empty_materials_rows": 3
+      }
+    },
+    {
       "path": "eval/predictions-gemini-garbage-v2-indoor.jsonl",
       "tracked_by_git": false,
       "gitignored": true,
@@ -533,20 +572,47 @@
       "tracked_by_git": false,
       "gitignored": true,
       "present": true,
-      "bytes": 35292,
-      "sha256": "2be6b1a1feda3bc35618549ddd204ddc79571fc7b9361e206545b984208a795a",
+      "bytes": 37709,
+      "sha256": "e1c68417ac4eca24f3f7a12c52827d89b52f922693b3533c046631b8f32d2d7e",
       "jsonl": {
-        "rows": 224,
+        "rows": 226,
         "unparseable_rows": 0,
-        "unique_ids": 224,
+        "unique_ids": 226,
         "duplicate_id_rows": 0,
         "provider_model_counts": {
-          "groq/(none)": 9,
-          "groq/qwen/qwen3.8-27b": 215
+          "groq/(none)": 1,
+          "groq/qwen/qwen3.8-27b": 225
         },
-        "error_rows": 9,
-        "empty_materials_rows": 20
+        "error_rows": 1,
+        "empty_materials_rows": 12
       }
+    },
+    {
+      "path": "eval/predictions-groq-300.jsonl.attempts.jsonl",
+      "tracked_by_git": false,
+      "gitignored": true,
+      "present": true,
+      "bytes": 7330,
+      "sha256": "a6d89baf37f11f90e813a9ac7dbfd4119788e908426014a8213f193fce00cdd3",
+      "jsonl": {
+        "rows": 12,
+        "unparseable_rows": 0,
+        "unique_ids": 0,
+        "duplicate_id_rows": 0,
+        "provider_model_counts": {
+          "groq/(none)": 6,
+          "groq/qwen/qwen3.8-27b": 6
+        },
+        "error_rows": 0
+      }
+    },
+    {
+      "path": "eval/predictions-groq-300.jsonl.manifest.json",
+      "tracked_by_git": true,
+      "gitignored": false,
+      "present": true,
+      "bytes": 797,
+      "sha256": "2130939c289ae7aff838269edb976019442cfc323bff5dcb3f7cc343fdf3c2f0"
     },
     {
       "path": "eval/predictions-groq.jsonl",
@@ -581,8 +647,8 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 7488,
-      "sha256": "fd0a7280a3e3449a6433ab4bbcff1135005670058f4c3dbeab90ccceca6ab973"
+      "bytes": 7789,
+      "sha256": "72fb89d239e5a62d2206e45b24c776a7686bb68441da0156238188071cda776b"
     },
     {
       "path": "eval/trashnet-manifest.json",
@@ -620,7 +686,7 @@
       "gitignored": false,
       "present": true,
       "bytes": 11611,
-      "sha256": "a2012d146f955b11f0b19c1c26ac08c8e9f5551dabd187c6b24d2040a3e67459"
+      "sha256": "5eb690a2cff221d6a1af7bdb21e2b47f7e4362b9b8d8eb932a21be292caef7f2"
     }
   ],
   "warnings": []

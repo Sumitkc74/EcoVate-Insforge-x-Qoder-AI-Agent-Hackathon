@@ -153,7 +153,7 @@ const RUNS = [
     dataset: "trashnet", sample_seed: 42, attempted_in_results: 300,
     fixtures: "eval/fixtures-trashnet.jsonl", predictions: "eval/predictions-gemini-300.jsonl" },
   { run: "Groq 300 (partial, do not quote as final)", date: "2026-12-29", model: "qwen/qwen3.8-27b",
-    dataset: "trashnet", sample_seed: 42, attempted_in_results: 224,
+    dataset: "trashnet", sample_seed: 42, attempted_in_results: 226,
     fixtures: "eval/fixtures-trashnet.jsonl", predictions: "eval/predictions-groq-300.jsonl" },
   { run: "Gemini smoke 20 (superseded)", date: "2026-12-24", model: "gemini-3.5-flash-lite",
     dataset: "trashnet", sample_seed: 42, attempted_in_results: 20,
