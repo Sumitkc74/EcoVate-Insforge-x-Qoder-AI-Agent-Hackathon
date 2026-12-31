@@ -32,7 +32,7 @@ assert.equal(falseRecyclable, 0);
 // --- Same item, different jurisdiction, different route ---
 assert.equal(route('cardboard', 'contaminated', { item: 'empty pizza delivery box, grease on cardboard, no food left', jurisdiction: 'portland' }), 'recycle');
 assert.equal(route('cardboard', 'contaminated', { item: 'pizza box, food-soiled', jurisdiction: 'seattle' }), 'compost');
-assert.equal(route('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'seattle' }), 'general_waste');
+assert.equal(route('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'seattle' }), 'retail_drop_off');
 assert.equal(route('plastic film', 'clean', { item: 'plastic bag, clean', jurisdiction: 'king-county' }), 'retail_drop_off');
 assert.equal(route('poly-coated paper', 'clean', { item: 'empty paper coffee cup', jurisdiction: 'bellevue' }), 'recycle');
 assert.equal(route('poly-coated paper', 'clean', { item: 'empty paper coffee cup', jurisdiction: 'seattle' }), 'check_local_rules');
@@ -58,12 +58,25 @@ assert.equal(route('paper', 'contaminated', { item: 'napkin, food-soiled', juris
 assert.equal(route('paper', 'contaminated', { item: 'napkin, food-soiled' }), 'check_local_rules',
   'no jurisdiction: compost vs general waste is undecided, never a combined route');
 assert.equal(route('plastic film', 'clean', { item: 'plastic wrap, clean', jurisdiction: 'king-county' }), 'retail_drop_off');
-assert.equal(route('plastic film', 'contaminated', { item: 'plastic bag, dirty', jurisdiction: 'king-county' }), 'check_local_rules',
+assert.equal(route('plastic film', 'contaminated', { item: 'plastic bag, dirty', jurisdiction: 'king-county' }), 'general_waste',
   'dirty film is not retail drop-off');
 assert.deepEqual([...DISPOSAL_ROUTES],
   ['recycle', 'compost', 'general_waste', 'retail_drop_off', 'specialist_collection', 'check_local_rules', 'unknown']);
 assert.equal(route('polystyrene foam', 'clean', { item: 'foam tray', jurisdiction: 'seattle' }), 'general_waste');
 assert.equal(route('plastic', 'contaminated', { item: 'dirty plastic food container, food residue inside', jurisdiction: 'seattle' }), 'general_waste');
+assert.equal(route('plastic', 'clean', { item: 'zipper bag', jurisdiction: 'seattle' }), 'retail_drop_off');
+assert.equal(route('plastic film', 'contaminated', { item: 'plastic bag, dirty', jurisdiction: 'seattle' }), 'general_waste');
+assert.equal(route('plastic film', 'unknown', { item: 'plastic bag', jurisdiction: 'seattle' }), 'check_local_rules');
+assert.equal(route('trash', 'clean', { item: 'foam packing block', jurisdiction: 'seattle' }), 'specialist_collection');
+assert.equal(route('trash', 'clean', { item: 'expanded polystyrene foam packaging insert', jurisdiction: 'seattle' }), 'specialist_collection');
+assert.equal(route('polystyrene foam', 'clean', { item: 'foam tray', jurisdiction: 'seattle' }), 'general_waste');
+assert.equal(route('polystyrene foam', 'clean', { item: 'packing peanuts', jurisdiction: 'seattle' }), 'general_waste');
+assert.equal(route('trash', 'contaminated', { item: 'food scraps', jurisdiction: 'seattle' }), 'compost');
+assert.equal(route('trash', 'contaminated', { item: 'banana peel waste', jurisdiction: 'seattle' }), 'compost');
+assert.equal(route(null, 'unknown', { item: 'raw potato', jurisdiction: 'seattle' }), 'compost');
+assert.equal(route('paper', 'clean', { item: 'paper towel', jurisdiction: 'seattle' }), 'compost');
+assert.notEqual(route('plastic', 'contaminated', { item: 'plastic food container', jurisdiction: 'seattle' }), 'compost');
+
 assert.equal(route('plastic', 'contaminated', { item: 'plastic tub with food residue, not rinsed', jurisdiction: 'bellevue' }), 'check_local_rules');
 
 // --- Fail-safe: uncertain/unsupported never recycles ---
@@ -123,7 +136,7 @@ assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
   const nowhere = assessDisposal('plastic film', 'clean', { item: 'plastic bag, clean' });
   assert.equal(seattle.material_recyclability, king.material_recyclability);
   assert.equal(seattle.material_recyclability, nowhere.material_recyclability);
-  assert.equal(seattle.disposal_recommendation, 'general_waste');
+  assert.equal(seattle.disposal_recommendation, 'retail_drop_off');
   assert.equal(king.disposal_recommendation, 'retail_drop_off');
   assert.equal(nowhere.local_eligibility, 'unconfirmed');
   assert.equal(seattle.local_eligibility, 'not_accepted_curbside');
@@ -290,7 +303,7 @@ assert.match(read('src/app/results/page.tsx'), /effectiveDisposal/);
   assert.equal(oracle.metrics.routeExact, 1);
   assert.equal(oracle.metrics.falseRecyclable, 0);
   assert.equal(oracle.metrics.perRoute.compost.support, 13);
-  assert.equal(oracle.metrics.perRoute.retail_drop_off.support, 2);
+  assert.equal(oracle.metrics.perRoute.retail_drop_off.support, 3);
   // Same rows as "independent" are rejected on provenance:
   // rule-derived oracle labels are not independent human labels.
   assert.equal(evaluateDisposalThresholds(labels, oraclePreds, 'independent').verdict,

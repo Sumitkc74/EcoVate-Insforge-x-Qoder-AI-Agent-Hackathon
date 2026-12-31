@@ -28,7 +28,8 @@ export const KING_COUNTY_RULES: MunicipalRules = {
     'Flatten cardboard boxes.',
     'Keep plastic caps on bottles; loose lids must be 3 inches or wider.',
     'Remove caps and lids from glass bottles and containers.',
-    'Plastic bags and plastic wrap are not curbside recycling — bring them to a retail drop-off such as a grocery store.',
+    'Plastic bags and plastic wrap are not curbside recycling — bring clean, dry film to a retail drop-off such as a grocery store.',
+    'Food scraps, peels and food-soiled paper go in compost, not garbage.',
   ],
   source: {
     publisher: 'King County Solid Waste Division (kingcounty.gov)',
@@ -50,6 +51,7 @@ export const PORTLAND_RULES: MunicipalRules = {
     'Recycling cart: metal food and paint cans, empty and dry; aerosol cans only if totally empty.',
     'No plastic bags, electronics, shredded paper, or glass in the recycling cart.',
     'Glass bottles and jars only go in the glass-only bin, empty and dry, with no lids, caps, ceramics, lightbulbs, or broken glass.',
+    'Food scraps and food-soiled paper towels/napkins go in compost; compostable-labelled packaging goes in garbage.',
   ],
   source: {
     publisher: 'City of Portland (portland.gov)',

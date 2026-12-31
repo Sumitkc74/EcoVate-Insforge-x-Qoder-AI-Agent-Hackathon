@@ -1014,13 +1014,32 @@ export const DISPOSAL_RULES: DisposalRule[] = [
       return c.recycle('empty pizza delivery boxes go in the recycling cart, grease on the cardboard included.');
     }),
 
+  rule('food-organics',
+    'Food itself (scraps, peels, spoiled/leftover food, produce residue): compost in Seattle/King County/Portland, never garbage there; unconfirmed elsewhere. Packaging named with food is not food.',
+    (c) => {
+      const packaged = c.has(/\bfood (containers?|bags?|wrappers?|packaging|boxes?|cans?|jars?|bottles?)\b|\bpackaged food\b/)
+        || ['bag','wrapper','container','box','can','jar','bottle','carton'].includes(c.packaging);
+      const food = c.has(/\bfood (scraps?|waste|leftovers?)\b|\b(vegetable|fruit|produce) (scraps?|peels?|residue|waste)\b|\b(banana|orange|apple|potato) peels?\b|\borganic (food )?waste\b|\bspoiled food\b|\brotten (food|produce|pepper|fruit|vegetables?)\b|\bfood crackers?\b|\bpineapple crown\b|\bdiscarded produce\b/)
+        || (/\b(raw potato|rotten pepper|fruit or vegetable)\b/.test(c.text) && !packaged);
+      if (!food || packaged || c.condition === 'mixed_materials'
+        || c.has(/\bchemical|pet waste|diapers?\b/)) return null;
+      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'king-county' || c.jurisdiction === 'portland') {
+        return { route: 'compost', recyclable: false,
+          note: c.local('food scraps go in compost/food-and-yard waste, not garbage or recycling. Remove packaging and stickers first.'),
+          preparation: ['Remove packaging and stickers'] };
+      }
+      return c.check(false, 'Food scraps are not recycling; compost them where your program accepts food waste, otherwise check your city list.');
+    }),
+
   rule('food-soiled-fibrous',
     'Food-soiled paper/cardboard: compost where the guide says so (Seattle/Portland/King County), check-local in Bellevue or with no jurisdiction (compost vs general waste is a local decision), never recycling. Shiny/coated or mixed-material fibrous is not compost.',
     (c) => {
       const fibrous = c.matHas(/cardboard|paper/)
         || c.has(/\bpizza box\b|\bnapkins?\b|\bpaper towels?\b|\bcoffee filters?\b|\btea bags?\b|\bpaper plates?\b/);
-      const soiled = !c.userConfirmedClean
-        && (c.condition === 'contaminated' || c.soiledStated || c.has(/\bused\b/));
+      const towelOrNapkin = c.has(/\bnapkins?\b|\bpaper towels?\b/);
+      const soiled = towelOrNapkin || c.has(/\bfood wrappers?\b/)
+        || (!c.userConfirmedClean
+          && (c.condition === 'contaminated' || c.soiledStated || c.has(/\bused\b/)));
       if (!fibrous || !soiled) return null;
       const shinyOrCoated = c.matHas(/poly-coated|coated/)
         || (c.has(/\bshiny\b|\bcoated\b/) && !c.has(/\bno shiny\b/));
@@ -1032,27 +1051,33 @@ export const DISPOSAL_RULES: DisposalRule[] = [
         return c.check(false, c.local('all materials must be clean, empty and dry — food-soiled paper/cardboard must not go in recycling as presented.'));
       }
       if (c.jurisdiction) {
-        return { route: 'compost', recyclable: false, note: c.local('food-soiled paper/cardboard must not go in recycling; it goes in compost.') };
+        return { route: 'compost', recyclable: false, note: c.local('food-soiled paper/cardboard and paper towels/napkins must not go in recycling; they go in compost.') };
       }
       return c.check(false,
         'Food-soiled paper/cardboard must not go in recycling. It goes in compost where your program accepts it, otherwise general waste — that choice is local, so check your city list.');
     }),
 
   rule('plastic-film-bags-wrap',
-    'Plastic film/bags/wrap: general waste in Seattle/Portland; clean film is retail drop-off in King County (dirty/unknown-condition film is not); unconfirmed elsewhere.',
+    'Plastic film/bags/wrap: clean dry film is retail drop-off in Seattle/King County (Seattle Housing Authority / King County guide), general waste in Portland; dirty film is not retail drop-off; unconfirmed elsewhere.',
     (c) => {
       const filmBagWrap = c.matHas(/plastic film|film/)
-        || c.has(/\bplastic bags?\b|\bfrozen food bags?\b|\bstretchy plastic\b|\bplastic wrap\b/)
+        || c.has(/\bplastic bags?\b|\bzipper bags?\b|\bfilm\b|\bfrozen food bags?\b|\bstretchy plastic\b|\bplastic wrap\b|\bflexible plastic (bags?|film)\b/)
         || (c.packaging === 'bag' && c.matHas(/plastic|hdpe|ldpe|film|mixed/));
-      if (!filmBagWrap) return null;
-      if (c.jurisdiction === 'king-county') {
-        if (c.condition === 'clean' && !c.soiledStated) {
-          return { route: 'retail_drop_off', recyclable: false, note: c.local('plastic bags and wrap are not curbside recycling — bring clean film to a retail drop-off such as a grocery store.') };
-        }
-        return c.check(false, c.local('only clean plastic film goes to retail drop-off; dirty or unconfirmed film is not curbside recycling.'),
-          { uncertainties: c.condition === 'clean' ? ['condition_contradictory'] : ['condition_unknown'] });
+      if (!filmBagWrap || c.packaging === 'wrapper') return null;
+      if (c.has(/\bfrozen food bags?\b/) && (c.jurisdiction === 'seattle' || c.jurisdiction === 'king-county' || c.jurisdiction === 'portland')) {
+        return { route: 'general_waste', recyclable: false, note: c.local('frozen food bags are not eligible retail film or curbside recycling; they go in the garbage.') };
       }
-      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'portland') {
+      if (c.jurisdiction === 'seattle' || c.jurisdiction === 'king-county') {
+        if (c.condition === 'clean' && !c.soiledStated) {
+          return { route: 'retail_drop_off', recyclable: false, note: c.local('plastic bags and wrap are not curbside recycling — bring clean, dry film to a retail drop-off such as a grocery store; otherwise garbage.') };
+        }
+        if (c.condition === 'contaminated' || c.soiledStated) {
+          return { route: 'general_waste', recyclable: false, note: c.local('dirty plastic film is not retail drop-off or curbside recycling; it goes in the garbage.') };
+        }
+        return c.check(false, c.local('only clean, dry plastic film goes to retail drop-off; unconfirmed film is not curbside recycling.'),
+          { uncertainties: ['condition_unknown'] });
+      }
+      if (c.jurisdiction === 'portland') {
         return { route: 'general_waste', recyclable: false, note: c.local('plastic bags, wraps and film go in the garbage, not recycling.') };
       }
       return c.check(c.condition === 'clean' ? null : false,
@@ -1071,12 +1096,24 @@ export const DISPOSAL_RULES: DisposalRule[] = [
     }),
 
   rule('foam',
-    'Foam/polystyrene: general waste in Seattle/King County, unconfirmed elsewhere.',
+    'Foam/polystyrene: Seattle EPS blocks/forms are scheduled special-item pickup (remove tape/packing; no peanuts/oversized pieces), foam trays/containers/cups are garbage; King County foam is general waste; unconfirmed elsewhere.',
     (c) => {
-      if (!c.matHas(/polystyrene|foam|styrofoam/)
-        && !c.has(/\bstyrofoam\b|\bfoam (trays?|containers?|blocks?)\b/)) return null;
+      const foam = c.matHas(/polystyrene|foam|styrofoam/)
+        || c.has(/\bstyrofoam\b|\bexpanded polystyrene\b|\bfoam\b|\beps\b/);
+      if (!foam) return null;
+      const blockForm = c.has(/\bfoam (blocks?|forms?|packing|protective packaging|packaging (inserts?|pieces?))\b|\bexpanded polystyrene\b|\bstyrofoam (blocks?|forms?|packaging)\b|\bfoam cooler\b/);
+      const nonBlock = c.has(/\bfoam (trays?|containers?|cups?|plates?|peanuts?)\b|\bpacking peanuts?\b/);
+      if (c.jurisdiction === 'seattle' && blockForm && !nonBlock) {
+        if (c.condition === 'contaminated' || c.condition === 'mixed_materials' || c.soiledStated) {
+          return c.check(false, c.local('foam blocks for special-item pickup must have tape and packing removed; dirty or mixed foam is not confirmed for pickup.'),
+            { preparation: ['Remove tape and packing material'] });
+        }
+        return { route: 'specialist_collection', recyclable: false,
+          note: c.local('expanded polystyrene foam blocks/forms go to scheduled special-item pickup, not recycling or garbage. Remove tape and packing; no packing peanuts or overly large pieces.'),
+          preparation: ['Remove tape and packing material', 'Schedule special-item pickup'] };
+      }
       if (c.jurisdiction === 'seattle' || c.jurisdiction === 'king-county') {
-        return { route: 'general_waste', recyclable: false, note: c.local('foam/polystyrene goes in the garbage, not recycling.') };
+        return { route: 'general_waste', recyclable: false, note: c.local('foam trays, containers and other non-block foam go in the garbage, not recycling.') };
       }
       return c.check(null, 'Foam/polystyrene is not curbside recycling in the sourced guides.');
     }),

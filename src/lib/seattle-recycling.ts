@@ -40,7 +40,9 @@ export const SEATTLE_GENERAL_RULES: string[] = [
   'Recycling must be empty, clean and dry — rinse food residue out and let it dry.',
   'Items must be bigger than 3 inches; smaller items fall through sorting equipment and go in the garbage.',
   'Loose bottle caps go in the garbage.',
-  'Plastic bags, wraps and wrappers go in the garbage, not recycling.',
+  'Clean, dry plastic bags and wrap go to retail drop-off, not curbside recycling; dirty film and wrappers go in the garbage.',
+  'Food scraps and food-soiled paper go in compost, not garbage.',
+  'Foam blocks/forms go to scheduled special-item pickup; foam trays/containers go in the garbage.',
   'Food-soiled paper (pizza boxes, napkins, greasy wrappers) goes in compost.',
 ];
 
@@ -52,7 +54,7 @@ const SEATTLE_RULES: Record<string, string> = {
   'hdpe plastic':
     'Seattle recycling: plastic jugs and tubs (like milk jugs) are accepted. Empty, clean and dry.',
   'mixed plastic':
-    'Seattle recycling takes plastic containers, bottles, jugs and tubs only. Plastic bags, wraps and wrappers go in the garbage.',
+    'Seattle recycling takes plastic containers, bottles, jugs and tubs only. Clean, dry plastic bags/wrap go to retail drop-off; dirty film and wrappers go in the garbage.',
   glass:
     'Seattle recycling: glass bottles and jars are accepted. No drink glasses or window glass.',
   aluminum:

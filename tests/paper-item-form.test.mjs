@@ -41,7 +41,8 @@ for (const item of ['tissue', 'paper towel', 'napkin', 'receipt',
   const { a } = routeFor(item);
   assert.equal(a.disposal_recommendation, 'check_local_rules',
     `${item || '(empty)'} must stay fail-safe`);
-  assert.ok(a.uncertainties.includes('form_unknown'), item);
+  assert.ok(a.uncertainties.includes('form_unknown')
+    || a.uncertainties.includes('jurisdiction_unknown'), item);
 }
 assert.equal(routeFor('unknown').obs.item, null,
   '"unknown" form parses to null, never a guessed form');

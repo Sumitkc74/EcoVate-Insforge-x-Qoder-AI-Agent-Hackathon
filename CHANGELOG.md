@@ -5,6 +5,23 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Retail/specialist/compost route fix (local, unpushed):
+  clean dry Seattle/King County plastic bags/wrap/film now
+  route to retail drop-off (dirty film general waste,
+  frozen-food bags/wrappers excluded); Seattle EPS foam
+  blocks/forms route to scheduled special-item pickup
+  (trays/containers/peanuts stay garbage); food scraps,
+  peels and paper towels/napkins route to compost in
+  Seattle/King County/Portland. Oracle label seattle-022
+  corrected general_waste -> retail_drop_off with Seattle
+  Housing Authority source; oracle still 117/117.
+  Supplied-dataset offline rescore (provisional Seattle
+  labels, no new AI calls): oracle route exact
+  0.509 -> 0.626 (retail/specialist/compost 6/6, 8/8,
+  26/26); Gemini-observation route exact 0.583 -> 0.626
+  (retail 1/6, specialist 7/8, compost 23/26; dirty/wet
+  film predicted clean remains the main retail confound).
+
 - 2026-12-31 Groq bounded leg (local, unpushed): 231 ->
   233/300 non-error (234 recorded, 67 remain), capped at
   30 calls, paced 10s, stopped by repeated HTTP 503 after
