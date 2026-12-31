@@ -93,6 +93,28 @@ during an incident.
   `scripts/isolation-multi-auth-dry-run.mjs` exercises multi-user
   relink + per-account isolation predicates on synthetic rows.
   Both are offline substitutes/prep — neither is a live restore.
+- **2026-12-30 (offline substitutes re-run, HEAD `cdaa8e5`,
+  local/unpushed):** cross-account dry-run (plan + missing
+  fixtures, guard warnings on a synthetic production-host /
+  identical-token / half-RLS probe), isolation + multi-auth
+  dry-run (107 assertions, 0 failures), synthetic restore
+  rehearsal (13 checks), backup validators on their samples,
+  backup/concurrency simulation, and the photo-restore prep
+  CLI end to end on a synthetic 3-file ZIP (encrypted-only
+  blocked exit 2; decrypted + row plan + one identical
+  existing object → `ready-to-upload`, 2 to upload / 1 skip;
+  conflicting existing object and production target refused).
+  Two prep gaps found and fixed in the same batch: the known
+  staging host/URL (`<ref>.supabase.co`) is now an accepted
+  `--target`, and a decrypted ZIP without `--plan` is blocked
+  instead of `ready-to-upload` with an unchecked `missing=0`.
+  Tests: staging-dr-prep 23, backup-photos-restore 17,
+  auth-relink-plan 28, all passing. This proves the offline
+  logic, guards, and plans compose — it does **not** prove
+  photo files uploaded to the staging bucket and opened
+  through the app, two-account signed-in isolation live, or
+  relink for the other restored users; those remain owed
+  exactly as listed next.
 - Not proven: a full scratch-project restore with photos
   uploaded and opened through the app, relink/sign-in for the
   other restored users, guest-history migration, and

@@ -248,3 +248,27 @@ different legs, provider tail dominates p95, and claim
 still costs 2 DB round trips for cap integrity. Future
 latency claims compare against these figures with the same
 split (claim/provider/wall) and a stated n.
+
+Repeat probe 2026-12-30 ~23:04 PST, same protocol (18
+Gemini calls, held-out fixtures stratified 3/class, 7s
+pace, `--max-calls 18`, deployed
+`cdaa8e573a9a55d8434d49f74c7169c527e2211d`, prompt
+`disposal-guidance-v2-item-form`, model
+`gemini-3.5-flash-lite`, cap 149→166/1000): 18/18 success,
+0 errors, 0 provider calls over 6.5s. Percentiles use the
+repo nearest-rank convention (`eval/score.mjs`), so at
+n=18 p95 is the single slowest call: provider p50 1.29s /
+p95 4.50s, claim p50 576 ms / p95 1.23s, wall p50 2.52s /
+p95 5.96s. Against the `125cd0e` probe above every p50 and
+the provider/wall p95 are lower and claim p95 is higher,
+but this is not a controlled A/B and no improvement is
+claimed: different time of day, a later deployed commit,
+provider tail dominates p95, and n=18 makes p95 one call.
+Artifacts (predictions and attempt log gitignored, local):
+`eval/predictions-gemini-latency-probe-20261230.jsonl`
+(SHA-256
+`6b1a3a345da97b0c72b269ce20af1c809b87d89a6a8db4ed90b860ed06eb1c97`),
+attempt log 18 attempts, head_hash
+`311320685d80b6112227d237cfd3e39061966efa52df9bc2ce81757d02b60f01`
+(verified, chain ok), manifest
+`eval/predictions-gemini-latency-probe-20261230.jsonl.manifest.json`.

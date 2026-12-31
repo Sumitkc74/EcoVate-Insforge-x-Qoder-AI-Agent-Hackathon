@@ -220,9 +220,20 @@ re-uploading blind. Only a `ready-to-upload` plan may be
 uploaded from, batch by batch, under exact keys with no
 upsert; the plan's post-verify list (bucket count, owner opens
 scan/verification/avatar, second-account/anon 404, leaderboard,
-delete decrypted copies) closes the run. This prep is not
+delete decrypted copies) closes the run. A decrypted ZIP
+without `--plan` is blocked, never `ready-to-upload`: the
+row-key cross-check has not run, so `missing=0` would be
+unchecked. `--target` accepts `staging`/`scratch`, the known
+staging ref, its `<ref>.supabase.co` host, or that host's
+`https://` URL; production forms stay refused. Verified
+offline 2026-12-30 on a synthetic 3-file ZIP (encrypted-only
+blocked; decrypted + plan + identical existing object ready
+with 2 to upload / 1 skip; conflict and production target
+refused) — that proves the prep logic only. This prep is not
 proof: photo files restored into staging and opened through
-the app remain unproven until the owner runs it. Manual equivalent:
+the app (scan, verification, avatar; second account/anon
+404) remain unproven until the owner uploads and checks
+them live. Manual equivalent:
 
 ```powershell
 Expand-Archive ecovate-photos.zip -DestinationPath ecovate-photos

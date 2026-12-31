@@ -1,0 +1,35 @@
+{
+  "schema": "ecovate-benchmark-run-manifest/v1",
+  "generated_at": "2026-12-31T07:06:29.641783Z",
+  "provider": "gemini",
+  "deployed_commit": "cdaa8e573a9a55d8434d49f74c7169c527e2211d",
+  "deployed_commits": [
+    "cdaa8e573a9a55d8434d49f74c7169c527e2211d"
+  ],
+  "prompt_versions": [
+    "disposal-guidance-v2-item-form"
+  ],
+  "attribution": {
+    "attempts": 18,
+    "attempts_with_deployed_commit": 18,
+    "attempts_with_prompt_version": 18,
+    "unattributed_attempts": 0
+  },
+  "predictions": {
+    "path": "eval/predictions-gemini-latency-probe-20261230.jsonl",
+    "sha256": "6b1a3a345da97b0c72b269ce20af1c809b87d89a6a8db4ed90b860ed06eb1c97"
+  },
+  "fixtures": {
+    "path": "eval/fixtures-trashnet-heldout.jsonl",
+    "sha256": "065eff4f05e4ea560648ba114a0bf5d8bb647db3ce63f9d909c9cab90336901d"
+  },
+  "attempt_log": {
+    "path": "eval/predictions-gemini-latency-probe-20261230.jsonl.attempts.jsonl",
+    "sha256": "b7ccc31984e5eec30a872f31cbf31f8fb9fbf92f390e0f5dceac987ed499d9f6",
+    "attempts": 18,
+    "head_hash": "311320685d80b6112227d237cfd3e39061966efa52df9bc2ce81757d02b60f01",
+    "chain_ok": true
+  },
+  "result": null,
+  "run": null
+}

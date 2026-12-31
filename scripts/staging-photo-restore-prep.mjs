@@ -33,11 +33,14 @@
  * a different object under a restored key means staging data or
  * a mismatched backup pair); absent objects form the batches.
  *
+ * A decrypted ZIP without --plan is blocked, not ready: the
+ * row-key cross-check never ran, so missing=0 would be unchecked.
+ *
  * Target guard: --target must name staging/scratch (or the known
- * staging project ref); production hosts/refs and anything
- * prod-looking are refused. This is a label guard for a manual
- * step, not proof of where the owner uploads — the checklist
- * still says confirm the project ref out loud.
+ * staging project ref/host/URL); production hosts/refs and
+ * anything prod-looking are refused. This is a label guard
+ * for a manual step, not proof of where the owner uploads —
+ * the checklist still says confirm the project ref out loud.
  *
  * Stdout is counts only (keys embed user ids). The --out plan
  * contains keys + hashes: keep it local, never commit it.
@@ -66,7 +69,17 @@ export function checkTarget(target) {
   if (PROD_MARKERS.some((m) => t.includes(m)) || /\bprod(uction)?\b/.test(t)) {
     return `target ${JSON.stringify(target)} looks like production — refused`;
   }
-  if (t !== STAGING_REF && !t.includes('staging') && !t.includes('scratch')) {
+  // The known staging project by ref, host, or URL — the forms an
+  // owner naturally pastes from the dashboard. Exact match only:
+  // a lookalike host embedding the ref is not accepted on this rule.
+  const stagingForms = [
+    STAGING_REF,
+    `${STAGING_REF}.supabase.co`,
+    `https://${STAGING_REF}.supabase.co`,
+    `https://${STAGING_REF}.supabase.co/`,
+  ];
+  if (!stagingForms.includes(t) &&
+      !t.includes('staging') && !t.includes('scratch')) {
     return `target ${JSON.stringify(target)} does not name staging/scratch — refused`;
   }
   return null;
@@ -189,6 +202,17 @@ export function buildPrepPlan({
   const result = verifyPhotoZip(decrypted.entries, expectedKeys);
   const warnings = [...result.warnings];
   const errors = [...result.errors];
+  if (!expectedKeys) {
+    // Without the row plan the missing-key cross-check never ran,
+    // so missing=0 would mean "unchecked", not "all present".
+    // Never call that ready-to-upload (docs/backup-restore.md:
+    // only a ready plan may be uploaded from).
+    errors.push(
+      'no row plan (--plan restore-plan.json from ' +
+      'backup-restore-isolated.mjs): photo keys the restored ' +
+      'rows need were not cross-checked, so this plan is not ' +
+      'ready to upload from');
+  }
   // Pair seam: JSON rows and photos ZIP should be one backup run.
   const manifestAt = result.manifest?.exported_at ?? null;
   if (planExportedAt && manifestAt &&

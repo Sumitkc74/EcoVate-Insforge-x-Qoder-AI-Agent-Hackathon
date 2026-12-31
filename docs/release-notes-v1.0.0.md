@@ -5,15 +5,18 @@
 > a 1.0.0 announcement until every gate below is met and the
 > owner explicitly approves the bump, tag, and push.
 > Prepared 2026-12-24 as readiness prep; gates updated
-> 2026-12-28 (rate-limit SQL 11+12 run in production,
-> GitHub secret replaced with an `sb_secret…` key,
-> Maintenance run #7 green at `d571411`; independent
-> disposal accuracy adopted as a mandatory v1 gate and
-> unmet; Groq 227/300 non-error, benchmark cap still 1000;
+> 2026-12-30 at HEAD `cdaa8e5` (CI green — but `cdaa8e5`
+> is not a release commit, so gate 9 stays unmet;
+> `ECOVATE_SIGNING_SECRET` configured in Vercel Production
+> and Preview and production redeployed 2026-12-30;
+> migrations 0020 and 0021 both run in production and
+> staging 2026-12-29; Groq 227/300 non-error, benchmark
+> cap still 1000; paper item-form prompt shipped and
+> paired-96 measured; latency re-probe n=18 recorded;
+> independent disposal accuracy mandatory and unmet;
 > staging photo-file restore/open and multi-account auth
-> still unproven). Code fixes in the current local batch
-> are pending push/deploy/verification and are not counted
-> as done or live in this file.
+> still unproven). Gates remain **4/12 met**. This docs
+> sync itself is local and unpushed.
 
 ## Measurable release gates
 
@@ -24,25 +27,30 @@ Where a numeric pass mark would be a judgement call, the
 gate is *measured and reported* and the pass mark is flagged
 as an owner decision — this document does not invent one.
 
-| # | Gate | Measurable criterion | Evidence | Status 2026-12-28 |
+| # | Gate | Measurable criterion | Evidence | Status 2026-12-30 |
 | --- | --- | --- | --- | --- |
-| 1 | Material accuracy measured on held-out images | 300/300 attempted on fixtures disjoint from any tuning set; exact + Wilson 95% CI, per-class P/R/F1, confusion, availability and latency reported separately in `eval/RESULTS.md` | Held-out run 2026-12-25: exact 0.913 (274/300, CI 0.876–0.940), macro F1 0.928, trash P/R/F1 0.836/0.920/0.876, `gemini-3.5-flash-lite`; second dataset 2026-12-26: Garbage Dataset v2 indoor-filtered exact 0.767 (184/240); disposal-prompt re-run on the same held-out fixtures exact 0.887 (266/300, paired McNemar p = 0.134 vs 0.913 — not a proven regression, and not a fresh held-out verdict); disposal routes 117 oracle-material cases route exact 0.581 before / 1.000 after jurisdiction-aware routing (consistency check, not photo accuracy) | **Met** (measurement gate; no accuracy pass mark has been set — owner decision if one is wanted) |
+| 1 | Material accuracy measured on held-out images | 300/300 attempted on fixtures disjoint from any tuning set; exact + Wilson 95% CI, per-class P/R/F1, confusion, availability and latency reported separately in `eval/RESULTS.md` | Held-out run 2026-12-25: exact 0.913 (274/300, CI 0.876–0.940), macro F1 0.928, trash P/R/F1 0.836/0.920/0.876, `gemini-3.5-flash-lite`; second dataset 2026-12-26: Garbage Dataset v2 indoor-filtered exact 0.767 (184/240); disposal-prompt re-run on the same held-out fixtures exact 0.887 (266/300, paired McNemar p = 0.134 vs 0.913 — not a proven regression, and not a fresh held-out verdict); disposal routes 117 oracle-material cases route exact 0.581 before / 1.000 after jurisdiction-aware routing (consistency check, not photo accuracy); paper item-form prompt `disposal-guidance-v2-item-form` (pushed `10d8e07`) paired-96 exact 0.906 (87/96) vs baseline 0.927 (89/96), McNemar p = 0.6875, paper 11/16 recycle with usable item form on all 16 — tuning-adjacent regression check, prompt kept; latency re-probe n=18 (deployed `125cd0e`): provider p50 1.33s / p95 4.78s, claim p50 616 ms / p95 1.15s, wall p50 2.79s / p95 6.18s — recorded baseline, not a controlled before/after (`docs/benchmark-reproducibility.md`) | **Met** (measurement gate; no accuracy pass mark has been set — owner decision if one is wanted) |
 | 2 | Fallback provider measured | Groq completes 300/300 attempted rows on the same fixtures; provider failures counted separately from accuracy; no provider comparison quoted before then | Reconciled 2026-12-30: 227/300 non-error (228 rows recorded, 73 remain), exact 0.833 partial (189/227) (availability-confounded) — no completed run, nothing quotable yet | **Not met** — finish the 300, then score |
 | 3 | Benchmark cap restored | `BENCHMARK_DAILY_CAP` removed from Vercel Production (default 40/day) and redeployed after any benchmark run | Still raised to 1000 on 2026-12-27 while the Groq and Gemini disposal runs finish; restore to 40 only after completion | **Not met** |
 | 4 | Verification error rates measured on real photos | Reporting set collected per `docs/verify-real-photo-protocol.md` (≥50 legit, ≥65 illegit verdict rows across the named scenarios, plus duplicate-check attempts); FAR / legit-not-approved / inconclusive reported with counts, Wilson CIs, scenario mix, provider/model, dataset version; `APPROVAL_CONFIDENCE` confirmed or changed with that evidence recorded | 0 real labelled rows; `eval/verify/` is a 600-case synthetic scaffold that must not be used to pick or justify the threshold | **Not met** — needs staged real attempts with consenting participants |
 | 5 | Environmental claims match evidence | Either assumed weights validated (n ≥ 30 measured items per packaging type, `docs/weights-validation.md`) or every doc/UI surface keeps calling weights assumed and figures estimates with ranges (`docs/environmental-methodology.md` uncertainty budget) | Weights still unvalidated (0 physical weighings — blocked); online-sourced weights check (`docs/weights-online-sourced-check.md`, not measured data) and material-aware weights shipped in `469485d`; methodology, limitations and UI labelling state assumed/estimated | **Met via the labelling route** — re-check at release; do not upgrade wording without the data |
 | 6 | Regional guidance sourced and dated | Every city panel shows publisher, source link and checked date; general guidance labelled not-checked-for-your-city; sources re-checked within 90 days before release (or on guide-edition change) and dates updated | Seattle 2026-12-23, King County + Portland 2026-12-24; labelling audit in `docs/location-guidance-plan.md` (2026-12-25, incl. Portland-Maine matching fix) | **Met now**; the 90-day re-check is due again if release slips past 2027-03-24 |
 | 7 | Staging isolation proven live | Green live staging-isolation run (`tests/cross-account-isolation.mjs` against the staging Supabase project `ppdtwqmpnrvstnksmdkb`) on the release commit, result and date recorded | Anonymous RLS 2/2 and guest A/B isolation passed against staging (2026-12-26, but against demo data — the insert-only restore chunks had left demo rows in place, proven 2026-12-27); staging now holds a verified replace-restore of production rows (2026-12-27, leaderboard 64/35/35) and the owner signed in on staging after a guarded auth relink (35 points, 3 scans, 3 projects shown in-app), but multi-account auth is unproven (isolation has not been re-run against restored data, other users have not been relinked/signed in), the saved-scan photo-open live check is still pending, and there is no green run on a release commit | **Not met** (partial evidence; pending items named) |
-| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Staging replace-restore of a fresh production backup done by the owner 2026-12-27 (users 4, scans 13, user_actions 22, usage_attempts 7, diy_idea_cache 6; verify chunk leaderboard 64/35/35 matching production; demo rows wiped — the 2026-12-26 insert-only chunks had not removed them); owner auth relink/sign-in proven later 2026-12-27 (staging Google provider enabled, Auth Site URL/redirect fixed from localhost default, fresh sign-in created an empty identity, guarded verified-email relink SQL run by owner, app then showed 35 points, 3 scans, 3 projects (2 approved), leaderboard 35); photo-file restore/open still unproven (no files in staging bucket, no restored photo opened through the app), so the row/photo-count criterion is not fully met; the JSON export is sequential across tables, not a point-in-time snapshot, so snapshot consistency is not guaranteed by it (`docs/backup-restore.md`); fresh photos backup 2026-12-26 decrypt-verified by the owner; saved-scan photo-open live check, multi-account auth (other users' relink and signed-in isolation), and snapshot-consistent backup proof still pending. Paginated count-verified backup export (all 7 user tables, exact count per page) is built locally 2026-12-27, unpushed/undeployed — it is not live evidence until pushed, deployed, and a fresh backup taken with it | **Not met** (partial evidence; pending items named) |
-| 9 | CI green on the release commit | Typecheck, tests, build, e2e, lint and CodeQL all green on the exact commit to be tagged; commit hash recorded here | No release commit exists yet | **Not met** (by construction until release) |
-| 10 | Limitations honest at release | `docs/limitations.md` quotes no number beyond gates 1–6 evidence; README/CHANGELOG numbers match `eval/RESULTS.md` corrected figures | Limitations updated through 2026-12-28 (held-out 0.913, disposal-prompt 0.887, Garbage v2 indoor 0.767, disposal route 0.581 → 1.000 oracle-material consistency, Groq 228 recorded / 227 non-error exact 0.833 partial, RealWaste external 60 exact 0.833) | **Met now**; re-check on the release commit |
+| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Staging replace-restore of a fresh production backup done by the owner 2026-12-27 (users 4, scans 13, user_actions 22, usage_attempts 7, diy_idea_cache 6; verify chunk leaderboard 64/35/35 matching production; demo rows wiped — the 2026-12-26 insert-only chunks had not removed them); owner auth relink/sign-in proven later 2026-12-27 (staging Google provider enabled, Auth Site URL/redirect fixed from localhost default, fresh sign-in created an empty identity, guarded verified-email relink SQL run by owner, app then showed 35 points, 3 scans, 3 projects (2 approved), leaderboard 35); photo-file restore/open still unproven (no files in staging bucket, no restored photo opened through the app), so the row/photo-count criterion is not fully met; the JSON export is sequential across tables, not a point-in-time snapshot, so snapshot consistency is not guaranteed by it (`docs/backup-restore.md`); fresh photos backup 2026-12-26 decrypt-verified by the owner; saved-scan photo-open live check, multi-account auth (other users' relink and signed-in isolation), and snapshot-consistent backup proof still pending. Paginated count-verified backup export (all 7 user tables, exact count per page) is in the pushed code at `cdaa8e5` — it is still not restore evidence until a fresh backup is taken with it and that backup is restored with row/photo counts checked | **Not met** (partial evidence; pending items named) |
+| 9 | CI green on the release commit | Typecheck, tests, build, e2e, lint and CodeQL all green on the exact commit to be tagged; commit hash recorded here | CI is green at HEAD `cdaa8e5` (2026-12-30), but `cdaa8e5` is not a release commit: no version bump, no `v1.0.0` tag, no owner release approval | **Not met** — gate 9 is the exact release commit only; green CI on a non-release HEAD does not count |
+| 10 | Limitations honest at release | `docs/limitations.md` quotes no number beyond gates 1–6 evidence; README/CHANGELOG numbers match `eval/RESULTS.md` corrected figures | Limitations updated through 2026-12-30 (held-out 0.913, disposal-prompt 0.887, Garbage v2 indoor 0.767, disposal route 0.581 → 1.000 oracle-material consistency, Groq 228 recorded / 227 non-error exact 0.833 partial, RealWaste external 60 exact 0.833, reserve-150 material 0.880 / proxy route 0.667 recorded, paper item-form paired-96 0.906, latency re-probe n=18 wall p50 2.79s / p95 6.18s) | **Met now**; re-check on the release commit |
 | 11 | Owner approval | Owner explicitly approves: bump `package.json` to `1.0.0`, date the CHANGELOG section, tag `v1.0.0`, push (see `docs/release-tagging.md`) | Not requested yet | **Not met** |
-| 12 | Independent disposal accuracy (mandatory) | Adopted 2026-12-28 thresholds in `docs/eval/acceptance-thresholds.md` met on an independent human-labelled disposal dataset (≥200 items, ≥20 support per definitive route, ≥3 jurisdictions; route exact ≥ 0.90, Wilson lower ≥ 0.85, recyclable exact ≥ 0.95, false-recyclable = 0, specialist recall ≥ 0.95, per-route recall ≥ 0.85, abstention ≤ 0.15). Oracle/proxy results do not count | No independent dataset exists; oracle 117/117 is a consistency check and the photo e2e route exact 0.640 is a coarse-label proxy — neither is independent disposal accuracy. No fresh untouched dataset for the shipped prompt either | **Not met** — mandatory gate; adoption is the wording, not evidence |
+| 12 | Independent disposal accuracy (mandatory) | Adopted 2026-12-28 thresholds in `docs/eval/acceptance-thresholds.md` met on an independent human-labelled disposal dataset (≥200 items, ≥20 support per definitive route, ≥3 jurisdictions; route exact ≥ 0.90, Wilson lower ≥ 0.85, recyclable exact ≥ 0.95, false-recyclable = 0, specialist recall ≥ 0.95, per-route recall ≥ 0.85, abstention ≤ 0.15). Oracle/proxy results do not count | No independent dataset exists; oracle 117/117 is a consistency check, the photo e2e route exact 0.640 is a coarse-label proxy, and the frozen reserve-150 (evaluated once 2026-12-29: material exact 0.880, proxy route exact 0.667 recorded / 0.673 recomputed, false-recyclable 1/150) is a coarse-label proxy now tuning-adjacent — none is independent disposal accuracy. The paper item-form paired-96 (0.906) is likewise a tuning-adjacent regression check. No fresh untouched dataset for the shipped prompt either | **Not met** — mandatory gate; adoption is the wording, not evidence |
 
-Summary: gates 1, 5, 6, 10 met (6 and 10 need a re-check at
-release time); gates 2, 3, 4, 7, 8, 9, 11, 12 not met.
+Summary: **4/12 met** — gates 1, 5, 6, 10 met (6 and 10
+need a re-check at release time); gates 2, 3, 4, 7, 8, 9,
+11, 12 not met. Nothing in the 2026-12-30 state above
+(signing secret, migrations 0020/0021, paper form, latency
+probe, green CI at `cdaa8e5`) closes another gate: those
+are ops/code state, and gate 9 counts only the exact
+release commit.
 
-Partial / blocked, named (2026-12-28):
+Partial / blocked, named (2026-12-30):
 
 - **Independent disposal dataset** — does not exist; the
   adopted mandatory gate 12 is unmet (oracle/proxy only).
@@ -51,8 +59,10 @@ Partial / blocked, named (2026-12-28):
 - **Real verify photos** — 0 real labelled rows; error
   rates unknown, threshold uncalibrated on real data.
 - **Fresh dataset** — none collected; held-out fixtures
-  have been reused for prompt re-runs, so no fresh
-  untouched verdict for the shipped prompt.
+  have been reused for prompt re-runs and the reserve-150
+  has been evaluated once (now tuning-adjacent, must not
+  be re-tuned on), so no fresh untouched verdict for the
+  shipped prompt.
 - **Staging photo files** — restore into the staging
   bucket and opening a restored photo through the app are
   both unproven.
@@ -67,9 +77,15 @@ Partial / blocked, named (2026-12-28):
 - **Benchmark cap** — still 1000; restore 1000 → 40 after
   the Groq run finishes, then redeploy and verify.
 
-None of these can be closed by documentation. Code fixes
-in the current local batch are pending and are not counted
-above as done or live.
+None of these can be closed by documentation.
+Closed non-gate items, for the record (2026-12-30):
+`ECOVATE_SIGNING_SECRET` configured in Vercel Production
+and Preview with production redeployed (signing no longer
+falls back to the service key in production; values not
+recorded), and migrations 0020 and 0021 both run in
+production and staging (2026-12-29). This docs sync is
+local and unpushed; HEAD `cdaa8e5` is the last pushed
+commit and its CI is green.
 
 ## What changed since the first draft (2026-12-24)
 
@@ -148,9 +164,49 @@ above as done or live.
 - Groq reconciled at 227/300 non-error (2026-12-30 leg);
   benchmark cap
   still 1000 pending completion, then restore to 40.
-- Other code fixes in the current local batch are pending
-  push/deploy/verification; nothing in this section claims
-  them as done or live.
+- Other code fixes in the then-local batch were pending
+  push/deploy/verification at that date; see the
+  2026-12-30 section below for their current state.
+
+## What changed 2026-12-30
+
+- HEAD `cdaa8e5` (review-16: jurisdiction clarification,
+  structured dimensions, attempt-log lock heartbeat,
+  Groq 227/300 record) is pushed and CI is green. That
+  does **not** meet gate 9, which is green CI on the exact
+  release commit to be tagged — no such commit, bump, tag,
+  or owner approval exists yet. Gates stay 4/12.
+- `ECOVATE_SIGNING_SECRET` configured in Vercel Production
+  and Preview by the owner and production redeployed
+  2026-12-30 (values not recorded); production signing no
+  longer falls back to the service key.
+- Migrations 0020 (`scans.disposal_input`) and 0021 (users
+  RLS: no self-update, restricted insert) both run in
+  production and staging (owner, 2026-12-29;
+  `docs/migration-verification.md`).
+- Groq 227/300 non-error (228 recorded, 73 remain), exact
+  0.833 partial — availability-confounded, not quotable;
+  benchmark cap still 1000, restore to 40 only after the
+  run completes (gates 2 and 3 unmet).
+- Paper item-form prompt `disposal-guidance-v2-item-form`
+  shipped (`10d8e07`): recognised clean paper forms reach
+  the `paper-forms` rule; tissue/coated/formless stay
+  fail-safe. Paired-96 exact 0.906 vs baseline 0.927,
+  McNemar p = 0.6875, paper 11/16 recycle — prompt kept,
+  tuning-adjacent, not independent disposal accuracy.
+- Latency re-probe n=18 (deployed `125cd0e`): provider
+  p50 1.33s / p95 4.78s, claim p50 616 ms / p95 1.15s,
+  wall p50 2.79s / p95 6.18s. Recorded baseline only —
+  different legs from the pre-push n=6 split leg, provider
+  tail dominates p95, no controlled before/after claim.
+- Still partial/blocked, named: independent disposal
+  dataset (none, gate 12), Groq 73 rows remain (gate 2),
+  benchmark cap 1000 (gate 3), real verify photos 0
+  labelled rows (gate 4), staging photo-file restore/open
+  and multi-account auth unproven (gates 7–8), snapshot
+  consistency unproven, physical weighings 0 (gate 5 met
+  only via labelling), release commit/approval absent
+  (gates 9, 11).
 
 ## Draft release notes (fill in bracketed numbers at release)
 

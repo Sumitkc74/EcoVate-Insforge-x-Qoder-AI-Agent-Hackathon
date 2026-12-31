@@ -24,7 +24,10 @@ const { validateBackup } = await import('../scripts/backup-restore-test.mjs');
 check('staging/scratch/known ref targets accepted',
   prep.checkTarget('staging') === null &&
   prep.checkTarget('scratch-2026') === null &&
-  prep.checkTarget(prep.STAGING_REF) === null);
+  prep.checkTarget(prep.STAGING_REF) === null &&
+  prep.checkTarget(`${prep.STAGING_REF}.supabase.co`) === null &&
+  prep.checkTarget(`https://${prep.STAGING_REF}.supabase.co/`) === null &&
+  Boolean(prep.checkTarget(`evil-${prep.STAGING_REF}.supabase.co`)));
 check('production targets refused',
   Boolean(prep.checkTarget('production')) &&
   Boolean(prep.checkTarget('bbjyzqowxnanwpplxogl.supabase.co')) &&
@@ -103,6 +106,7 @@ const photoFiles = [
   const plan = prep.buildPrepPlan({
     target: 'staging', encrypted: null,
     decrypted: { entries }, existing,
+    expectedKeys: photoFiles.map((f) => f.name),
   });
   check('identical existing skipped; different/unverifiable conflict blocks',
     !plan.ok && plan.status === 'blocked-verification-failed' &&
@@ -111,6 +115,7 @@ const photoFiles = [
   const resumed = prep.buildPrepPlan({
     target: 'staging', encrypted: null,
     decrypted: { entries },
+    expectedKeys: photoFiles.map((f) => f.name),
     existing: photoFiles.map((f, i) => ({
       key: f.name, sha256: verified.files[i].sha256,
     })),
@@ -130,6 +135,17 @@ const photoFiles = [
   check('missing key blocks; mismatched pair dates warn',
     !plan.ok && plan.counts.missing_keys === 1 &&
     plan.warnings.some((w) => /mismatched backup pair|intended backup pair/.test(w)));
+}
+{
+  // Decrypted ZIP alone: missing=0 would be unchecked, not proven.
+  const plan = prep.buildPrepPlan({
+    target: 'staging', encrypted: null,
+    decrypted: { entries: zipEntries(photoFiles) },
+  });
+  check('decrypted without row plan is blocked, never ready',
+    !plan.ok && plan.status === 'blocked-verification-failed' &&
+    plan.counts.rows_need_keys === null &&
+    plan.errors.some((e) => /not cross-checked/.test(e)));
 }
 {
   const src = readFileSync(

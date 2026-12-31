@@ -184,6 +184,33 @@ composes — it does **not** prove staging RLS, the deployed
 photo proxy, or Google sign-in, and must be quoted that way.
 The live check above remains the proof.
 
+### Offline run recorded 2026-12-30 (HEAD `cdaa8e5`, local)
+
+Re-run locally, no network, no staging fixtures, nothing
+uploaded or signed into:
+
+- `node tests/cross-account-isolation.mjs` (dry-run, no env):
+  plan printed, every live fixture listed missing, exit 0.
+  A synthetic guard probe (production app host, identical A/B
+  tokens, half-set RLS variables, Supabase host missing from
+  the allowlist) produced all four warnings — each is a
+  live-mode refusal before any request.
+- `node scripts/isolation-multi-auth-dry-run.mjs`: 107
+  assertions, 0 failures; relink mapped 3, guest 1,
+  duplicates 2, unmapped 2 left untouched.
+- `node scripts/concurrency-staging.mjs` (dry-run): plan
+  only, no fixtures present, nothing sent.
+
+What this proves: the dry-run/guard logic and the synthetic
+relink + isolation predicates compose offline. What it does
+**not** prove, still owed live with two real staging
+accounts: Google sign-in for A and B, History/Dashboard
+isolation on the deployed app, direct PostgREST/RLS answers,
+the deployed photo proxy (owner 200, B/anon 404), and
+B-deletes-A's-scan refused with A's scan surviving. Quote
+the offline run only as a substitute, never as isolation
+proven.
+
 ## Concurrency races on staging
 
 `scripts/concurrency-staging.mjs` is the companion live check:

@@ -5,7 +5,53 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
-- 2026-12-30 review-16 batch (local, unpushed):
+- 2026-12-30 latency repeat probe (local, unpushed): same
+  bounded protocol as the recorded baseline — 18 Gemini
+  calls, held-out fixtures stratified 3/class, 7s pace,
+  deployed `cdaa8e5`, 18/18 success, cap 149→166/1000.
+  Nearest-rank percentiles (p95 at n=18 is the slowest
+  single call): provider p50 1.29s / p95 4.50s, claim
+  p50 576 ms / p95 1.23s, wall p50 2.52s / p95 5.96s.
+  Not a controlled A/B vs the `125cd0e` probe (different
+  time/commit, provider tail dominates p95) — no latency
+  improvement claimed. Detail and artifact hashes in
+  `docs/benchmark-reproducibility.md`.
+
+- 2026-12-30 staging/DR offline substitutes (local,
+  unpushed): cross-account isolation dry-run + guard probe,
+  isolation/multi-auth dry-run (107 assertions), synthetic
+  restore rehearsal, backup validators/simulation, and
+  photo-restore prep CLI on a synthetic ZIP all pass offline;
+  prep now accepts the known staging host/URL as `--target`
+  and blocks a decrypted ZIP without `--plan` instead of
+  reporting an unchecked `missing=0` as ready. Substitute
+  only — live two-account isolation and photo upload/open
+  through the staging app remain unproven
+  (`docs/staging-isolation.md`, `docs/disaster-recovery.md`,
+  `docs/backup-restore.md`).
+
+- 2026-12-30 gates docs sync (local, unpushed): release
+  notes, limitations, and this changelog synced to HEAD
+  `cdaa8e5` (CI green, but not a release commit — gate 9
+  counts only the exact tagged commit, so it stays
+  unmet). Gates remain 4/12 (1, 5, 6, 10 met; 2, 3, 4, 7,
+  8, 9, 11, 12 not met). Recorded current state:
+  `ECOVATE_SIGNING_SECRET` configured in Vercel Production
+  and Preview, production redeployed 2026-12-30;
+  migrations 0020 and 0021 both run in production and
+  staging (2026-12-29); Groq 227/300 non-error (228
+  recorded, 73 remain, exact 0.833 partial, cap still
+  1000); paper item-form prompt paired-96 exact 0.906,
+  paper 11/16 recycle; latency re-probe n=18 wall
+  p50 2.79s / p95 6.18s (baseline, not controlled
+  before/after). Partial/blocked unchanged and named in
+  `docs/release-notes-v1.0.0.md`: independent disposal
+  dataset (none), Groq completion, benchmark-cap restore,
+  real verify photos (0), staging photo-file restore/open,
+  multi-account auth, snapshot consistency, physical
+  weighings (0), release commit/owner approval.
+
+- 2026-12-30 review-16 batch (pushed `cdaa8e5`, CI green):
   jurisdiction-aware clarification answers now save without
   sending place (server validates the sequence against every
   sourced jurisdiction, stores none); size questions are
@@ -43,17 +89,23 @@ Dates are when the change landed on `main`.
   (no cap+1 row fetches), parallel post-claim counts and
   scan pre-checks, claim_ms kept in attempt logs. Live
   probe: provider p50 ~1.5s, claim p50 603 ms, wall p50
-  3.24s (n=6 split leg); reserve p95 7.36s remains
-  provider tail — no timeout/downscale distortion.
+  3.24s (n=6 split leg, pre-push); reserve p95 7.36s
+  remains provider tail — no timeout/downscale
+  distortion. Post-deploy re-probe 2026-12-30 (n=18,
+  deployed `125cd0e`): provider p50 1.33s / p95 4.78s,
+  claim p50 616 ms / p95 1.15s, wall p50 2.79s /
+  p95 6.18s — recorded baseline, not a controlled
+  before/after (different legs, provider tail dominates
+  p95).
 
-- 2026-12-30 Groq bounded leg (local, unpushed): 223 ->
+- 2026-12-30 Groq bounded leg (pushed `d6db624`): 223 ->
   225/300 non-error (226 recorded, 75 remain), capped at 30
   calls, paced 10s, stopped by repeated HTTP 503 after 4
   calls; attempt log 12 attempts (6 success, 6
   provider_error), exact 0.831 partial — availability
   finding stands, resume only in bounded legs.
 
-- 2026-12-30 review-19 batch (local, unpushed): critical
+- 2026-12-30 review-19 batch (pushed `b8ba8bc`): critical
   scan-persistence columns are declared up front and fail
   atomically (no partial dedupe update reported as 503);
   disposal clarification answers can be saved explicitly
@@ -73,10 +125,12 @@ Dates are when the change landed on `main`.
   exact 0.830 partial — availability finding stands, resume
   only in bounded legs. Migrations 0020 and 0021 ran in
   production and staging (owner, 2026-12-29).
-  ECOVATE_SIGNING_SECRET still owner-set in Vercel (fallback
-  to service key until then).
+  ECOVATE_SIGNING_SECRET was still owner-set in Vercel at
+  that point (service-key fallback); superseded
+  2026-12-30 — configured in Production and Preview and
+  production redeployed (see review-16 entry above).
 
-- 2026-12-29 fix-first review batch (local, unpushed): orphan
+- 2026-12-29 fix-first review batch (pushed `9e36372`): orphan
   storage cleanup moved out of guest creation into the
   maintenance job only (the in-app sweep read unpaged, so past
   1000 rows a referenced photo could be deleted); guest pool,
@@ -95,7 +149,7 @@ Dates are when the change landed on `main`.
   LICENSE (MIT) added; supplies sync and scan tips extracted
   from the results/scan pages.
 
-- 2026-12-29 review-18 batch (local, unpushed): dedupe
+- 2026-12-29 review-18 batch (pushed `b125517`): dedupe
   preserves corrected weight/shares; one environmental
   calculation for preview/saved/reward; interactive disposal
   clarification without rescan; scan persistence drops only

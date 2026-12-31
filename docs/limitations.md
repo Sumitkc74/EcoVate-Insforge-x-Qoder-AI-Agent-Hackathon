@@ -58,6 +58,13 @@ guess from the UI.
   already produces JPEG; the server cannot tell a camera photo
   from a gallery upload, so the handwritten one-time code in
   the photo is the fresh-evidence check, not the capture source.
+- Signing/ops state (2026-12-30): the dedicated
+  `ECOVATE_SIGNING_SECRET` is configured in Vercel
+  Production and Preview and production was redeployed,
+  so production guest-token signing no longer falls back
+  to the service key. Migrations 0020 and 0021 have both
+  run in production and staging (2026-12-29). Neither
+  changes any accuracy or release-gate claim below.
 - Leaderboard scores can lag a new completion by up to a
   minute (the board is cached). Privacy changes do not lag:
   opting out, renaming, changing your avatar, or deleting
@@ -86,8 +93,16 @@ guess from the UI.
   consistency check against the same sourced guides, not
   independent or photo accuracy.
   Groq has no completed 300 run (227/300 non-error, 228
-  recorded, exact 0.831 partial, still in progress
-  2026-12-30), so no provider comparison is quoted. The
+  recorded, 73 remain, exact 0.833 partial,
+  availability-confounded, still in progress 2026-12-30),
+  so no provider comparison is quoted. The paper
+  item-form prompt (`disposal-guidance-v2-item-form`,
+  2026-12-30) measured paired-96 exact 0.906 (87/96) vs
+  baseline 0.927 (89/96) on the same held-out ids
+  (McNemar p = 0.6875, no measurable regression; paper
+  11/16 recycle with a usable item form on all 16) —
+  tuning-adjacent regression check, not a fresh
+  generalization or independent disposal claim. The
   `physical-observation-v1` prompt (2026-12-27) measured
   paired-96 exact 0.844 on 2026-12-28, below the prior
   prompt's 0.927 on the same ids (McNemar p=0.039), and was
@@ -114,14 +129,15 @@ guess from the UI.
   Seattle-guideline-based recycle/trash/compost/specialized
   model card, publishes no licensed dataset and its labels
   are class-level remappings without condition. A fresh
-  untouched TrashNet reserve (150 unused images, 25/class,
-  coarse-label proxy only, never evaluated) is specified in
-  `eval/disposal-reserve/` but not yet frozen: its hash
-  manifest still has to be generated and overlap verified
-  before any evaluation, and even then it is a proxy
-  regression check with no jurisdiction and only
+  frozen TrashNet reserve (150 images, 25/class,
+  coarse-label proxy only) in `eval/disposal-reserve/`
+  was evaluated once on 2026-12-29: material exact 0.880
+  (132/150), proxy route exact 0.667 recorded (100/150;
+  0.673 recomputed), false-recyclable 1/150. It is a
+  proxy regression check with no jurisdiction and only
   recycle/general-waste routes, not independent disposal
-  accuracy. The 117-case oracle result and the
+  accuracy, and it is now tuning-adjacent — it must not
+  be re-tuned on. The 117-case oracle result and the
   coarse-label photo proxy above are consistency/proxy
   checks, not substitutes. Verification false-accept/reject
   rates on real photos and physical weighings are likewise
@@ -136,3 +152,10 @@ guess from the UI.
   The JSON backup export is sequential across tables, not a
   point-in-time snapshot, so snapshot consistency is not
   guaranteed by it (`docs/backup-restore.md`).
+- Latency is a small-sample baseline, not a guarantee:
+  the 2026-12-30 live re-probe (n=18 Gemini calls,
+  deployed `125cd0e`) measured provider p50 1.33s /
+  p95 4.78s, claim p50 616 ms / p95 1.15s, and wall
+  p50 2.79s / p95 6.18s. The provider tail dominates
+  p95; n=18 across different legs is not a controlled
+  before/after comparison (`docs/benchmark-reproducibility.md`).
