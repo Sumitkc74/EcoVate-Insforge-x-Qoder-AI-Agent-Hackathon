@@ -884,9 +884,11 @@ nothing above is changed.
   2/25 recycle, 22/25 `check_local_rules` — fail-safe
   abstention on paper form, counted as proxy misses.
 
-## Paper item-form prompt — pre-registered paired eval (2026-12-30, not yet run)
+## Paper item-form prompt — paired eval (2026-12-30, run)
 
-`disposal-guidance-v2-item-form` (local, unpushed) adds one
+`disposal-guidance-v2-item-form` (pushed `10d8e07`,
+CI #63 + CodeQL #57 green, live exact commit verified)
+adds one
 thing to both vision prompts: an explicit physical `item`
 form field (newspaper / magazine / mail / office paper /
 tissue / towel / napkin / receipt / coated, only when
@@ -926,3 +928,18 @@ over the reserve's 2/25. The held-out set is
 tuning-adjacent; this is a regression check, not a fresh
 generalization claim, and not independent disposal
 accuracy.
+
+Result (2026-12-30, deployed `10d8e07`, 96/96, 0 errors,
+attempt log 96 success, head
+`64d216681ad05a6876f1f20333d381f0545a278aedddce7021bee4572c45ce2d`,
+chain verified): candidate exact **0.906** [share of all
+images matching label] (87/96) vs baseline 0.927 (89/96);
+valid-only **0.946** [correct among concrete answers]
+(87/92); discordant 4 vs 2, McNemar p = 0.6875 — below
+baseline but not a measurable regression, criterion not
+triggered. Paper: all 16 rows arrived with a usable item
+form, 11/16 routed recycle (4 check-local, 1 general
+waste; that row was also the paper material miss) vs
+reserve 2/25 recycle — coverage improved as intended.
+Prompt kept; no revert. Predictions gitignored
+(`predictions-gemini-item-form-paired96.jsonl`).

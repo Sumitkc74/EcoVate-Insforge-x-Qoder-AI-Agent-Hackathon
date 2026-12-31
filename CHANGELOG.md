@@ -5,15 +5,18 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
-- 2026-12-30 paper item form (local, unpushed): both vision
+- 2026-12-30 paper item form (pushed `10d8e07`, CI/live
+  green): both vision
   prompts ask for the physical `item` form explicitly
   (prompt `disposal-guidance-v2-item-form`); parser treats
   "unknown" form as null. Recognised clean paper forms now
   reach the `paper-forms` rule instead of abstaining
   formless; tissue/coated/formless stay fail-safe.
-  Pre-registered paired-96 eval + revert criterion in
-  `eval/RESULTS.md` — candidate measurable only after
-  deploy (keys in Vercel, no prompt override).
+  Paired-96 eval: exact 0.906 vs baseline 0.927, McNemar
+  p = 0.6875 (no measurable regression), paper 11/16
+  recycle with usable item form on all 16 — pre-registered
+  revert criterion not triggered, prompt kept. Detail in
+  `eval/RESULTS.md`.
 
 - 2026-12-30 latency: exact head counts
   for benchmark/attempt/guest-pool/global/velocity caps
