@@ -51,3 +51,4 @@ next-env.d.ts
 /eval/predictions*.jsonl
 /eval/fixtures-garbage-v2-indoor.jsonl
 /eval/fixtures-realwaste-household.jsonl
+/eval/fixtures-trashnet-paired96.jsonl

@@ -883,3 +883,46 @@ nothing above is changed.
   19/25 = 0.760 (recorded route). Paper is the weak route:
   2/25 recycle, 22/25 `check_local_rules` — fail-safe
   abstention on paper form, counted as proxy misses.
+
+## Paper item-form prompt — pre-registered paired eval (2026-12-30, not yet run)
+
+`disposal-guidance-v2-item-form` (local, unpushed) adds one
+thing to both vision prompts: an explicit physical `item`
+form field (newspaper / magazine / mail / office paper /
+tissue / towel / napkin / receipt / coated, only when
+visible; "unknown" otherwise). Parser and disposal engine
+already consumed `item`; no prompt asked for it, which is
+why clean reserve paper abstained 22/25. Unit coverage:
+`tests/paper-item-form.test.mjs` (recognised forms recycle
+via `paper-forms`; tissue/coated/formless stay
+check-local).
+
+The candidate cannot be measured before deploy: provider
+keys live only in Vercel and the benchmark route takes no
+prompt override. Minimal paired eval, to run immediately
+after the push/deploy that ships it, on the same 96
+held-out ids (16/class) as the 2026-12-27 baseline
+(exact 0.927 [share matching label], 89/96,
+`predictions-gemini-prompt2-paired96.jsonl`):
+
+    # eval/fixtures-trashnet-paired96.jsonl = the baseline
+    # file's 96 ids filtered from the held-out fixtures
+    # (gitignored, regenerate from the baseline ids).
+    python3 ~/workspace/custom-connectors/custom.ecovate/bin/benchmark.py \
+        --fixtures eval/fixtures-trashnet-paired96.jsonl \
+        --out eval/predictions-gemini-item-form-paired96.jsonl \
+        --limit 96 --max-calls 110 --pace-ms 7000
+    node eval/compare-prompt-versions.mjs --coarse \
+        eval/fixtures-trashnet-paired96.jsonl \
+        eval/predictions-gemini-prompt2-paired96.jsonl \
+        eval/predictions-gemini-item-form-paired96.jsonl
+
+Revert criterion, fixed in advance: revert the prompt if
+candidate exact is below baseline with McNemar p < 0.10
+(the physical-observation-v1 regression was 0.844 vs
+0.927, p = 0.039), or if paper rows still arrive without a
+usable item form / paper recycle coverage does not improve
+over the reserve's 2/25. The held-out set is
+tuning-adjacent; this is a regression check, not a fresh
+generalization claim, and not independent disposal
+accuracy.

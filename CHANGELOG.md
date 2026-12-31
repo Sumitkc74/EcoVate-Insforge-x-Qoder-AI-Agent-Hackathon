@@ -5,6 +5,16 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-30 paper item form (local, unpushed): both vision
+  prompts ask for the physical `item` form explicitly
+  (prompt `disposal-guidance-v2-item-form`); parser treats
+  "unknown" form as null. Recognised clean paper forms now
+  reach the `paper-forms` rule instead of abstaining
+  formless; tissue/coated/formless stay fail-safe.
+  Pre-registered paired-96 eval + revert criterion in
+  `eval/RESULTS.md` — candidate measurable only after
+  deploy (keys in Vercel, no prompt override).
+
 - 2026-12-30 latency: exact head counts
   for benchmark/attempt/guest-pool/global/velocity caps
   (no cap+1 row fetches), parallel post-claim counts and

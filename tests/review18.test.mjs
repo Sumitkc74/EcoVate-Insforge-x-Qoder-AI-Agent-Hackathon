@@ -56,7 +56,7 @@ check('reverted prompt: prior schema with trash/unknown split',
   && guessPrompt.includes('"recyclable":')
   && guessPrompt.includes('paper, trash')
   && guessPrompt.includes('Unknown is not trash')
-  && MATERIAL_PROMPT_VERSION === 'disposal-guidance-v1-revert');
+  && MATERIAL_PROMPT_VERSION === 'disposal-guidance-v2-item-form');
 const fullPrompt = buildPackagingVisionPrompt();
 check('full prompt prior schema, ["trash"] positive read',
   fullPrompt.includes('detected_materials')
