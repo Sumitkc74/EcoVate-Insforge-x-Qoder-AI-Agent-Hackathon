@@ -5,6 +5,19 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-31 Groq bounded leg (local, unpushed): 229 ->
+  231/300 non-error (232 recorded, 69 remain), capped at
+  30 calls, paced 10s, stopped by repeated HTTP 503 after
+  4 calls; benchmark cap 164/1000 at last success, not the
+  blocker. Exact 0.831 partial (192/231), valid-only
+  0.873 (192/220), macro F1 0.850 — availability-
+  confounded, not quotable as final Groq accuracy.
+  Attempt log 24 attempts (12 success, 12 provider_error),
+  head_hash `ca078e79...` anchored in the run manifest.
+  Release gates rechecked locally: still 4/12 met
+  (1, 5, 6, 10); no other gate can close locally
+  (`docs/release-notes-v1.0.0.md`).
+
 - Complexity refactor (local, unpushed): scan progress
   stream reader moved from the scan page to
   `src/lib/scan-stream.ts` with its own test; results
