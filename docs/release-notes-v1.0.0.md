@@ -14,8 +14,10 @@
 > cap still 1000; paper item-form prompt shipped and
 > paired-96 measured; latency re-probe n=18 recorded;
 > independent disposal accuracy mandatory and unmet;
-> staging photo-file restore/open and multi-account auth
-> still unproven). Gates remain **4/12 met**. This docs
+> staging photo-file restore/open still unproven;
+> signed-in Dashboard/History isolation proven live
+> 2026-12-31, A 35 / B 0, scripted RLS/photo/delete
+> run still owed). Gates remain **4/12 met**. This docs
 > sync itself is local and unpushed.
 
 ## Measurable release gates
@@ -35,8 +37,8 @@ as an owner decision — this document does not invent one.
 | 4 | Verification error rates measured on real photos | Reporting set collected per `docs/verify-real-photo-protocol.md` (≥50 legit, ≥65 illegit verdict rows across the named scenarios, plus duplicate-check attempts); FAR / legit-not-approved / inconclusive reported with counts, Wilson CIs, scenario mix, provider/model, dataset version; `APPROVAL_CONFIDENCE` confirmed or changed with that evidence recorded | 0 real labelled rows; `eval/verify/` is a 600-case synthetic scaffold that must not be used to pick or justify the threshold | **Not met** — needs staged real attempts with consenting participants |
 | 5 | Environmental claims match evidence | Either assumed weights validated (n ≥ 30 measured items per packaging type, `docs/weights-validation.md`) or every doc/UI surface keeps calling weights assumed and figures estimates with ranges (`docs/environmental-methodology.md` uncertainty budget) | Weights still unvalidated (0 physical weighings — blocked); online-sourced weights check (`docs/weights-online-sourced-check.md`, not measured data) and material-aware weights shipped in `469485d`; methodology, limitations and UI labelling state assumed/estimated | **Met via the labelling route** — re-check at release; do not upgrade wording without the data |
 | 6 | Regional guidance sourced and dated | Every city panel shows publisher, source link and checked date; general guidance labelled not-checked-for-your-city; sources re-checked within 90 days before release (or on guide-edition change) and dates updated | Seattle 2026-12-23, King County + Portland 2026-12-24; labelling audit in `docs/location-guidance-plan.md` (2026-12-25, incl. Portland-Maine matching fix) | **Met now**; the 90-day re-check is due again if release slips past 2027-03-24 |
-| 7 | Staging isolation proven live | Green live staging-isolation run (`tests/cross-account-isolation.mjs` against the staging Supabase project `ppdtwqmpnrvstnksmdkb`) on the release commit, result and date recorded | Anonymous RLS 2/2 and guest A/B isolation passed against staging (2026-12-26, but against demo data — the insert-only restore chunks had left demo rows in place, proven 2026-12-27); staging now holds a verified replace-restore of production rows (2026-12-27, leaderboard 64/35/35) and the owner signed in on staging after a guarded auth relink (35 points, 3 scans, 3 projects shown in-app), but multi-account auth is unproven (isolation has not been re-run against restored data, other users have not been relinked/signed in), the saved-scan photo-open live check is still pending, and there is no green run on a release commit | **Not met** (partial evidence; pending items named) |
-| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Staging replace-restore of a fresh production backup done by the owner 2026-12-27 (users 4, scans 13, user_actions 22, usage_attempts 7, diy_idea_cache 6; verify chunk leaderboard 64/35/35 matching production; demo rows wiped — the 2026-12-26 insert-only chunks had not removed them); owner auth relink/sign-in proven later 2026-12-27 (staging Google provider enabled, Auth Site URL/redirect fixed from localhost default, fresh sign-in created an empty identity, guarded verified-email relink SQL run by owner, app then showed 35 points, 3 scans, 3 projects (2 approved), leaderboard 35); photo-file restore/open still unproven (no files in staging bucket, no restored photo opened through the app), so the row/photo-count criterion is not fully met; the JSON export is sequential across tables, not a point-in-time snapshot, so snapshot consistency is not guaranteed by it (`docs/backup-restore.md`); fresh photos backup 2026-12-26 decrypt-verified by the owner; saved-scan photo-open live check, multi-account auth (other users' relink and signed-in isolation), and snapshot-consistent backup proof still pending. Paginated count-verified backup export (all 7 user tables, exact count per page) is in the pushed code at `cdaa8e5` — it is still not restore evidence until a fresh backup is taken with it and that backup is restored with row/photo counts checked | **Not met** (partial evidence; pending items named) |
+| 7 | Staging isolation proven live | Green live staging-isolation run (`tests/cross-account-isolation.mjs` against the staging Supabase project `ppdtwqmpnrvstnksmdkb`) on the release commit, result and date recorded | Anonymous RLS 2/2 and guest A/B isolation passed against staging (2026-12-26, but against demo data — the insert-only restore chunks had left demo rows in place, proven 2026-12-27); staging now holds a verified replace-restore of production rows (2026-12-27, leaderboard 64/35/35) and the owner signed in on staging after a guarded auth relink (35 points, 3 scans, 3 projects shown in-app), signed-in Dashboard/History isolation was proven live 2026-12-31 against restored data (A 35 points / 3 scans / 2 projects finished; second account B 0 / 0 / 0 with empty History and A's history not visible), but other restored users have not been relinked/signed in, the scripted live run (direct RLS, photo proxy, B-deletes-A refused) has not been run, the saved-scan photo-open live check is still pending, and there is no green run on a release commit | **Not met** (partial evidence; pending items named) |
+| 8 | Backup restore proven | A real weekly backup restored into a scratch Supabase project, dated in `docs/ops-monitoring.md`, with row/photo counts checked | Staging replace-restore of a fresh production backup done by the owner 2026-12-27 (users 4, scans 13, user_actions 22, usage_attempts 7, diy_idea_cache 6; verify chunk leaderboard 64/35/35 matching production; demo rows wiped — the 2026-12-26 insert-only chunks had not removed them); owner auth relink/sign-in proven later 2026-12-27 (staging Google provider enabled, Auth Site URL/redirect fixed from localhost default, fresh sign-in created an empty identity, guarded verified-email relink SQL run by owner, app then showed 35 points, 3 scans, 3 projects (2 approved), leaderboard 35); photo-file restore/open still unproven (no files in staging bucket, no restored photo opened through the app), so the row/photo-count criterion is not fully met; the JSON export is sequential across tables, not a point-in-time snapshot, so snapshot consistency is not guaranteed by it (`docs/backup-restore.md`); fresh photos backup 2026-12-26 decrypt-verified by the owner; saved-scan photo-open live check, other restored users' relink, the scripted cross-account live run (signed-in Dashboard/History isolation itself proven live 2026-12-31, A 35 / B 0), and snapshot-consistent backup proof still pending. Paginated count-verified backup export (all 7 user tables, exact count per page) is in the pushed code at `cdaa8e5` — it is still not restore evidence until a fresh backup is taken with it and that backup is restored with row/photo counts checked | **Not met** (partial evidence; pending items named) |
 | 9 | CI green on the release commit | Typecheck, tests, build, e2e, lint and CodeQL all green on the exact commit to be tagged; commit hash recorded here | CI is green at HEAD `cdaa8e5` (2026-12-30), but `cdaa8e5` is not a release commit: no version bump, no `v1.0.0` tag, no owner release approval | **Not met** — gate 9 is the exact release commit only; green CI on a non-release HEAD does not count |
 | 10 | Limitations honest at release | `docs/limitations.md` quotes no number beyond gates 1–6 evidence; README/CHANGELOG numbers match `eval/RESULTS.md` corrected figures | Limitations updated through 2026-12-30 (held-out 0.913, disposal-prompt 0.887, Garbage v2 indoor 0.767, disposal route 0.581 → 1.000 oracle-material consistency, Groq 230 recorded / 229 non-error exact 0.830 partial, RealWaste external 60 exact 0.833, reserve-150 material 0.880 / proxy route 0.667 recorded, paper item-form paired-96 0.906, latency re-probe n=18 wall p50 2.79s / p95 6.18s) | **Met now**; re-check on the release commit |
 | 11 | Owner approval | Owner explicitly approves: bump `package.json` to `1.0.0`, date the CHANGELOG section, tag `v1.0.0`, push (see `docs/release-tagging.md`) | Not requested yet | **Not met** |
@@ -66,9 +68,13 @@ Partial / blocked, named (2026-12-30):
 - **Staging photo files** — restore into the staging
   bucket and opening a restored photo through the app are
   both unproven.
-- **Multi-account auth** — only the owner relink/sign-in
-  on staging is proven; other users' relink and signed-in
-  cross-account isolation on restored data are unproven.
+- **Multi-account auth** — owner relink/sign-in and
+  signed-in Dashboard/History isolation on restored
+  staging data are proven live (2026-12-31: A 35
+  points / 3 scans / 2 projects finished, B 0 / 0 / 0,
+  empty History); other restored users' relink and the
+  scripted live run (direct RLS, photo proxy,
+  delete-refused, on a release commit) are unproven.
 - **Snapshot consistency** — the JSON backup export is
   sequential, not point-in-time; no snapshot-consistent
   backup/restore proof yet.
@@ -124,7 +130,9 @@ commit and its CI is green.
   guarded verified-email relink; the staging app then showed
   35 points, 3 scans, 3 projects (2 approved). Saved-scan
   photo-open live check, photo-file restore, other users'
-  relink, and signed-in isolation still pending. Fresh photos backup 2026-12-26
+  relink, and signed-in isolation still pending then
+  (isolation proven live 2026-12-31, A 35 / B 0). Fresh
+  photos backup 2026-12-26
   decrypt-verified by the owner.
 - Maintenance workflow uploaded (`f0521e5`) with 5 GitHub
   secrets added by the owner; alert delivery re-proven
@@ -203,7 +211,9 @@ commit and its CI is green.
   dataset (none, gate 12), Groq 73 rows remain (gate 2),
   benchmark cap 1000 (gate 3), real verify photos 0
   labelled rows (gate 4), staging photo-file restore/open
-  and multi-account auth unproven (gates 7–8), snapshot
+  and scripted isolation run / other users' relink
+  unproven (gates 7–8; signed-in Dashboard/History
+  isolation proven live 2026-12-31, A 35 / B 0), snapshot
   consistency unproven, physical weighings 0 (gate 5 met
   only via labelling), release commit/approval absent
   (gates 9, 11).

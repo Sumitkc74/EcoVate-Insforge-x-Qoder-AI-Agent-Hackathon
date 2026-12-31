@@ -194,7 +194,12 @@ leaderboard 35. Photo files in the staging bucket, other
 users' relink, guest-history migration (prompt left
 untouched), signed-in isolation, and a saved-scan photo-open
 live check remain unproven — see
-`docs/disaster-recovery.md`. Update 2026-12-27: alert
+`docs/disaster-recovery.md`. Update 2026-12-31: signed-in
+Dashboard/History isolation proven live on staging (owner
+A 35 points / 3 scans / 2 projects finished; second account
+B 0 / 0 / 0, empty History, A's history not visible);
+scripted RLS/photo/delete live run, photo files, other
+users' relink, and guest migration remain unproven. Update 2026-12-27: alert
 delivery re-proven after the owner's 2026-12-26 Resend key
 rotation — one token-gated `POST /api/alerts/test` returned
 HTTP 200 with `sent:true`, `emailConfigured:true`,

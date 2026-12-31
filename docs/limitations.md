@@ -147,8 +147,12 @@ guess from the UI.
   production rows and the owner account was relinked and
   signed in there (2026-12-27), but staging photo files have
   not been restored or opened through the app, and
-  multi-account auth (other users' relink plus signed-in
-  cross-account isolation on restored data) is unproven.
+  other restored users' relink is unproven; signed-in
+  Dashboard/History isolation on restored staging data
+  was proven live 2026-12-31 (A 35 points, B 0, B's
+  History empty), but the scripted live run (direct
+  RLS, photo proxy, delete-refused) and a green run on
+  a release commit are still owed.
   The JSON backup export is sequential across tables, not a
   point-in-time snapshot, so snapshot consistency is not
   guaranteed by it (`docs/backup-restore.md`).

@@ -167,6 +167,39 @@ All live requests time out after 30s and never follow
 redirects, so credentials only ever go to the allowlisted
 host itself.
 
+## Live dashboard/history isolation recorded 2026-12-31
+
+Checked live on the deployed staging app (owner present for
+both Google sign-ins; no tokens recorded):
+
+- Account A (owner, restored/relinked): Dashboard showed
+  **35 points, 3 scans, 2 projects finished**; History
+  showed 3 scans and 3 projects (2 approved), Total
+  Impact Score 35.
+- Account B (second Google account): Dashboard showed
+  **0 points, 0 scans, 0 projects finished**; History was
+  empty — Projects (0), Pending (0), Scans (0), Total
+  Impact Score 0, "No projects yet". A's scans/projects
+  were not visible under B, although A still appeared as
+  a separate leaderboard entry at 35 points (leaderboard
+  is public-by-design, not private history).
+- Tabs in one Chrome window share whichever account is
+  currently signed in (cookies are per-browser, not
+  per-tab), so the two accounts were checked in separate
+  browser contexts, not two tabs of one window.
+
+What this proves: signed-in Dashboard/History isolation
+between two real accounts on the restored staging data,
+through the deployed app. What it does **not** prove:
+the scripted live run above (direct PostgREST/RLS with
+B's token, signed-photo owner-200 / B-and-anon-404,
+B-deletes-A's-scan refused), relink/sign-in for the
+other restored users, guest-history migration, or
+isolation on a release commit (the staging deployment
+is not the release commit). Gate 7 therefore remains
+not met; this is partial live evidence, recorded as such
+in `docs/release-notes-v1.0.0.md`.
+
 ## Offline substitute (not a live proof)
 
 `node scripts/isolation-multi-auth-dry-run.mjs` is a synthetic,
@@ -202,14 +235,14 @@ uploaded or signed into:
   only, no fixtures present, nothing sent.
 
 What this proves: the dry-run/guard logic and the synthetic
-relink + isolation predicates compose offline. What it does
-**not** prove, still owed live with two real staging
-accounts: Google sign-in for A and B, History/Dashboard
-isolation on the deployed app, direct PostgREST/RLS answers,
-the deployed photo proxy (owner 200, B/anon 404), and
-B-deletes-A's-scan refused with A's scan surviving. Quote
-the offline run only as a substitute, never as isolation
-proven.
+relink + isolation predicates compose offline. Google
+sign-in for A and B and History/Dashboard isolation on the
+deployed app were later proven live (2026-12-31, above).
+Still owed live: direct PostgREST/RLS answers, the
+deployed photo proxy (owner 200, B/anon 404), and
+B-deletes-A's-scan refused with A's scan surviving — i.e.
+the scripted `--live` run. Quote the offline run only as
+a substitute, never as isolation proven.
 
 ## Concurrency races on staging
 

@@ -5,6 +5,22 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-31 live staging signed-in isolation: owner
+  account A showed 35 points, 3 scans,
+  and 2 projects finished on staging; second signed-in
+  account B showed 0 points, 0 scans, and 0 projects,
+  with empty History (Projects 0, Pending 0, Scans 0,
+  Total Impact Score 0) and A's history not visible
+  (A remained a separate leaderboard entry at 35).
+  Dashboard/History isolation on restored staging data
+  is now proven live. Still not proven: the scripted
+  `tests/cross-account-isolation.mjs --live` run
+  (direct RLS, photo proxy, B-deletes-A refused),
+  other restored users' relink, staging photo-file
+  restore/open, and a green run on a release commit —
+  gates 7-8 remain not met, 4/12 overall
+  (`docs/staging-isolation.md`).
+
 - 2026-12-31 Groq bounded leg (local, unpushed): 227 ->
   229/300 non-error (230 recorded, 71 remain), capped at
   30 calls, paced 10s, stopped by repeated HTTP 503 after

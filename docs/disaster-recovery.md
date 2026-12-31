@@ -73,9 +73,13 @@ during an incident.
   Google sign-in plus verified-email relink restores the
   owner's points/history in the app. It does **not** prove
   photo-file restore (no files uploaded to the staging
-  bucket; storage keys only), relink for the other restored
-  users (only the owner signed in), or signed-in isolation
-  against the restored data. The guest-history migration
+  bucket; storage keys only) or relink for the other
+  restored users (only the owner signed in then).
+  Signed-in Dashboard/History isolation against the
+  restored data was proven later, 2026-12-31 (A 35
+  points / 3 scans / 2 projects finished; B 0 / 0 / 0,
+  empty History; `docs/staging-isolation.md`). The
+  guest-history migration
   prompt shown at sign-in was left untouched, so guest-row
   migration remains unproven in this rehearsal.
 - **2026-12-27 (synthetic, offline):**
@@ -112,13 +116,16 @@ during an incident.
   auth-relink-plan 28, all passing. This proves the offline
   logic, guards, and plans compose — it does **not** prove
   photo files uploaded to the staging bucket and opened
-  through the app, two-account signed-in isolation live, or
-  relink for the other restored users; those remain owed
-  exactly as listed next.
+  through the app or relink for the other restored users;
+  those remain owed exactly as listed next. (Two-account
+  signed-in Dashboard/History isolation was proven live
+  2026-12-31: A 35, B 0 — see `docs/staging-isolation.md`;
+  the scripted RLS/photo/delete live run is still owed.)
 - Not proven: a full scratch-project restore with photos
   uploaded and opened through the app, relink/sign-in for the
-  other restored users, guest-history migration, and
-  signed-in isolation against the restored staging data.
+  other restored users, guest-history migration, and the
+  scripted cross-account live run (direct RLS, photo
+  proxy, delete-refused) on a release commit.
   Until those run, backups are "decrypt-tested, validated,
   row-restore-proven into staging, with owner auth
   relink/sign-in proven", not fully "restore-proven".
