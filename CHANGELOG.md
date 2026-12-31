@@ -5,6 +5,35 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-31 Groq bounded leg (local, unpushed): 231 ->
+  233/300 non-error (234 recorded, 67 remain), capped at
+  30 calls, paced 10s, stopped by repeated HTTP 503 after
+  4 calls; benchmark cap 480/1000 at last success, not the
+  blocker. Exact 0.833 partial (194/233), valid-only
+  0.874 (194/222), macro F1 0.852 — availability-
+  confounded, not quotable as final Groq accuracy.
+  Attempt log 28 attempts (14 success, 14 provider_error),
+  head_hash `7c975622...` anchored in the run manifest.
+
+- 2026-12-31 staging photo restore prep (local, unpushed):
+  owner decrypted `ecovate-photos-2026-12-27.zip.age` and
+  supplied the ZIP; verified offline — manifest
+  `user-uploads`, exported 2026-12-27T17:17:13.900Z, 5
+  entries (2 scans, 2 verifications, 1 empty-folder
+  placeholder), CRC clean, 166,816 bytes. Cross-check
+  against current production row keys: 20 keys needed,
+  only 1 present in the ZIP, 19 absent (older rows
+  reference storage objects no longer in the bucket, as
+  previously recorded), 3 photos + placeholder are
+  orphans. Upload to the staging bucket and opening
+  through the staging app remain unproven: no staging
+  service credential is available to the agent, so the
+  upload is an owner/browser step in the Supabase
+  dashboard (staging ref `ppdtwqmpnrvstnksmdkb`, bucket
+  `user-uploads`, exact keys, no overwrite). The
+  decrypted ZIP and temp plans were deleted after
+  verification; only the `.age` backup is kept.
+
 - 2026-12-31 Groq bounded leg (local, unpushed): 229 ->
   231/300 non-error (232 recorded, 69 remain), capped at
   30 calls, paced 10s, stopped by repeated HTTP 503 after

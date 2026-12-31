@@ -4,9 +4,9 @@
   "regenerate": "node scripts/eval-manifest.mjs",
   "check": "node scripts/eval-manifest.mjs --check",
   "repository": {
-    "head_at_generation": "84cfd6b8c0ad4945a71c926d707635bceea2dcfc",
-    "results_last_commit": "0f5022b43189ab3a50c074f120d753cbcc58d5b1",
-    "results_last_commit_subject": "Groq 229/300 record"
+    "head_at_generation": "221ad03878bc58bd6222cd0f911939678954230e",
+    "results_last_commit": "221ad03878bc58bd6222cd0f911939678954230e",
+    "results_last_commit_subject": "Groq 231/300 record"
   },
   "results_doc": {
     "path": "eval/RESULTS.md",
@@ -91,15 +91,15 @@
       "model": "qwen/qwen3.8-27b",
       "dataset": "trashnet",
       "sample_seed": 42,
-      "attempted_in_results": 232,
+      "attempted_in_results": 234,
       "fixtures": "eval/fixtures-trashnet.jsonl",
       "predictions": "eval/predictions-groq-300.jsonl",
       "fixtures_present": true,
       "fixtures_rows": 300,
       "fixtures_sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
       "predictions_present": true,
-      "predictions_rows_local": 232,
-      "predictions_sha256": "40ddba727508aa068fb599a4bbbe12855a038ae87e1f51ba4e9b3a2f19d667dd",
+      "predictions_rows_local": 234,
+      "predictions_sha256": "270ff362d999f4c4540a4c8bebd0848bf50d06193b2b77f4bac80459549909a5",
       "predictions_rows_match_results": true,
       "deployed_commit": null
     },
@@ -154,8 +154,8 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 48214,
-      "sha256": "aa49b1512e2582229a56ff42b6f9465b7fbd6ba87bfeae2b26d9bf5fbf094e1c"
+      "bytes": 48896,
+      "sha256": "583a55fb23583b160105bcf3fb88beaa4b0e6ec757ac6ff2ba6632951bf944a4"
     },
     {
       "path": "eval/check-disposal-thresholds.mjs",
@@ -683,16 +683,16 @@
       "tracked_by_git": false,
       "gitignored": true,
       "present": true,
-      "bytes": 40453,
-      "sha256": "40ddba727508aa068fb599a4bbbe12855a038ae87e1f51ba4e9b3a2f19d667dd",
+      "bytes": 41360,
+      "sha256": "270ff362d999f4c4540a4c8bebd0848bf50d06193b2b77f4bac80459549909a5",
       "jsonl": {
-        "rows": 232,
+        "rows": 234,
         "unparseable_rows": 0,
-        "unique_ids": 232,
+        "unique_ids": 234,
         "duplicate_id_rows": 0,
         "provider_model_counts": {
           "groq/(none)": 1,
-          "groq/qwen/qwen3.8-27b": 231
+          "groq/qwen/qwen3.8-27b": 233
         },
         "error_rows": 1,
         "empty_materials_rows": 12
@@ -703,16 +703,16 @@
       "tracked_by_git": false,
       "gitignored": true,
       "present": true,
-      "bytes": 16722,
-      "sha256": "8216357830adb538df39ce5aa47078dbd23732f4f9c9dbf32c56b919c6e72941",
+      "bytes": 19848,
+      "sha256": "ff1c045621a748a82531d7094767d79078350900d7a66e4208011ace30c067bc",
       "jsonl": {
-        "rows": 24,
+        "rows": 28,
         "unparseable_rows": 0,
         "unique_ids": 0,
         "duplicate_id_rows": 0,
         "provider_model_counts": {
-          "groq/(none)": 12,
-          "groq/qwen/qwen3.8-27b": 12
+          "groq/(none)": 14,
+          "groq/qwen/qwen3.8-27b": 14
         },
         "error_rows": 0
       }
@@ -722,8 +722,8 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 1169,
-      "sha256": "0dd0750e7a49dfd89422c411c86730ad712bf83cae1cbbe513a9886910250d90"
+      "bytes": 1217,
+      "sha256": "787abe541141148611a248026f098dd5740729f7c83adff5fc38b2e692a74ef1"
     },
     {
       "path": "eval/predictions-groq.jsonl",
@@ -797,7 +797,7 @@
       "gitignored": false,
       "present": true,
       "bytes": 11611,
-      "sha256": "7125d1e6158fe7c906ab6119c3a40e35042290cf8d3b07dce0a50eda39c9e788"
+      "sha256": "51f23674fa089d1ef23530edcd3dc5a540e07f0d6f51e39e7b301d0d80cc480d"
     }
   ],
   "warnings": []
