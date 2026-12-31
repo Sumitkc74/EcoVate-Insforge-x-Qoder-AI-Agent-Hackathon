@@ -133,7 +133,7 @@ assert.doesNotMatch(results, /carbon_footprint_kg \* \(parsedWeightG/,
   'no weight-ratio footprint preview');
 for (const field of ['weight_estimate: null', 'corrected_weight_kg: result.correctedWeightKg',
   'corrected_material_breakdown: result.correctedMaterialBreakdown',
-  'recyclability_score: result.recyclabilityScore']) {
+  "recyclability_score: 'recyclabilityScore' in result ? result.recyclabilityScore"]) {
   assert.ok(results.includes(field), `save refreshes ${field}`);
 }
 for (const f of ['src/app/verify/page.tsx', 'src/app/project/page.tsx']) {

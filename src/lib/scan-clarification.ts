@@ -14,6 +14,17 @@
  * packaging or material beyond the offered options. The route
  * then persists the observations and recalculates the
  * dependent metrics from them.
+ *
+ * Jurisdiction privacy (review 2026-12-30): the browser asks
+ * questions using its saved place, which never leaves the
+ * browser. Some questions only exist under one jurisdiction
+ * (Portland's 2x2 plant-pot size), so replaying with no
+ * jurisdiction rejected valid answers. The server therefore
+ * validates against every sourced jurisdiction (plus none)
+ * and keeps the set of jurisdictions under which the whole
+ * answer sequence is valid; the client sends no place and no
+ * jurisdiction, and none is stored. An answer sequence no
+ * single jurisdiction would ask is still rejected.
  */
 import {
   applyDisposalClarificationAnswer,
@@ -21,6 +32,7 @@ import {
   disposalClarification,
   type CanonicalDisposalInput,
   type DisposalClarificationKind,
+  type DisposalJurisdiction,
 } from './disposal';
 
 export interface ClarificationAnswer {
@@ -46,6 +58,12 @@ export function replayClarificationAnswers(
   }
   let input = stored;
   let answered: DisposalClarificationKind[] = [];
+  // Jurisdictions (plus none) under which every answer so far
+  // matches the question asked at that step. Narrowed each
+  // step; empty means no single place explains the sequence.
+  let candidates: (DisposalJurisdiction | null)[] = [
+    null, 'seattle', 'bellevue', 'portland', 'king-county',
+  ];
   for (const raw of rawAnswers) {
     if (!raw || typeof raw !== 'object') {
       return { ok: false, error: 'Those answers could not be read. Please answer again.' };
@@ -55,12 +73,17 @@ export function replayClarificationAnswers(
       || typeof optionId !== 'string' || optionId.length > 40) {
       return { ok: false, error: 'Those answers could not be read. Please answer again.' };
     }
-    // The answer must be to the question the rules ask now,
-    // with one of its offered options — nothing else is a
-    // clarification answer.
-    const question = disposalClarification(assessCanonicalDisposal(input), answered);
-    if (!question || question.kind !== kind
-      || !question.options.some((option) => option.id === optionId)) {
+    // The answer must be to the question the rules ask now
+    // under at least one still-possible jurisdiction, with one
+    // of its offered options — nothing else is a clarification
+    // answer. Place itself is never sent or stored.
+    candidates = candidates.filter((jurisdiction) => {
+      const question = disposalClarification(
+        assessCanonicalDisposal(input, null, jurisdiction), answered);
+      return question?.kind === kind
+        && question.options.some((option) => option.id === optionId);
+    });
+    if (candidates.length === 0) {
       return {
         ok: false,
         error: 'This scan changed since you answered. Please reopen it and answer again.',

@@ -375,22 +375,28 @@ function ResultsContent() {
         // Refresh every dependent figure from the saved
         // response: disposal, materials, footprint, score and
         // breakdown now price the corrected observations.
+        // A corrected null is a real result (unknown), not a
+        // missing field: it must replace the old figure, never
+        // fall back to it. Only an absent key keeps the old
+        // value (older response shape).
+        const pick = <T,>(key: string, fallback: T): T =>
+          (key in result ? (result[key] as T) : fallback);
         setScanData({
           ...scanData,
-          detected_materials: result.materials ?? scanData.detected_materials,
-          material_condition: result.materialCondition ?? scanData.material_condition,
-          disposal: result.disposal ?? scanData.disposal,
-          disposal_input: result.disposalInput ?? scanData.disposal_input,
-          carbon_footprint_kg: result.carbonFootprintKg ?? scanData.carbon_footprint_kg,
-          recyclability_score: result.recyclabilityScore ?? scanData.recyclability_score,
-          estimated_weight_kg: result.estimatedWeightKg ?? scanData.estimated_weight_kg,
-          weight_estimate: result.weightEstimate ?? null,
-          material_breakdown: result.materialBreakdown ?? scanData.material_breakdown,
-          material_breakdown_basis: result.materialBreakdownBasis ?? scanData.material_breakdown_basis,
-          material_breakdown_estimated: result.materialBreakdownEstimated ?? scanData.material_breakdown_estimated,
-          material_breakdown_note: result.materialBreakdownNote ?? scanData.material_breakdown_note,
-          corrected_weight_kg: result.correctedWeightKg ?? null,
-          corrected_material_breakdown: result.correctedMaterialBreakdown ?? null,
+          detected_materials: pick('materials', scanData.detected_materials),
+          material_condition: pick('materialCondition', scanData.material_condition),
+          disposal: pick('disposal', scanData.disposal),
+          disposal_input: pick('disposalInput', scanData.disposal_input),
+          carbon_footprint_kg: pick('carbonFootprintKg', scanData.carbon_footprint_kg),
+          recyclability_score: pick('recyclabilityScore', scanData.recyclability_score),
+          estimated_weight_kg: pick('estimatedWeightKg', scanData.estimated_weight_kg),
+          weight_estimate: pick('weightEstimate', null),
+          material_breakdown: pick('materialBreakdown', scanData.material_breakdown),
+          material_breakdown_basis: pick('materialBreakdownBasis', scanData.material_breakdown_basis),
+          material_breakdown_estimated: pick('materialBreakdownEstimated', scanData.material_breakdown_estimated),
+          material_breakdown_note: pick('materialBreakdownNote', scanData.material_breakdown_note),
+          corrected_weight_kg: pick('correctedWeightKg', null),
+          corrected_material_breakdown: pick('correctedMaterialBreakdown', null),
         });
       }
       resetClarification();
@@ -567,7 +573,7 @@ function ResultsContent() {
           weight_estimate: null,
           corrected_weight_kg: result.correctedWeightKg,
           corrected_material_breakdown: result.correctedMaterialBreakdown,
-          recyclability_score: result.recyclabilityScore ?? scanData.recyclability_score,
+          recyclability_score: 'recyclabilityScore' in result ? result.recyclabilityScore : scanData.recyclability_score,
           material_breakdown: (result.materialBreakdown || result.correctedMaterialBreakdown || []).map(
             (b: { material: string; percentage: number; carbon_intensity?: number }) => ({
               ...b,
@@ -577,9 +583,9 @@ function ResultsContent() {
             }),
           ),
           carbon_footprint_kg: result.carbonFootprintKg,
-          material_breakdown_basis: result.materialBreakdownBasis ?? 'user_corrected',
-          material_breakdown_estimated: result.materialBreakdownEstimated ?? false,
-          material_breakdown_note: result.materialBreakdownNote ?? materialCompositionNote('user_corrected', breakdown.length),
+          material_breakdown_basis: 'materialBreakdownBasis' in result ? result.materialBreakdownBasis : 'user_corrected',
+          material_breakdown_estimated: 'materialBreakdownEstimated' in result ? result.materialBreakdownEstimated : false,
+          material_breakdown_note: 'materialBreakdownNote' in result ? result.materialBreakdownNote : materialCompositionNote('user_corrected', breakdown.length),
         });
         setCorrectedWeightG(null);
         setCorrectedShares(null);

@@ -108,6 +108,53 @@ export interface DisposalContext {
    * it is never sent to EcoVate's servers.
    */
   place?: string | null;
+  /** Structured size evidence; see DisposalDimensions. */
+  dimensions?: DisposalDimensions | null;
+}
+
+/**
+ * Structured physical-size evidence (review 2026-12-30).
+ * Exact fields are measured/stated dimensions; threshold
+ * fields are what a clarification tap actually establishes
+ * ("at least 2x2", "longest side under 2 ft") without
+ * inventing an exact measurement. Rules validate against
+ * these numbers, not against the presence of a dimension
+ * word in free text. Weight rides along because the sourced
+ * scrap-metal limits pair a size with a weight.
+ */
+export interface DisposalDimensions {
+  width_in?: number | null;
+  height_in?: number | null;
+  longest_in?: number | null;
+  width_at_least_in?: number | null;
+  width_under_in?: number | null;
+  both_sides_at_least_in?: number | null;
+  min_side_under_in?: number | null;
+  longest_under_in?: number | null;
+  longest_at_least_in?: number | null;
+  weight_lb?: number | null;
+  weight_under_lb?: number | null;
+  weight_at_least_lb?: number | null;
+}
+
+const DIMENSION_FIELDS = [
+  'width_in', 'height_in', 'longest_in', 'width_at_least_in',
+  'width_under_in', 'both_sides_at_least_in', 'min_side_under_in',
+  'longest_under_in', 'longest_at_least_in', 'weight_lb',
+  'weight_under_lb', 'weight_at_least_lb',
+] as const;
+
+export function parseDisposalDimensions(v: unknown): DisposalDimensions | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const out: DisposalDimensions = {};
+  for (const field of DIMENSION_FIELDS) {
+    const x = o[field];
+    if (typeof x === 'number' && Number.isFinite(x) && x > 0 && x <= 1000) {
+      out[field] = x;
+    }
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** Canonical disposal input persisted with the scan (migration
@@ -119,6 +166,9 @@ export interface CanonicalDisposalInput {
   contamination: MaterialCondition | null;
   item: string | null;
   packaging_type: string | null;
+  /** User-confirmed structured size, when a size question was
+   *  answered. Optional: older stored inputs omit it. */
+  dimensions?: DisposalDimensions | null;
 }
 export function parseCanonicalDisposalInput(v: unknown): CanonicalDisposalInput | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -129,11 +179,18 @@ export function parseCanonicalDisposalInput(v: unknown): CanonicalDisposalInput 
     contamination: parseMaterialConditionValue(o.contamination),
     item: str(o.item),
     packaging_type: str(o.packaging_type),
+    dimensions: parseDisposalDimensions(o.dimensions),
   };
 }
-export function assessCanonicalDisposal(input: CanonicalDisposalInput, place?: string | null): DisposalAssessment {
+export function assessCanonicalDisposal(
+  input: CanonicalDisposalInput,
+  place?: string | null,
+  jurisdiction?: DisposalJurisdiction | null,
+): DisposalAssessment {
   return assessDisposal(input.physical_material, input.contamination, {
     item: input.item, packagingType: input.packaging_type, place,
+    jurisdiction: jurisdiction ?? undefined,
+    dimensions: input.dimensions ?? null,
   });
 }
 /**
@@ -202,6 +259,56 @@ export function disposalClarification(
     };
   }
   if (!asked('size') && a.uncertainties.includes('size_unknown')) {
+    // Rule-specific thresholds (review 2026-12-30): the generic
+    // 3-inch question cannot answer a 2x2 minimum, a 2 ft
+    // maximum, or scrap limits that pair size with weight.
+    // The rule that abstained names its own threshold; option
+    // ids encode that threshold so server replay can validate
+    // the answer without being told the user's place.
+    if (a.rule_id === 'rigid-plastic-forms' && a.jurisdiction === 'portland') {
+      return {
+        kind: 'size',
+        question: 'Is it at least 2 by 2 inches?',
+        options: [
+          { id: 'at_least_2x2', label: 'Yes, 2 by 2 inches or larger' },
+          { id: 'smaller_than_2x2', label: 'No, smaller than that' },
+          NOT_SURE,
+        ],
+      };
+    }
+    if (a.rule_id === 'rigid-plastic-forms' && a.jurisdiction === 'bellevue') {
+      return {
+        kind: 'size',
+        question: 'Is its longest side under 2 feet?',
+        options: [
+          { id: 'under_2ft', label: 'Yes, under 2 feet' },
+          { id: 'at_least_2ft', label: 'No, 2 feet or longer' },
+          NOT_SURE,
+        ],
+      };
+    }
+    if (a.rule_id === 'scrap-metal' && a.jurisdiction === 'portland') {
+      return {
+        kind: 'size',
+        question: 'Is it under 18 inches and under 10 pounds?',
+        options: [
+          { id: 'under_18in_10lb', label: 'Yes, under both limits' },
+          { id: 'over_18in_or_10lb', label: 'No, over a limit' },
+          NOT_SURE,
+        ],
+      };
+    }
+    if (a.rule_id === 'scrap-metal' && a.jurisdiction === 'bellevue') {
+      return {
+        kind: 'size',
+        question: 'Is it under 2 feet and under 60 pounds?',
+        options: [
+          { id: 'under_2ft_60lb', label: 'Yes, under both limits' },
+          { id: 'over_2ft_or_60lb', label: 'No, over a limit' },
+          NOT_SURE,
+        ],
+      };
+    }
     return {
       kind: 'size',
       question: 'How wide is it?',
@@ -342,13 +449,50 @@ export function applyDisposalClarificationAnswer(
       return next;
     }
     case 'size': {
-      if (optionId !== 'wide' && optionId !== 'narrow') return next;
-      // The answer replaces any earlier (possibly contradictory)
-      // size wording, so the size rules read one stated size.
+      // Each option records structured threshold evidence (the
+      // numbers the rules validate) plus a plain phrase for
+      // display/recompute. It replaces any earlier size
+      // evidence, so one stated size stands.
+      const sizes: Record<string, { dimensions: DisposalDimensions; phrase: string }> = {
+        wide: { dimensions: { width_at_least_in: 3 }, phrase: '3 inches or wider' },
+        narrow: { dimensions: { width_under_in: 3 }, phrase: 'under 3 inches' },
+        at_least_2x2: {
+          dimensions: { both_sides_at_least_in: 2 },
+          phrase: '2x2 inches or larger',
+        },
+        smaller_than_2x2: {
+          dimensions: { min_side_under_in: 2 },
+          phrase: 'smaller than 2x2 inches',
+        },
+        under_2ft: { dimensions: { longest_under_in: 24 }, phrase: 'under 2 ft' },
+        at_least_2ft: {
+          dimensions: { longest_at_least_in: 24 },
+          phrase: '2 ft or longer',
+        },
+        under_18in_10lb: {
+          dimensions: { longest_under_in: 18, weight_under_lb: 10 },
+          phrase: 'under 18 in and 10 lbs',
+        },
+        over_18in_or_10lb: {
+          dimensions: { longest_at_least_in: 18 },
+          phrase: 'over 18 in or 10 lbs',
+        },
+        under_2ft_60lb: {
+          dimensions: { longest_under_in: 24, weight_under_lb: 60 },
+          phrase: 'under 2 ft and 60 lbs',
+        },
+        over_2ft_or_60lb: {
+          dimensions: { longest_at_least_in: 24 },
+          phrase: 'over 2 ft or 60 lbs',
+        },
+      };
+      const size = sizes[optionId];
+      if (!size) return next;
+      next.dimensions = size.dimensions;
       next.item = appendItemPhrase(
         stripItemPhrases(next.item,
-          /\b(?:under|less than|smaller than|over|more than|larger than|bigger than)\s+3\s*(?:inches|inch|in\.?)\b|\b3\s*(?:inches|inch|in\.?)\s+or\s+(?:larger|wider|bigger)\b|\b\d+(?:\.\d+)?\s*(?:inches|inch|in\.|cm)\b/gi),
-        optionId === 'wide' ? '3 inches or wider' : 'under 3 inches',
+          /\b(?:under|less than|smaller than|over|more than|larger than|bigger than)\s+(?:\d+(?:\.\d+)?\s*(?:inches|inch|in\.?|ft|feet)|2x2(?:\s*inches)?)\b|\b\d+(?:\.\d+)?\s*(?:inches|inch|in\.?|ft|feet)\s+or\s+(?:larger|wider|bigger|longer)\b|\b2x2\s*(?:inches\s+)?or\s+larger\b|\b\d+(?:\.\d+)?\s*x\s*\d+(?:\.\d+)?\s*(?:inches|inch|in\.?)?\b|\b\d+(?:\.\d+)?\s*(?:inches|inch|in\.|cm|ft|feet|lbs?)\b/gi),
+        size.phrase,
       );
       return next;
     }
@@ -484,10 +628,88 @@ interface Features {
   cleanStated: boolean;
   /** User answered the clarification: clean and dry now. */
   userConfirmedClean: boolean;
+  /** Structured size evidence (context, else parsed text). */
+  dimensions: DisposalDimensions;
 }
 
 const NEGATED_NOUNS =
   'batter(?:y|ies)|fluorescent|electronics?|propane|sharps?|needles?|syringes?|appliances?|compostable|biodegradable|glass|plastic|cardboard|metal|ceramic|aerosol';
+
+/**
+ * Parse stated dimensions from item text into the same
+ * structured shape clarification answers produce, so rules
+ * validate numbers ("1 inch" must not satisfy a 2x2 minimum
+ * just because a dimension word is present). Explicit
+ * structured context dimensions win over text: a user answer
+ * supersedes the scan's older wording.
+ */
+export function dimensionsFromText(text: string): DisposalDimensions {
+  const d: DisposalDimensions = {};
+  const pair = text.match(/\b(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(?:inches|inch|in\.?)?\b/);
+  if (pair) {
+    d.width_in = parseFloat(pair[1]);
+    d.height_in = parseFloat(pair[2]);
+    d.longest_in = Math.max(d.width_in, d.height_in);
+  }
+  if (/\b2x2\s*(?:inches\s+)?or\s+larger\b|\b2 by 2 inches or larger\b/.test(text)) {
+    d.both_sides_at_least_in = 2;
+  }
+  if (/\bsmaller than 2x2\b/.test(text)) d.min_side_under_in = 2;
+  const under = text.match(/\b(?:under|less than|smaller than)\s+(\d+(?:\.\d+)?)\s*(inches|inch|in\.?|ft|feet)\b/);
+  if (under) {
+    const inches = parseFloat(under[1]) * (/ft|feet/.test(under[2]) ? 12 : 1);
+    d.longest_under_in = inches;
+    if (inches === 3) d.width_under_in = 3;
+  }
+  const atLeast = text.match(/\b(\d+(?:\.\d+)?)\s*(inches|inch|in\.?|ft|feet)\s+or\s+(?:larger|wider|bigger|longer)\b/);
+  if (atLeast) {
+    const inches = parseFloat(atLeast[1]) * (/ft|feet/.test(atLeast[2]) ? 12 : 1);
+    d.width_at_least_in = inches;
+    if (inches >= 24) d.longest_at_least_in = inches;
+  }
+  const over = text.match(/\b(?:over|more than|larger than|bigger than)\s+(\d+(?:\.\d+)?)\s*(inches|inch|in\.?|ft|feet)\b/);
+  if (over) {
+    d.longest_at_least_in = parseFloat(over[1]) * (/ft|feet/.test(over[2]) ? 12 : 1);
+  }
+  const weightUnder = text.match(/\b(?:under|less than)\s+(?:\d+(?:\.\d+)?\s*(?:in\.?|ft|feet)\s+(?:and|\/)\s*)?(\d+(?:\.\d+)?)\s*lbs?\b/)
+    || text.match(/\b(\d+(?:\.\d+)?)\s*lbs?\b/);
+  // "under 2 ft/60 lbs" / "under 18 in and 10 lbs": the under
+  // covers both numbers. A bare weight is exact evidence.
+  if (/\bunder\b[^.]*\blbs?\b/.test(text) && weightUnder) {
+    d.weight_under_lb = parseFloat(weightUnder[1]);
+  } else if (weightUnder) {
+    d.weight_lb = parseFloat(weightUnder[1]);
+  }
+  if (!pair) {
+    // Threshold phrases ("under 2 ft") already recorded their
+    // bound; strip them so their number is not also read as an
+    // exact dimension, while a separate exact size still is
+    // ("under 3 inches, 4 inches wide" stays contradictory).
+    const exactText = text
+      .replace(/\b(?:under|less than|smaller than|over|more than|larger than|bigger than)\s+\d+(?:\.\d+)?\s*(?:inches|inch|in\.?|ft|feet)\b/g, ' ')
+      .replace(/\b\d+(?:\.\d+)?\s*(?:inches|inch|in\.?|ft|feet)\s+or\s+(?:larger|wider|bigger|longer)\b/g, ' ');
+    const singles = [
+      ...[...exactText.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:inches|inch|in\.|")\b/g)]
+        .map((m) => parseFloat(m[1])),
+      ...[...exactText.matchAll(/\b(\d+(?:\.\d+)?)\s*cm\b/g)]
+        .map((m) => parseFloat(m[1]) / 2.54),
+      ...[...exactText.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:ft|feet)\b/g)]
+        .map((m) => parseFloat(m[1]) * 12),
+    ];
+    if (singles.length && d.width_in === undefined) {
+      d.width_in = singles[0];
+      d.longest_in = Math.max(...singles);
+      // Sizes on both sides of the 3-inch lid threshold are
+      // contradictory evidence, not a pass.
+      if (Math.min(...singles) < 3 && Math.max(...singles) >= 3
+        && d.width_under_in === undefined && d.width_at_least_in === undefined) {
+        d.width_under_in = 3;
+        d.width_at_least_in = 3;
+      }
+    }
+  }
+  return d;
+}
 
 function extractFeatures(
   material: string | null,
@@ -585,6 +807,8 @@ function extractFeatures(
     source: jurisdiction ? JURISDICTION_SOURCE[jurisdiction] : null,
     uncertainties, hedged, mismatch, ambiguous, contradictory,
     soiledStated, cleanStated, userConfirmedClean,
+    dimensions: parseDisposalDimensions(context.dimensions)
+      ?? dimensionsFromText(text),
   };
 }
 
@@ -689,7 +913,9 @@ export const DISPOSAL_RULES: DisposalRule[] = [
   rule('bellevue-oversize',
     'Bellevue: rigid items over 2 ft need scheduled pickup/drop-off.',
     (c) => c.jurisdiction === 'bellevue'
-      && c.has(/\b(over|bigger than|more than|larger than) 2 ?(ft|feet)\b|\b5-gallon\b.*\bbucket\b/)
+      && ((c.dimensions.longest_at_least_in ?? 0) > 24
+        || (c.dimensions.longest_in ?? 0) > 24
+        || c.has(/\b(over|bigger than|more than|larger than) 2 ?(ft|feet)\b|\b5-gallon\b.*\bbucket\b/))
       ? { route: 'specialist_collection', recyclable: false, note: c.local('items bigger than 2 ft need a scheduled pickup or drop-off centre, not the recycling container.') }
       : null),
 
@@ -883,18 +1109,15 @@ export const DISPOSAL_RULES: DisposalRule[] = [
       if (!c.has(/\b(caps?|lids?)\b/)
         || c.has(/\b(cap|lid) (removed|kept|screwed|on)\b|\bwith (lid|cap)\b|\bto-go\b|\bno (lid|cap)s?\b/)) return null;
       // A lid described as removed from a container is a loose lid.
-      const sizesIn = [
-        ...[...c.text.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:inches|inch|in\.|")\b/g)]
-          .map((m) => parseFloat(m[1])),
-        ...[...c.text.matchAll(/\b(\d+(?:\.\d+)?)\s*cm\b/g)]
-          .map((m) => parseFloat(m[1]) / 2.54),
-      ];
-      const sizeIn = sizesIn.length ? sizesIn[0] : null;
-      const bigLid = c.has(/\b3 inches or (larger|wider|bigger)\b|\b3-inch or (larger|wider|bigger)\b/)
-        || sizesIn.some((s) => s > 3)
-        || (sizeIn !== null && sizeIn >= 3 && !c.has(/\bunder\b|\bless than\b/));
-      const smallLid = c.has(/\bunder 3 inches\b|\bless than 3 inches\b/)
-        || sizesIn.some((s) => s < 3);
+      // Structured dimensions validate the 3-inch threshold
+      // numerically; contradictory threshold evidence abstains.
+      const d = c.dimensions;
+      const bigLid = (d.width_at_least_in ?? 0) >= 3
+        || (d.width_in !== null && d.width_in !== undefined && d.width_in >= 3)
+        || c.has(/\b3-inch or (larger|wider|bigger)\b/);
+      const smallLid = (d.width_under_in !== null && d.width_under_in !== undefined
+          && d.width_under_in <= 3)
+        || (d.width_in !== null && d.width_in !== undefined && d.width_in < 3);
       if (bigLid && smallLid) {
         return c.check(null, 'The stated lid size is contradictory, so curbside acceptance cannot be confirmed.',
           { uncertainties: ['description_contradictory', 'size_unknown'] });
@@ -1038,6 +1261,10 @@ export const DISPOSAL_RULES: DisposalRule[] = [
       const plastic = c.matHas(/plastic|pet|hdpe|ldpe|polypropylene/);
       if (!plastic || !(c.has(/\bbottles?\b|\bjugs?\b|\btubs?\b/) || c.packaging === 'bottle')) return null;
       const tubOrJugOnly = !c.has(/\bbottles?\b/) && c.packaging !== 'bottle';
+      // Portland tubs carry the 2x2 minimum: the rigid-forms
+      // rule below validates it, so do not recycle here first.
+      if (c.jurisdiction === 'portland' && c.has(/\btubs?\b/)
+        && !c.has(/\bbottles?\b|\bjugs?\b/)) return null;
       if (c.jurisdiction === 'king-county' && tubOrJugOnly) {
         return c.check(null, 'The King County guide here confirms plastic bottles; tubs/jugs are not confirmed — check your hauler.');
       }
@@ -1047,21 +1274,38 @@ export const DISPOSAL_RULES: DisposalRule[] = [
     }),
 
   rule('rigid-plastic-forms',
-    'Plastic cups/clamshells/plant pots/rigid plastic/buckets: Bellevue/Portland forms, with stated size limits where the guide has them.',
+    'Plastic cups/clamshells/plant pots/rigid plastic/buckets/tubs: Bellevue/Portland forms, validated against structured dimensions (Portland 2x2 minimum, Bellevue rigid under 2 ft), never mere dimension-word presence.',
     (c) => {
       const plastic = c.matHas(/plastic|pet|hdpe|ldpe|polypropylene/);
-      if (!plastic || !c.has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b|\bbuckets?\b/)) return null;
+      if (!plastic || !c.has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b|\bbuckets?\b|\btubs?\b/)) return null;
+      const d = c.dimensions;
       if (c.jurisdiction === 'bellevue'
-        && c.has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b/)) {
-        if (c.has(/\brigid plastic\b/) && !c.has(/\bunder 2 ?(ft|feet)\b|\bsmaller than 2 ?(ft|feet)\b|\b\d+ ?(ft|feet|inches|in)\b/)) {
-          return c.check(null, c.local('rigid plastic is accepted smaller than 2 ft — no size is stated, so acceptance cannot be confirmed.'),
-            { uncertainties: ['size_unknown'] });
+        && c.has(/\bcups?\b|\bclamshells?\b|\bplant pots?\b|\brigid plastic\b|\btubs?\b/)) {
+        if (c.has(/\brigid plastic\b/)) {
+          const under = (d.longest_under_in !== null && d.longest_under_in !== undefined && d.longest_under_in <= 24)
+            || (d.longest_in !== null && d.longest_in !== undefined && d.longest_in < 24);
+          const over = (d.longest_at_least_in ?? 0) >= 24
+            || (d.longest_in !== null && d.longest_in !== undefined && d.longest_in >= 24);
+          if (!under || over) {
+            return c.check(over ? false : null, c.local(over
+              ? 'rigid plastic 2 ft or longer is not accepted in the recycling container.'
+              : 'rigid plastic is accepted smaller than 2 ft — no size is stated, so acceptance cannot be confirmed.'),
+              { uncertainties: ['size_unknown'] });
+          }
         }
         return c.recycle('plastic cups, tubs, clamshells, plant pots and rigid plastic under 2 ft are accepted, empty and rinsed.');
       }
       if (c.jurisdiction === 'portland' && c.has(/\bplant pots?\b|\bbuckets?\b|\btubs?\b/)) {
-        if (!c.has(/\b2x2\b|\b\d+(?:\.\d+)? ?(inches|inch|in\.|ft|feet)\b/)) {
-          return c.check(null, c.local('plastic tubs, buckets and rigid plant pots are accepted 2x2 inches or larger — no size is stated, so acceptance cannot be confirmed.'),
+        const meets = (d.both_sides_at_least_in ?? 0) >= 2
+          || (d.width_in !== null && d.width_in !== undefined && d.width_in >= 2
+            && d.height_in !== null && d.height_in !== undefined && d.height_in >= 2);
+        const tooSmall = (d.min_side_under_in !== null && d.min_side_under_in !== undefined && d.min_side_under_in <= 2)
+          || (d.width_in !== null && d.width_in !== undefined && d.width_in < 2)
+          || (d.height_in !== null && d.height_in !== undefined && d.height_in < 2);
+        if (!meets || tooSmall) {
+          return c.check(tooSmall ? false : null, c.local(tooSmall
+            ? 'plastic tubs, buckets and rigid plant pots smaller than 2x2 inches are not accepted in the recycling cart.'
+            : 'plastic tubs, buckets and rigid plant pots are accepted 2x2 inches or larger — no size is stated, so acceptance cannot be confirmed.'),
             { uncertainties: ['size_unknown'] });
         }
         return c.recycle('plastic tubs, buckets and rigid plant pots 2x2 inches or larger go in the recycling cart, empty and dry.');
@@ -1081,15 +1325,28 @@ export const DISPOSAL_RULES: DisposalRule[] = [
     }),
 
   rule('scrap-metal',
-    'Scrap metal: Bellevue/Portland within stated size limits; missing size is unconfirmed.',
+    'Scrap metal: Portland under 18 in and 10 lbs, Bellevue under 2 ft and 60 lbs (sourced labels); both limits must be established by structured dimensions, missing/over is unconfirmed.',
     (c) => {
       if (!c.has(/\bscrap metal\b/) && !c.matHas(/scrap metal/)) return null;
       if (c.jurisdiction === 'bellevue' || c.jurisdiction === 'portland') {
-        if (!c.has(/\bunder\b|\bless than\b|\bsmaller than\b|\b\d+ ?(ft|feet|inches|in|lbs)\b/)) {
-          return c.check(null, c.local('clean scrap metal is accepted within the size limit — no size is stated, so acceptance cannot be confirmed.'),
+        const maxIn = c.jurisdiction === 'portland' ? 18 : 24;
+        const maxLb = c.jurisdiction === 'portland' ? 10 : 60;
+        const d = c.dimensions;
+        const sizeUnder = (d.longest_under_in !== null && d.longest_under_in !== undefined && d.longest_under_in <= maxIn)
+          || (d.longest_in !== null && d.longest_in !== undefined && d.longest_in < maxIn);
+        const weightUnder = (d.weight_under_lb !== null && d.weight_under_lb !== undefined && d.weight_under_lb <= maxLb)
+          || (d.weight_lb !== null && d.weight_lb !== undefined && d.weight_lb < maxLb);
+        const over = (d.longest_at_least_in ?? 0) >= maxIn
+          || (d.longest_in !== null && d.longest_in !== undefined && d.longest_in >= maxIn)
+          || (d.weight_at_least_lb ?? 0) >= maxLb
+          || (d.weight_lb !== null && d.weight_lb !== undefined && d.weight_lb >= maxLb);
+        if (!sizeUnder || !weightUnder || over) {
+          return c.check(over ? false : null, c.local(over
+            ? `scrap metal at or over the ${maxIn} inch / ${maxLb} lb limit is not accepted in the recycling container.`
+            : `clean scrap metal is accepted under ${maxIn} inches and ${maxLb} pounds — size and weight are not both stated, so acceptance cannot be confirmed.`),
             { uncertainties: ['size_unknown'] });
         }
-        return c.recycle('clean scrap metal within the size limit is accepted in recycling.');
+        return c.recycle(`clean scrap metal under ${maxIn} inches and ${maxLb} pounds is accepted in recycling.`);
       }
       return c.check(null, 'Scrap metal usually needs a scrap-metal facility or local program confirmation.');
     }),

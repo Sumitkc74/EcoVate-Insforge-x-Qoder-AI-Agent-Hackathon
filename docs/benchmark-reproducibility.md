@@ -152,8 +152,8 @@ backfilled by inference. The Gemini disposal-prompt re-run
 (exact 0.887, 266/300) has a sidecar
 (`eval/predictions-gemini-disposal-20261226.run.json`, deployed
 commit null — not verifiable at run time). No sidecar yet for
-the Groq 300: still in progress on 2026-12-30 (226 recorded /
-225 non-error, exact 0.831 partial); its sidecar is written
+the Groq 300: still in progress on 2026-12-30 (228 recorded /
+227 non-error, exact 0.833 partial); its sidecar is written
 when it finishes, with deployed commit and prompt version
 recorded then. Benchmark cap is still raised to
 1000/day for those runs; restore the default 40/day only
@@ -203,8 +203,15 @@ provider attempt log (`<out>.attempts.jsonl`, hash-chained,
 `scripts/attempt-log.mjs`) records every attempt including
 503 retries, cap/auth stops and latency. Opening a log takes
 an exclusive lockfile so concurrent runners cannot interleave
-and corrupt the chain (stale locks from crashed runners may
-be taken over after 30 minutes). Each attempt carries
+and corrupt the chain. The holder heartbeats the lock every
+60s and append/release verify token ownership, so a run
+longer than the 30-minute stale window (300 images at 7s
+pace already exceeds it) is never taken over; only a lock
+whose heartbeat stopped and whose pid is gone is. Both the
+Node runners and the Python connector runner implement
+this. Manifests derive deployed-commit/prompt attribution
+from the log entries and count unattributed attempts, so
+historical legs are never pooled under a later deployment. Each attempt carries
 `deployed_commit` and `prompt_version` as returned by the
 benchmark route, plus provider `latency_ms`, runner
 `wall_ms` and `image_bytes`, so attempts are never pooled
@@ -232,3 +239,12 @@ connector runner previously dropped claim/wall/image_bytes).
 Re-probe after deploy before claiming any p95 improvement;
 provider tail remains the dominant term and is not
 controllable without timeout/downscale distortion.
+Post-deploy re-probe 2026-12-30 (18 Gemini calls, 7s pace,
+deployed `125cd0e`): provider p50 1.33s / p95 4.78s, claim
+p50 616 ms / p95 1.15s, wall p50 2.79s / p95 6.18s, vs
+pre-push wall p50 3.24s (n=6 split leg). This is the
+recorded baseline, not a controlled before/after: n=18,
+different legs, provider tail dominates p95, and claim
+still costs 2 DB round trips for cap integrity. Future
+latency claims compare against these figures with the same
+split (claim/provider/wall) and a stated n.

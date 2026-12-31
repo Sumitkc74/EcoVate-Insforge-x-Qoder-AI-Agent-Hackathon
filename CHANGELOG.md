@@ -5,6 +5,26 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-30 review-16 batch (local, unpushed):
+  jurisdiction-aware clarification answers now save without
+  sending place (server validates the sequence against every
+  sourced jurisdiction, stores none); size questions are
+  rule-specific (Portland 2x2, Bellevue under 2 ft, scrap
+  size+weight limits) and answers persist as structured
+  dimensions the rules validate numerically; corrected null
+  figures replace stale values instead of falling back;
+  benchmark attempt-log lock heartbeats with token ownership
+  (active runs cannot be taken over; crashed locks can);
+  run manifests derive deployed-commit/prompt attribution
+  from the attempt log and count unattributed attempts.
+  `ECOVATE_SIGNING_SECRET` configured in Vercel Production
+  and Preview and production redeployed (owner, 2026-12-30;
+  values not recorded). Groq bounded leg 225 -> 227/300
+  non-error (228 recorded, 73 remain), exact 0.833 partial,
+  attempt log 16 attempts (8 success, 8 provider_error),
+  first 4 attempts attributed to deployed `c661440` /
+  `disposal-guidance-v2-item-form`, 12 unattributed.
+
 - 2026-12-30 paper item form (pushed `10d8e07`, CI/live
   green): both vision
   prompts ask for the physical `item` form explicitly

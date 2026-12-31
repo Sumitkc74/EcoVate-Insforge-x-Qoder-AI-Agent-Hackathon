@@ -32,9 +32,12 @@
 //
 // Run isolation (review 2026-12-30): opening a log takes an
 // exclusive lockfile (<path>.lock, O_EXCL) so two benchmark
-// processes cannot interleave appends and corrupt the chain;
-// a lock older than the stale window (crashed runner) may be
-// taken over. Each entry carries deployed_commit +
+// processes cannot interleave appends and corrupt the chain.
+// The holder heartbeats the lock (a 300-image run at 7s pace
+// outlives any fixed stale window) and release/append verify
+// lock ownership by token, so an active run is never taken
+// over; only a lock whose heartbeat stopped AND whose pid is
+// gone may be taken over. Each entry carries deployed_commit +
 // prompt_version when the route reports them, so attempts are
 // never pooled across versions unattributed. Runners write a
 // run manifest (<out>.manifest.json) at exit linking the
@@ -146,12 +149,34 @@ export function writeRunManifest({
   promptVersions = [], summary = null,
 }) {
   const attempts = attemptLogPath ? verifyAttemptLog(attemptLogPath) : null;
+  // Attribution is derived from the attempt log itself, not
+  // only from what the caller remembers: historical attempts
+  // with no commit/prompt stay visibly unattributed instead
+  // of being silently pooled under the latest deployment.
+  const entries = attemptLogPath ? readAttemptLog(attemptLogPath) : [];
+  const deployedCommits = [...new Set(
+    entries.map((e) => e.deployed_commit).filter(Boolean))];
+  const loggedPromptVersions = [...new Set(
+    entries.map((e) => e.prompt_version).filter(Boolean))];
   const manifest = {
     schema: "ecovate-benchmark-run-manifest/v1",
     generated_at: new Date().toISOString(),
     provider,
-    deployed_commit: deployedCommit,
-    prompt_versions: [...new Set(promptVersions.filter(Boolean))],
+    deployed_commit: deployedCommit
+      ?? (deployedCommits.length === 1
+        && entries.every((e) => e.deployed_commit) ? deployedCommits[0] : null),
+    deployed_commits: deployedCommits,
+    prompt_versions: [...new Set([
+      ...promptVersions.filter(Boolean), ...loggedPromptVersions])],
+    attribution: {
+      attempts: entries.length,
+      attempts_with_deployed_commit:
+        entries.filter((e) => e.deployed_commit).length,
+      attempts_with_prompt_version:
+        entries.filter((e) => e.prompt_version).length,
+      unattributed_attempts:
+        entries.filter((e) => !e.deployed_commit || !e.prompt_version).length,
+    },
     predictions: predictionsPath
       ? { path: predictionsPath, sha256: fileSha256(predictionsPath) } : null,
     fixtures: fixturesPath
@@ -187,37 +212,83 @@ export function writeRunManifest({
  * cap_used / cap_limit (int or null), error_class (short
  * sanitised string or null), prediction_sha256 (or null).
  */
-export function openAttemptLog(path, { runId = randomUUID(), lock = true, staleLockMs = 30 * 60 * 1000 } = {}) {
+export function openAttemptLog(path, {
+  runId = randomUUID(), lock = true, staleLockMs = 30 * 60 * 1000,
+  heartbeatMs = 60 * 1000,
+} = {}) {
   mkdirSync(dirname(path) || ".", { recursive: true });
-  // Exclusive lock: a second runner on the same log would
-  // interleave seq/prev_hash and corrupt the chain. A lock
-  // older than staleLockMs is from a crashed runner and may
-  // be taken over; a fresh lock refuses with the holder info.
   const lockPath = `${path}.lock`;
+  const lockToken = randomUUID();
   let lockHeld = false;
+  let heartbeatTimer = null;
+  const readLock = () => {
+    try { return JSON.parse(readFileSync(lockPath, "utf8")); }
+    catch { return null; }
+  };
+  const writeLock = () => {
+    const tmp = `${lockPath}.tmp-${process.pid}-${lockToken}`;
+    writeFileSync(tmp, JSON.stringify({
+      pid: process.pid, run_id: runId, token: lockToken,
+      ts: new Date().toISOString(),
+      heartbeat_ts: new Date().toISOString(),
+    }));
+    renameSync(tmp, lockPath);
+  };
+  const heartbeat = () => {
+    if (!lockHeld) return false;
+    const holder = readLock();
+    if (!holder || holder.token !== lockToken) {
+      lockHeld = false;
+      return false;
+    }
+    writeLock();
+    return true;
+  };
   if (lock) {
-    for (let attempt = 0; attempt < 2 && !lockHeld; attempt += 1) {
+    for (let attempt = 0; attempt < 3 && !lockHeld; attempt += 1) {
       try {
         const lockFd = openSync(lockPath, "wx");
-        writeFileSync(lockFd, JSON.stringify(
-          { pid: process.pid, run_id: runId, ts: new Date().toISOString() }));
+        writeFileSync(lockFd, JSON.stringify({
+          pid: process.pid, run_id: runId, token: lockToken,
+          ts: new Date().toISOString(),
+          heartbeat_ts: new Date().toISOString(),
+        }));
         closeSync(lockFd);
         lockHeld = true;
       } catch (err) {
         if (err.code !== "EEXIST") throw err;
-        const ageMs = Date.now() - statSync(lockPath).mtimeMs;
-        if (ageMs <= staleLockMs) {
-          let holder = "";
-          try { holder = readFileSync(lockPath, "utf8").slice(0, 200); } catch { /* raced */ }
-          throw new Error(
-            `attempt log ${path} is locked by another benchmark process (${holder}); refusing to append concurrently`);
+        const holder = readLock();
+        const heartbeatAgeMs = holder?.heartbeat_ts
+          ? Date.now() - Date.parse(holder.heartbeat_ts)
+          : Date.now() - statSync(lockPath).mtimeMs;
+        let pidAlive = false;
+        if (holder?.pid) {
+          try { process.kill(holder.pid, 0); pidAlive = true; }
+          catch (e) { pidAlive = e.code === "EPERM"; }
         }
-        unlinkSync(lockPath); // stale: crashed runner, take over
+        if (heartbeatAgeMs <= staleLockMs || pidAlive) {
+          throw new Error(
+            `attempt log ${path} is locked by another benchmark process (${JSON.stringify(holder).slice(0, 200)}); refusing to append concurrently`);
+        }
+        unlinkSync(lockPath); // heartbeat stopped, pid gone: crashed runner
       }
+    }
+    if (!lockHeld) throw new Error(`attempt log ${path}: could not acquire lock`);
+    if (heartbeatMs > 0) {
+      heartbeatTimer = setInterval(heartbeat, heartbeatMs);
+      heartbeatTimer.unref?.();
     }
   }
   const releaseLock = () => {
-    if (lockHeld) { try { unlinkSync(lockPath); } catch { /* already gone */ } lockHeld = false; }
+    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    if (lockHeld) {
+      // Only remove our own lock: a taken-over lock belongs to
+      // the new holder and must survive our close.
+      if (readLock()?.token === lockToken) {
+        try { unlinkSync(lockPath); } catch { /* already gone */ }
+      }
+      lockHeld = false;
+    }
   };
   let existing;
   try {
@@ -242,8 +313,12 @@ export function openAttemptLog(path, { runId = randomUUID(), lock = true, staleL
     path,
     /** Attempts already logged for a fixture (across resumes). */
     countFor(fixtureId) { return counts.get(fixtureId) ?? 0; },
+    heartbeat,
     append(fields) {
       if (closed) throw new Error("attempt log already closed");
+      if (lock && !heartbeat()) {
+        throw new Error(`attempt log ${path}: lock ownership lost; refusing to append`);
+      }
       const entry = {
         schema: ATTEMPT_LOG_SCHEMA,
         seq: seq + 1,
