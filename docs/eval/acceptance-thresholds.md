@@ -65,7 +65,7 @@ A run that misses the minimum n, reuses tuning fixtures, or pools
 providers is not scored against these gates at all — it is
 reported as counts with intervals and labelled preliminary.
 Groq has no completed 300, so no Groq gate verdict exists; the
-partial file (228 recorded / 227 non-error, exact 0.833
+partial file (230 recorded / 229 non-error, exact 0.830
 partial, 2026-12-30 — see artifacts-manifest.md) must not be
 gate-scored. The disposal-prompt held-out re-run (exact 0.887,
 266/300) reuses the held-out fixtures a second time, so it is

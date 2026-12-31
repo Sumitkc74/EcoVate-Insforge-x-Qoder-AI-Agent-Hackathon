@@ -5,6 +5,16 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- 2026-12-31 Groq bounded leg (local, unpushed): 227 ->
+  229/300 non-error (230 recorded, 71 remain), capped at
+  30 calls, paced 10s, stopped by repeated HTTP 503 after
+  4 calls; benchmark cap 168/1000 at last success, not the
+  blocker. Exact 0.830 partial (190/229), valid-only
+  0.872 (190/218), macro F1 0.849 — availability-
+  confounded, not quotable as final Groq accuracy.
+  Attempt log 20 attempts (10 success, 10 provider_error),
+  head_hash `062f77c6...` anchored in the run manifest.
+
 - 2026-12-30 latency repeat probe (local, unpushed): same
   bounded protocol as the recorded baseline — 18 Gemini
   calls, held-out fixtures stratified 3/class, 7s pace,

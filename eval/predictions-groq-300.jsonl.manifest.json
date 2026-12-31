@@ -1,23 +1,24 @@
 {
   "schema": "ecovate-benchmark-run-manifest/v1",
-  "generated_at": "2026-12-31T06:56:28.514Z",
+  "generated_at": "2026-12-31T08:31:21.346693Z",
   "provider": "groq",
   "deployed_commit": null,
   "deployed_commits": [
-    "c66144018a25a0800fd839943f4ef224d6f8683b"
+    "c66144018a25a0800fd839943f4ef224d6f8683b",
+    "f66418a067ab18c5f2282968a20fe2202024fa92"
   ],
   "prompt_versions": [
     "disposal-guidance-v2-item-form"
   ],
   "attribution": {
-    "attempts": 16,
-    "attempts_with_deployed_commit": 4,
-    "attempts_with_prompt_version": 4,
+    "attempts": 20,
+    "attempts_with_deployed_commit": 8,
+    "attempts_with_prompt_version": 8,
     "unattributed_attempts": 12
   },
   "predictions": {
     "path": "eval/predictions-groq-300.jsonl",
-    "sha256": "523afa00f3e911a78a273b13a741a2d5abe77d7072ef3f9a71e74f03d0db47b1"
+    "sha256": "bbac95d826894c505789c32c2fccdea1f63653aecbcea4daded3a64183852cf7"
   },
   "fixtures": {
     "path": "eval/fixtures-trashnet.jsonl",
@@ -25,9 +26,9 @@
   },
   "attempt_log": {
     "path": "eval/predictions-groq-300.jsonl.attempts.jsonl",
-    "sha256": "f0a6a05dab376915471db958dde61993e944737895d8fb957749442ff4adc6cb",
-    "attempts": 16,
-    "head_hash": "17044ed2990ff0b7c1ee8d2453fc711d817e021ee7c470c5e0a7be0903b59663",
+    "sha256": "1880408c763c7ef1c1e46b5767f9ec0f8f9ed881d495a267528b435600b9fa6a",
+    "attempts": 20,
+    "head_hash": "062f77c6f19254fb5c2b9195ffc970be45d6ad1b22149d286785fe2b2ce42afd",
     "chain_ok": true
   },
   "result": null,
