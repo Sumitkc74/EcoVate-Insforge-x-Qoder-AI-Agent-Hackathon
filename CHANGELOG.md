@@ -5,6 +5,14 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Complexity refactor (local, unpushed): scan progress
+  stream reader moved from the scan page to
+  `src/lib/scan-stream.ts` with its own test; results
+  tab bar (data-driven, same markup/ARIA/keyboard) and
+  Details panel moved to `src/components/ResultsTabs.tsx`.
+  Results page 1,890 -> 1,762 lines, scan page
+  1,493 -> 1,445. No behaviour change.
+
 - 2026-12-31 live staging signed-in isolation: owner
   account A showed 35 points, 3 scans,
   and 2 projects finished on staging; second signed-in

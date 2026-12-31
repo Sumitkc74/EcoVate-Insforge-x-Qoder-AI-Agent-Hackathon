@@ -27,6 +27,7 @@ import UserMenu from '@/components/UserMenu';
 import { applyDisposalClarificationAnswer, assessCanonicalDisposal, disposalClarification, disposalLabel, localEligibilityLabel, materialRecyclabilityLabel, recyclingBenefitStatus, type CanonicalDisposalInput, type DisposalClarificationKind } from '@/lib/disposal';
 import { materialCompositionNote, normalizeMaterialShares } from '@/lib/primary-material';
 import ReportIdeaIssue from '@/components/ReportIdeaIssue';
+import { ResultsDetailsPanel, ResultsTabBar, type ResultsTab } from '@/components/ResultsTabs';
 import { retryIcon } from '@/components/action-buttons';
 import { noteSuppliesBaseUpdatedAt, pushSupplies } from '@/lib/supplies-sync';
 
@@ -47,11 +48,11 @@ function ResultsContent() {
   // records an override keyed by the param it writes, so URL
   // changes (back/forward) still win over a stale tap.
   const tabParam = searchParams.get('tab');
-  const urlTab: 'details' | 'impact' | 'diy' | 'recycle' =
+  const urlTab: ResultsTab =
     tabParam === 'diy' || tabParam === 'impact' || tabParam === 'recycle' ? tabParam : 'details';
   const [tabOverride, setTabOverride] = useState<{
     param: string | null;
-    tab: 'details' | 'impact' | 'diy' | 'recycle';
+    tab: ResultsTab;
   } | null>(null);
   const activeTab = tabOverride && tabOverride.param === tabParam ? tabOverride.tab : urlTab;
   const scanId = searchParams.get('scanId') || '';
@@ -96,7 +97,7 @@ function ResultsContent() {
     mutate(params);
     router.replace(`/results?${params.toString()}`, { scroll: false });
   };
-  const updateActiveTab = (tab: 'details' | 'impact' | 'diy' | 'recycle') => {
+  const updateActiveTab = (tab: ResultsTab) => {
     setTabOverride({ param: tab === 'details' ? null : tab, tab });
     replaceUrlParams((params) => {
       if (tab === 'details') params.delete('tab');
@@ -953,140 +954,11 @@ function ResultsContent() {
 
         {/* Tabs */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-          <div
-            className="flex border-b border-gray-200"
-            role="tablist"
-            aria-label="Scan results"
-            onKeyDown={(event) => {
-              const tabs = ['details', 'impact', 'diy', 'recycle'] as const;
-              const i = tabs.indexOf(activeTab);
-              let next: number | null = null;
-              if (event.key === 'ArrowRight') next = (i + 1) % tabs.length;
-              if (event.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
-              if (event.key === 'Home') next = 0;
-              if (event.key === 'End') next = tabs.length - 1;
-              if (next === null) return;
-              event.preventDefault();
-              updateActiveTab(tabs[next]);
-              document.getElementById(`tab-${tabs[next]}`)?.focus();
-            }}
-          >
-            <button
-              id="tab-details"
-              role="tab"
-              aria-selected={activeTab === 'details'}
-              aria-controls="panel-details"
-              tabIndex={activeTab === 'details' ? 0 : -1}
-              onClick={() => updateActiveTab('details')}
-              className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
-                activeTab === 'details'
-                  ? 'text-green-700 border-b-2 border-green-700 bg-green-50'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              Details
-            </button>
-            <button
-              id="tab-impact"
-              role="tab"
-              aria-selected={activeTab === 'impact'}
-              aria-controls="panel-impact"
-              tabIndex={activeTab === 'impact' ? 0 : -1}
-              onClick={() => updateActiveTab('impact')}
-              className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
-                activeTab === 'impact'
-                  ? 'text-green-700 border-b-2 border-green-700 bg-green-50'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              Impact
-            </button>
-            <button
-              id="tab-diy"
-              role="tab"
-              aria-selected={activeTab === 'diy'}
-              aria-controls="panel-diy"
-              tabIndex={activeTab === 'diy' ? 0 : -1}
-              onClick={() => updateActiveTab('diy')}
-              className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
-                activeTab === 'diy'
-                  ? 'text-green-700 border-b-2 border-green-700 bg-green-50'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              DIY Ideas
-            </button>
-            <button
-              id="tab-recycle"
-              role="tab"
-              aria-selected={activeTab === 'recycle'}
-              aria-controls="panel-recycle"
-              tabIndex={activeTab === 'recycle' ? 0 : -1}
-              onClick={() => updateActiveTab('recycle')}
-              className={`flex-1 py-4 px-4 text-sm font-medium transition-colors ${
-                activeTab === 'recycle'
-                  ? 'text-green-700 border-b-2 border-green-700 bg-green-50'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              Recycle
-            </button>
-          </div>
+          <ResultsTabBar activeTab={activeTab} onSelect={updateActiveTab} />
 
           {/* Tab Content */}
           <div className="p-6">
-            {activeTab === 'details' && (
-              <div className="space-y-6" role="tabpanel" id="panel-details" aria-labelledby="tab-details">
-                {/* Materials */}
-                <div>
-                  <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
-                    <svg className="w-5 h-5 mr-2 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                    </svg>
-                    Detected Materials
-                  </h2>
-                  <div className="flex flex-wrap gap-2">
-                    {scanData.detected_materials.map((material, idx) => (
-                      <span
-                        key={idx}
-                        className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-medium"
-                      >
-                        {material}
-                      </span>
-                    ))}
-                  </div>
-                  {scanData.material_unknown && (
-                    <p className="text-xs text-amber-700 mt-2">
-                      Material uncertain — score is an estimate.
-                    </p>
-                  )}
-                </div>
-
-                {/* Label Text */}
-                {scanData.label_text && (
-                  <div>
-                    <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
-                      <svg className="w-5 h-5 mr-2 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
-                      </svg>
-                      Label Information
-                    </h2>
-                    <p className="text-gray-600 bg-gray-50 p-3 rounded-lg">{scanData.label_text}</p>
-                  </div>
-                )}
-
-                {/* Packaging Type */}
-                <div>
-                  <h2 className="font-semibold text-gray-900 mb-3 flex items-center">
-                    <svg className="w-5 h-5 mr-2 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                    </svg>
-                    Packaging Type
-                  </h2>
-                  <p className="text-gray-600 capitalize bg-gray-50 p-3 rounded-lg">{scanData.packaging_type}</p>
-                </div>
-              </div>
-            )}
+            {activeTab === 'details' && <ResultsDetailsPanel scanData={scanData} />}
 
             {activeTab === 'impact' && (
               <div className="space-y-6" role="tabpanel" id="panel-impact" aria-labelledby="tab-impact">
