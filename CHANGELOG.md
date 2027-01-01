@@ -5,6 +5,21 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Internet-photo proxy record (local, unpushed): existing
+  external household/disposal proxies and the 2026-11-23
+  internet hanging-planter recognition test were inventoried
+  in `docs/eval/internet-photo-proxy-2026-12-31.md`, with
+  source/licence/authenticity limits. The planter was
+  recognised in the old challenge flow with a digitally
+  overlaid code; that is not Sumit's completion, fresh
+  capture, anti-fraud calibration, or gate evidence. A
+  2026-12-31 offline recheck spent no AI quota: verify
+  classifier 150 checks, protocol readiness (0 real labelled
+  verdict rows), synthetic self-check, disposal oracle
+  117/117, and dHash duplicate checks (re-encode distance 0,
+  50% resize distance 1, 90% centre crop distance 15 against
+  a duplicate threshold of 5).
+
 - Retail/specialist/compost route fix (local, unpushed):
   clean dry Seattle/King County plastic bags/wrap/film now
   route to retail drop-off (dirty film general waste,

@@ -142,7 +142,10 @@ guess from the UI.
   checks, not substitutes. Verification false-accept/reject
   rates on real photos and physical weighings are likewise
   still unmeasured (0 real labelled verify rows, 0 physical
-  weighings).
+  weighings). Internet household/DIY images are only a
+  labelled recognition proxy
+  (`docs/eval/internet-photo-proxy-2026-12-31.md`), not
+  genuine completion or household performance.
 - Restore proof is partial: staging holds restored
   production rows and the owner account was relinked and
   signed in there (2026-12-27), but staging photo files have

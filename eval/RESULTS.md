@@ -692,7 +692,12 @@ top of this file).
 - Coarse material only — no PET-vs-HDPE or aluminium-vs-steel
   claim, no packaging-type/weight accuracy. Verification
   false-accept/reject still needs real completed-project
-  photos (`docs/verify-real-photo-protocol.md`).
+  photos (`docs/verify-real-photo-protocol.md`). Internet
+  household/DIY images are recorded only as a labelled online
+  recognition proxy in
+  `docs/eval/internet-photo-proxy-2026-12-31.md`; they are not
+  genuine completion, household performance, independent
+  validation, or gate evidence.
 - The held-out 0.913 measures the fixed trash/unknown prompt
   on disjoint TrashNet images; it is not comparable to the
   old-prompt 0.777 as a pure model improvement (prompt and

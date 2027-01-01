@@ -5,6 +5,11 @@ yet.** EcoVate's verification false-accept and false-reject
 rates are unknown. The synthetic scaffold in `eval/verify/`
 is explicitly not calibration; this protocol is how the
 real data that scaffold is waiting for gets collected.
+Internet-sourced project images may be used only as a
+labelled recognition proxy
+(`docs/eval/internet-photo-proxy-2026-12-31.md`): they do not
+count as staged attempts, genuine completion, fresh capture,
+or rows in this protocol.
 It updates and operationalises the "Real data, when it
 exists" section of `eval/verify/README.md`; where the two
 differ, this document is the collection protocol and the
