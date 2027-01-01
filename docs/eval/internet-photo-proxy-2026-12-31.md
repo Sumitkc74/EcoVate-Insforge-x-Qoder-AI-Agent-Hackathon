@@ -1,6 +1,8 @@
 # Internet-photo proxy check — 2026-12-31
 
-Status: **online proxy only, local record, not pushed.**
+Status: **online proxy only.** The original record was
+pushed as `d4c0bd6`; the multi-project section below is a
+new local record, not pushed.
 Sumit will not complete a DIY project. Internet-sourced
 project/household images may be used to test whether EcoVate
 recognises the depicted item/project, without claiming that
@@ -110,6 +112,76 @@ was checked offline:
   this check, while a modest centre crop is not caught by
   dHash alone.
 
+
+## Multi-project internet DIY recognition — 2026-12-31 evening
+
+Status: **local record, not pushed.** Production
+`d4c0bd6` was used through the feedback-only recognition
+path (`feedbackOnly=true`): no points were claimed, no
+completion was claimed, and Sumit/tester completion is not
+implied. Two disposable guests held four manual packaging
+scans (plastic bottle, steel can, glass jar, cardboard box;
+packaging photos from Wikimedia Commons). EcoVate's own
+stored/selected DIY titles were used; titles were not
+invented. Eighteen internet project depictions were checked,
+nine per guest (guest feedback cap 10/day), paced about
+12 seconds apart. Both disposable guests were deleted
+afterwards and their tokens then returned 401.
+
+Results:
+
+- Positive recognition 12/14 = 0.857 [share of matching
+  internet projects EcoVate called a match].
+- Mismatched-project rejection 4/4 = 1.000 [share of
+  deliberately wrong project/title pairings EcoVate called
+  no_match].
+- Overall expected-outcome agreement 16/18 = 0.889
+  [share where match/no_match matched the intended label].
+- No provider/cap errors; all 18 returned HTTP 200.
+- Failures: P07 magnetic spice tins were rejected because
+  shallow wide tins do not match the tall ribbed food-can
+  packaging photo; P14 cardboard CD shelf was rejected as
+  a large ornate wooden/sculpted bookshelf, not a mini desk
+  organizer tray. Both are plausible strictness/form
+  mismatches, not provider failures.
+- Leniency noted: candle/tea-light lanterns (P05, P06,
+  P10) were accepted under LED-lantern titles, so the
+  check recognises lantern function more than light source.
+
+| Case | Expected | Internet depiction | EcoVate title checked | Outcome | Confidence | Source / licence |
+|---|---|---|---|---|---:|---|
+| P01 | positive | plastic-bottle LED chandelier/lantern | LED Fairy Light Lantern | match | 0.95 | [source](https://commons.wikimedia.org/wiki/File:Plastic_Bottles_and_LED_Lights_repurposed_as_a_chandelier_during_Ramadan_in_Muslim_Quarter,_Jerusalem_2011.jpg) — CC BY-SA 3.0 (Victorgrigas) |
+| P02 | positive | clear plastic-bottle fairy-light lantern | LED Fairy Light Lantern | match | 0.95 | [source](https://materinstvo.ru/novosti-rossii/17083) — not stated on source page; not redistributed |
+| P03 | positive | painted tin-can succulent planter | Rustic Succulent Planter | match | 0.99 | [source](https://casolia.com/coffee-can-crafts-ideas/) — not stated; not redistributed |
+| P04 | positive | painted tin-can succulent planters | Rustic Succulent Planter | match | 0.95 | [source](https://houseplantalley.com/the-best-ways-to-upcycle-old-containers-into-planters/) — not stated; not redistributed |
+| P05 | positive | punched tin-can candle lanterns | Steel Can LED Lantern | match | 0.95 | [source](https://willowandwall.com/blog/junk-upcycling-ideas/) — not stated; not redistributed |
+| P06 | positive | punched pink tin-can lantern | Steel Can LED Lantern | match | 0.95 | [source](https://wondermomwannabe.com/creative-ways-to-reuse-tin-cans/) — not stated; not redistributed |
+| P07 | positive | magnetic spice tins on fridge | Magnetic Kitchen Spice Tin | no_match | 0.05 | [source](https://artfulroost.com/2019/08/09/magnetic-spice-jars/) — not stated; not redistributed |
+| N01 | negative | plastic-bottle bird feeder submitted as lantern | LED Fairy Light Lantern | no_match | 0.05 | [source](https://commons.wikimedia.org/wiki/File:BI_Bottle_Bird_Feeder_(49773267252).jpg) — CC BY 2.0 (Virginia State Parks) |
+| N02 | negative | can-leg chair submitted as planter | Rustic Succulent Planter | no_match | 0 | [source](https://commons.wikimedia.org/wiki/File:Cans_repurposed_as_a_chair_in_Brazil.jpg) — CC BY-SA 3.0 (Victorgrigas) |
+| P08 | positive | mason-jar herb planter | Glass Jar Herb Planter | match | 0.95 | [source](https://askanydifference.com/diy-garden-planter-ideas/) — not stated; not redistributed |
+| P09 | positive | glass-jar herb planters | Glass Jar Herb Planter | match | 1 | [source](https://creativelivinghub.com/upcycled-glass-jar-home-decor/) — not stated; not redistributed |
+| P10 | positive | three glass jars with lit tea lights | Glass Jar LED Lantern | match | 0.95 | [source](https://commons.wikimedia.org/wiki/File:3_Teelichter_in_Schraubgl%C3%A4sern.JPG) — CC BY-SA 3.0 (4028mdk09) |
+| P11 | positive | glass-jar fairy-light lantern | Glass Jar LED Lantern | match | 0.99 | [source](https://apartmentice.com/how-to-make-lanterns-from-jars/) — not stated; not redistributed |
+| P12 | positive | cardboard three-tier document sorter | Desktop Document Sorter | match | 0.95 | [source](https://www.homedit.com/diy-desk-organizers/) — not stated; not redistributed |
+| P13 | positive | cardboard wall mail holders | Wall-Mounted Mail and Note Holder | match | 0.9 | [source](https://www.hometalk.com/posts/organize/storage-ideas/20-amazing-cardboard-box-ideas-3681960) — not stated; not redistributed |
+| P14 | positive | cardboard CD organizer/shelf submitted as desk organizer | Mini Desk Organizer Tray | no_match | 0 | [source](https://commons.wikimedia.org/wiki/File:CreativLaeti_-_CDtheque.jpg) — CC BY-SA 3.0 (Gilboonet) |
+| N03 | negative | jar bird feeder submitted as herb planter | Glass Jar Herb Planter | no_match | 0.05 | [source](https://commons.wikimedia.org/wiki/File:DIY_Winter_Bird_Feeder_Jar_20230218.jpg) — CC BY 4.0 (E961) |
+| N04 | negative | cardboard cat house submitted as document sorter | Desktop Document Sorter | no_match | 0.1 | [source](https://commons.wikimedia.org/wiki/File:Cat%27s_Cardboard_House.jpg) — CC BY-SA 4.0 (Galact Dragonfly) |
+
+Licence/authenticity limits: Commons images above carry
+the stated CC licences. Web-page images had no licence
+stated on the source page, were used only for this local
+recognition check, and are not committed or redistributed.
+Source-page depiction does not prove who made a project,
+that it was freshly photographed, or that it came from the
+packaging in the scan. This is a small, author-selected
+recognition proxy across bottle/can/jar/cardboard projects;
+it is not independent validation, genuine completion,
+household performance, fresh-capture/anti-fraud evidence,
+or release-gate evidence. Gate 4 still has 0 real labelled
+staged verdict rows.
+
 ## Done / partial / blocked
 
 Done:
@@ -125,11 +197,11 @@ Done:
 
 Partial:
 
-- Internet DIY recognition: one old planter depiction was
-  recognised in the challenge flow, but there is no current
-  multi-project internet recognition set, no recovered
-  licence/provenance for the two images, and no measured
-  recognition rate.
+- Internet DIY recognition: the 2026-12-31 multi-project
+  proxy recognised 12/14 matching depictions and rejected
+  4/4 mismatches, but it is small/author-selected, several
+  web images have no stated licence, and authenticity,
+  freshness, and completion remain unproven.
 - Duplicate detection: re-encode/resize reuse is caught by
   dHash; the tested 90% centre crop is not.
 - Household/disposal recognition: external proxies exist,

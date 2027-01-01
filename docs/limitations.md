@@ -143,7 +143,9 @@ guess from the UI.
   rates on real photos and physical weighings are likewise
   still unmeasured (0 real labelled verify rows, 0 physical
   weighings). Internet household/DIY images are only a
-  labelled recognition proxy
+  labelled recognition proxy (2026-12-31 multi-project
+  check: 12/14 matching depictions recognised, 4/4
+  mismatches rejected)
   (`docs/eval/internet-photo-proxy-2026-12-31.md`), not
   genuine completion or household performance.
 - Restore proof is partial: staging holds restored

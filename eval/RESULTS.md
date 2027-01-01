@@ -687,6 +687,20 @@ headroom (default 40/day; see
 `scripts/run-deployed-benchmark.mjs` and the cap note at the
 top of this file).
 
+## Internet DIY recognition proxy — 2026-12-31
+
+Feedback-only checks of 18 internet project depictions
+(bottle/can/jar/cardboard) against EcoVate stored DIY
+titles on production `d4c0bd6`: positive recognition
+12/14 = 0.857 [matching depictions called match],
+mismatch rejection 4/4 = 1.000 [wrong pairings called
+no_match], overall 16/18 = 0.889 [expected outcome].
+No points/completion claimed; disposable guests deleted.
+Full per-case sources, licences, failures, and limits:
+`docs/eval/internet-photo-proxy-2026-12-31.md`. Small
+author-selected proxy only — not independent validation
+or verification error-rate evidence.
+
 ## Limits
 
 - Coarse material only — no PET-vs-HDPE or aluminium-vs-steel

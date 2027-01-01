@@ -5,6 +5,20 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Multi-project internet DIY recognition proxy (local,
+  unpushed): 18 real internet project depictions across
+  plastic bottle, steel can, glass jar, and cardboard were
+  checked through feedback-only recognition on production
+  `d4c0bd6`, with no points/completion claimed. Matching
+  projects recognised 12/14 = 0.857 [share called match];
+  deliberate mismatches rejected 4/4 = 1.000 [share called
+  no_match]. Failures were magnetic spice tins vs a tall
+  food can and a cardboard CD shelf vs a mini desk tray.
+  Disposable guests were deleted. Sources/licence limits
+  are in `docs/eval/internet-photo-proxy-2026-12-31.md`;
+  this is not genuine completion, independent validation,
+  household performance, or gate evidence.
+
 - Internet-photo proxy record (local, unpushed): existing
   external household/disposal proxies and the 2026-11-23
   internet hanging-planter recognition test were inventoried
