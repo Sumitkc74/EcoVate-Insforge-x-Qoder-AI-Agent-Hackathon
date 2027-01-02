@@ -108,6 +108,15 @@ const PROBES: Probe[] = [
     run: async (serverDb) => serverDb.from('user_actions').select('verify_photo_dhash, verify_photo_sha256, verify_photo_dhash_band1, verify_photo_dhash_band2, verify_photo_dhash_band3, verify_photo_dhash_band4, verify_photo_dhash_band5, verify_photo_dhash_band6').limit(1),
   },
   {
+    // Crop-hash bands (0022): until it runs (prod + staging),
+    // the indexed duplicate lookup errors on the missing crop
+    // columns and the verify route falls back to the full
+    // paged scan — correct, just slower.
+    id: 'user_actions.verify_photo_crop_hash_bands',
+    sql: 'supabase/migrations/0022_duplicate_photo_crop_bands.sql',
+    run: async (serverDb) => serverDb.from('user_actions').select('verify_photo_crop_dhash, verify_photo_crop_dhash_band1, verify_photo_crop_dhash_band2, verify_photo_crop_dhash_band3, verify_photo_crop_dhash_band4, verify_photo_crop_dhash_band5, verify_photo_crop_dhash_band6').limit(1),
+  },
+  {
     id: 'leaderboard_opted_out',
     sql: 'supabase/migrations/0017_normalized_email_opt_out.sql',
     run: async (serverDb) =>

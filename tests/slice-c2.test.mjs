@@ -81,9 +81,13 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
   const sha = 'a'.repeat(64);
   const filter = duplicateLookupFilter({ dhash: '0123456789abcdef', sha256: sha });
   check('lookup filter covers all bands + exact sha',
-    filter.split(',').length === 7 &&
+    // 6 full bands + 6 crop bands (0022) + exact sha: each
+    // candidate hash queries both prior band families.
+    filter.split(',').length === 13 &&
     filter.includes('verify_photo_dhash_band1.eq.012') &&
     filter.includes('verify_photo_dhash_band6.eq.ef') &&
+    filter.includes('verify_photo_crop_dhash_band1.eq.012') &&
+    filter.includes('verify_photo_crop_dhash_band6.eq.ef') &&
     filter.includes(`verify_photo_sha256.eq.${sha}`));
   check('lookup filter null without hashes',
     duplicateLookupFilter({ dhash: null, sha256: null }) === null);

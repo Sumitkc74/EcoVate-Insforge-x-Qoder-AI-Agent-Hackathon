@@ -40,6 +40,8 @@ export type DhashSource = 'server' | 'client';
 
 export interface PhotoHashes {
   dhash: string | null;
+  /** Server dHash of the centre 80% crop; catches cropped reuse. */
+  cropDhash?: string | null;
   sha256: string | null;
   /** Where dhash came from; null = legacy stored row, unknown. */
   dhashSource?: DhashSource | null;
@@ -114,16 +116,25 @@ export function dhashBands(dhash: string): string[] | null {
  */
 export function duplicateLookupFilter(hashes: PhotoHashes): string | null {
   const parts: string[] = [];
-  const bands = hashes.dhash ? dhashBands(hashes.dhash) : null;
-  if (bands) {
-    bands.forEach((band, i) => {
+  // isDuplicatePhoto cross-compares candidate full/crop against
+  // prior full/crop, so each candidate hash must query BOTH
+  // band-column families (0012 full bands, 0022 crop bands):
+  // candidate-full vs prior-crop is how a cropped resubmission
+  // matches, and candidate-crop vs prior-full the reverse.
+  // Until 0022 runs, PostgREST errors on the unknown crop
+  // columns and the verify route falls back to the full paged
+  // scan, which still cross-compares exactly in JS.
+  const bandHashes = [hashes.dhash, hashes.cropDhash].filter(isValidDhash);
+  for (const hash of bandHashes) {
+    dhashBands(hash)?.forEach((band, i) => {
       parts.push(`verify_photo_dhash_band${i + 1}.eq.${band}`);
+      parts.push(`verify_photo_crop_dhash_band${i + 1}.eq.${band}`);
     });
   }
   if (hashes.sha256 && SHA256_RE.test(hashes.sha256)) {
     parts.push(`verify_photo_sha256.eq.${hashes.sha256}`);
   }
-  return parts.length > 0 ? parts.join(',') : null;
+  return parts.length > 0 ? [...new Set(parts)].join(',') : null;
 }
 
 export function hammingDistance(a: string, b: string): number | null {
@@ -146,17 +157,19 @@ export function formatPhotoHashes(hashes: PhotoHashes): string | null {
   if (hashes.dhash && isValidDhash(hashes.dhash) && hashes.dhashSource !== 'client') {
     parts.push(`dhash:${hashes.dhash}`);
     if (hashes.dhashSource === 'server') parts.push('src:server');
+    if (hashes.cropDhash && isValidDhash(hashes.cropDhash)) parts.push(`crop:${hashes.cropDhash}`);
   }
   if (hashes.sha256 && SHA256_RE.test(hashes.sha256)) parts.push(`sha256:${hashes.sha256}`);
   return parts.length > 0 ? parts.join(';') : null;
 }
 
 export function parsePhotoHashes(stored: unknown): PhotoHashes {
-  const result: PhotoHashes = { dhash: null, sha256: null, dhashSource: null };
+  const result: PhotoHashes = { dhash: null, cropDhash: null, sha256: null, dhashSource: null };
   if (typeof stored !== 'string') return result;
   for (const part of stored.split(';')) {
     const [kind, value] = part.split(':');
     if (kind === 'dhash' && isValidDhash(value)) result.dhash = value;
+    if (kind === 'crop' && isValidDhash(value)) result.cropDhash = value;
     if (kind === 'sha256' && SHA256_RE.test(value ?? '')) result.sha256 = value;
     if (kind === 'src' && (value === 'server' || value === 'client')) result.dhashSource = value;
   }
@@ -185,13 +198,14 @@ export interface ResolvedPhotoHashes {
  */
 export function resolvePhotoHashes(input: {
   serverDhash: string | null;
+  serverCropDhash?: string | null;
   clientDhash?: unknown;
   sha256: string | null;
 }): ResolvedPhotoHashes {
   const serverDhash = isValidDhash(input.serverDhash) ? input.serverDhash : null;
   const sha256 = input.sha256 && SHA256_RE.test(input.sha256) ? input.sha256 : null;
   return {
-    hashes: { dhash: serverDhash, sha256, dhashSource: serverDhash ? 'server' : null },
+    hashes: { dhash: serverDhash, cropDhash: isValidDhash(input.serverCropDhash) ? input.serverCropDhash : null, sha256, dhashSource: serverDhash ? 'server' : null },
     nearDuplicateCheck: serverDhash ? 'available' : 'unavailable',
     clientDhashIgnored: isValidDhash(input.clientDhash),
     pointsEligible: Boolean(serverDhash && sha256),
@@ -211,8 +225,10 @@ export function isDuplicatePhoto(candidate: PhotoHashes, previous: PhotoHashes):
   // invented to miss every previous photo), so it is ignored
   // even if a caller passes one through.
   if (candidate.dhashSource === 'client') return false;
-  if (candidate.dhash && previous.dhash) {
-    const distance = hammingDistance(candidate.dhash, previous.dhash);
+  const candidateHashes = [candidate.dhash, candidate.cropDhash].filter(isValidDhash);
+  const previousHashes = [previous.dhash, previous.cropDhash].filter(isValidDhash);
+  for (const a of candidateHashes) for (const b of previousHashes) {
+    const distance = hammingDistance(a, b);
     if (distance !== null && distance <= DUPLICATE_DHASH_MAX_DISTANCE) return true;
   }
   return false;

@@ -5,6 +5,26 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Jan 1 review partials pass (local, unpushed): Groq leg
+  235 → 237/300 non-error (63 remain, provider 503s, exact
+  0.835 partial); duplicate crop-hash band indexing
+  (migration 0022, owner-run prod+staging, safe fallback
+  before it runs); disposal clarification extracted
+  (`disposal.ts` 1574→1219 lines); tests/README.md map;
+  dataset overlap-excluded rescore + label-review sheet,
+  staging dry-runs, live perf probe, local-build
+  screenshots prepared as local artifacts. Counts stay
+  1 done, 7 partial, 4 blocked of 12; gates still 4/12.
+
+- Jan 1 2027 critical-review batch (local, unpushed): Seattle
+  compostable route now requires approved/certified evidence;
+  food-soiled paper compost requires food evidence (generic
+  dirty/wet is check-local); centre-crop duplicate-photo hash;
+  prominent disposal action + source labels on results; extra
+  DIY safety warnings; disposal taxonomy extracted; local
+  perf/concurrency test. Record: docs/eval/review-2027-01-01.md
+  (1 done, 7 partial, 4 blocked of 12; gates still 4/12).
+
 - Groq benchmark leg (local, unpushed): 233 → 235/300
   non-error (236 recorded incl. 1 error row, 65 remain),
   capped at 30 calls, paced 10s, stopped by repeated

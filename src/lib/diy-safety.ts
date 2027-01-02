@@ -42,6 +42,21 @@ const RULES: { pattern: RegExp; warning: string }[] = [
     warning:
       'Food and plant warning: wash reused packaging well first, and do not use packaging that held chemicals, fuel, or medicine for food, drink, or growing anything you will eat.',
   },
+  {
+    pattern: /\b(aerosol|pressuri[sz]ed|propane|gas canister)\b/i,
+    warning:
+      'Pressure warning: never cut, drill, heat, or puncture a pressurised can. If it is not completely empty, take it to household hazardous waste instead of reusing it.',
+  },
+  {
+    pattern: /\b(magnets?|small parts|beads|buttons)\b/i,
+    warning:
+      'Small-parts warning: magnets and small parts are a choking and swallowing hazard for children and pets. Keep the finished item out of their reach and secure every small piece firmly.',
+  },
+  {
+    pattern: /\b(mould|mold|chemical container|bleach bottle|fuel|pesticide)\b/i,
+    warning:
+      'Contamination warning: do not reuse packaging that held chemicals, fuel, or pesticide, or anything mouldy that cannot be fully cleaned. Dispose of it through your local guidance instead.',
+  },
 ];
 
 export const DIY_GENERAL_SAFETY =

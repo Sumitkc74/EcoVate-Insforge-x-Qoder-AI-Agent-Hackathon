@@ -131,16 +131,20 @@ function orientationTransform(
  * page's canvas computation (0.299/0.587/0.114); alpha is
  * ignored, as canvas getImageData reports the drawn RGB.
  */
-export function grayscaleGrid9x8(image: DecodedImage, orientation: number | null): number[] {
+export function grayscaleGrid9x8(image: DecodedImage, orientation: number | null, cropFraction = 1): number[] {
   const { data, width, height } = image;
   const { outWidth, outHeight, source } = orientationTransform(orientation, width, height);
   const grid: number[] = [];
+  const insetX = Math.floor((outWidth * (1 - cropFraction)) / 2);
+  const insetY = Math.floor((outHeight * (1 - cropFraction)) / 2);
+  const regionW = Math.max(9, outWidth - insetX * 2);
+  const regionH = Math.max(8, outHeight - insetY * 2);
   for (let row = 0; row < 8; row++) {
-    const y0 = Math.floor((row * outHeight) / 8);
-    const y1 = Math.max(y0 + 1, Math.floor(((row + 1) * outHeight) / 8));
+    const y0 = insetY + Math.floor((row * regionH) / 8);
+    const y1 = Math.max(y0 + 1, insetY + Math.floor(((row + 1) * regionH) / 8));
     for (let col = 0; col < 9; col++) {
-      const x0 = Math.floor((col * outWidth) / 9);
-      const x1 = Math.max(x0 + 1, Math.floor(((col + 1) * outWidth) / 9));
+      const x0 = insetX + Math.floor((col * regionW) / 9);
+      const x1 = Math.max(x0 + 1, insetX + Math.floor(((col + 1) * regionW) / 9));
       let sum = 0;
       let count = 0;
       for (let y = y0; y < Math.min(y1, outHeight); y++) {
@@ -176,8 +180,19 @@ export function serverDhash(bytes: Uint8Array): string | null {
   return dhashFromGrayscale(grayscaleGrid9x8(decoded, orientation));
 }
 
+/** Centre-80%-crop dHash: a cropped resubmission's full-frame
+ *  hash matches the original's crop hash. Null like serverDhash. */
+export function serverCropDhash(bytes: Uint8Array): string | null {
+  if (!bytes || bytes.length === 0) return null;
+  const decoded = decodeImage(bytes);
+  if (!decoded || decoded.width * decoded.height > MAX_PIXELS) return null;
+  if (decoded.data.length < decoded.width * decoded.height * 4) return null;
+  return dhashFromGrayscale(grayscaleGrid9x8(decoded, jpegExifOrientation(bytes), 0.8));
+}
+
 export interface ServerPhotoHashAssessment {
   dhash: string | null;
+  cropDhash: string | null;
   imageType: ReturnType<typeof detectImageType>;
   nearDuplicateCheck: 'available' | 'unavailable';
   /** Why the check is unavailable, for logs/messages; null when available. */
@@ -190,9 +205,10 @@ export interface ServerPhotoHashAssessment {
 export function assessServerPhotoHash(bytes: Uint8Array): ServerPhotoHashAssessment {
   const imageType = bytes && bytes.length > 0 ? detectImageType(bytes) : null;
   const dhash = serverDhash(bytes);
-  if (dhash) return { dhash, imageType, nearDuplicateCheck: 'available', unavailableReason: null, webp: null };
+  if (dhash) return { dhash, cropDhash: serverCropDhash(bytes), imageType, nearDuplicateCheck: 'available', unavailableReason: null, webp: null };
   return {
     dhash: null,
+    cropDhash: null,
     imageType,
     webp: imageType === 'image/webp' ? webpHeaderInfo(bytes) : null,
     nearDuplicateCheck: 'unavailable',
@@ -279,7 +295,9 @@ export async function assessServerPhotoHashAsync(bytes: Uint8Array): Promise<Ser
     const { data, info: out } = await sharp(Buffer.from(bytes), { limitInputPixels: MAX_PIXELS, animated: false })
       .rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     if (out.channels !== 4 || data.length < out.width * out.height * 4) return sync;
-    const dhash = dhashFromGrayscale(grayscaleGrid9x8({ data: new Uint8Array(data), width: out.width, height: out.height }, null));
-    return { dhash, imageType: 'image/webp', nearDuplicateCheck: 'available', unavailableReason: null, webp: info };
+    const img = { data: new Uint8Array(data), width: out.width, height: out.height };
+    const dhash = dhashFromGrayscale(grayscaleGrid9x8(img, null));
+    const cropDhash = dhashFromGrayscale(grayscaleGrid9x8(img, null, 0.8));
+    return { dhash, cropDhash, imageType: 'image/webp', nearDuplicateCheck: 'available', unavailableReason: null, webp: info };
   } catch { return sync; }
 }

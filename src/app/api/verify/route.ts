@@ -451,12 +451,13 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     // project after a failed or inconclusive attempt is never
     // blocked. Checked before the cap and AI work, like the
     // already-verified 409 above, so it burns no attempt. The
-    // lookup is indexed (migration 0012): generated dHash band
-    // columns + SHA-256 column return only rows that could
-    // possibly match (see duplicateLookupFilter), paged 500 at
-    // a time with an early exit — the check no longer reads
-    // every awarded row as a user's history grows. Until 0012
-    // runs, the indexed query errors with a missing-object
+    // lookup is indexed (migrations 0012 + 0022): generated
+    // full/crop dHash band columns + SHA-256 column return
+    // only rows that could possibly match (see
+    // duplicateLookupFilter), paged 500 at a time with an
+    // early exit — the check no longer reads every awarded
+    // row as a user's history grows. Until 0012/0022 run, the
+    // indexed query errors with a missing-object
     // error and the check falls back to paging every awarded
     // row (the old newest-200 window let a photo older than
     // 200 awards earn points again), with a migration warning
@@ -474,6 +475,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
     const serverHash = await assessServerPhotoHashAsync(new Uint8Array(bytes));
     const resolvedHashes = resolvePhotoHashes({
       serverDhash: serverHash.dhash,
+      serverCropDhash: serverHash.cropDhash,
       clientDhash: formData.get('photoHash'),
       sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
     });
@@ -515,7 +517,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
           if (candidateError && isMissingObjectError(candidateError)) {
             warnMissingMigration(
               'user_actions.verify_photo_hash_bands',
-              `duplicate-photo check fell back to full scan (${candidateError.message}); run supabase/migrations/0012_duplicate_photo_bands.sql`,
+              `duplicate-photo check fell back to full scan (${candidateError.message}); run supabase/migrations/0012_duplicate_photo_bands.sql and supabase/migrations/0022_duplicate_photo_crop_bands.sql`,
             );
             break;
           }
@@ -533,7 +535,7 @@ async function handleVerify(userId: string, isAnonymous: boolean, formData: Form
         if (candidateRows.length < DUPLICATE_PAGE) break;
       }
     }
-    // Full-scan fallback, only until migration 0012 runs.
+    // Full-scan fallback, only until migrations 0012/0022 run.
     for (let from = 0; !indexedLookupDone && !duplicate; from += DUPLICATE_PAGE) {
       const { data: awardedRows, error: awardedError } = await serverDb
         .from('user_actions')

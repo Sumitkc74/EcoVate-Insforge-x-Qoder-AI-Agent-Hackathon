@@ -92,9 +92,9 @@ guess from the UI.
   jurisdiction-aware routing change and 1.000 after it — a
   consistency check against the same sourced guides, not
   independent or photo accuracy.
-  Groq has no completed 300 run (235/300 non-error, 236
-  recorded, 65 remain, exact 0.834 partial,
-  availability-confounded, still in progress 2026-12-31),
+  Groq has no completed 300 run (237/300 non-error, 238
+  recorded, 63 remain, exact 0.835 partial,
+  availability-confounded, still in progress 2027-01-01),
   so no provider comparison is quoted. The paper
   item-form prompt (`disposal-guidance-v2-item-form`,
   2026-12-30) measured paired-96 exact 0.906 (87/96) vs

@@ -153,7 +153,7 @@ for (const file of files) {
 const REQUIRED = {
   users: ['id', 'email', 'email_normalized', 'name', 'avatar', 'sustainability_score', 'leaderboard_opt_out', 'created_at'],
   scans: ['id', 'user_id', 'product_name', 'materials', 'carbon_footprint', 'recyclability_score', 'image_url', 'packaging_type', 'estimated_co2_saved', 'label_text', 'diy_ideas', 'corrected_weight_kg', 'corrected_material_breakdown', 'scan_error', 'image_hash', 'scan_source', 'material_condition', 'disposal_recommendation', 'packaging_size_band', 'created_at'],
-  user_actions: ['id', 'user_id', 'scan_id', 'action_type', 'impact_score', 'image_url', 'feedback', 'project_title', 'verify_match_confidence', 'verify_code_seen', 'verify_code_ok', 'packaging_type', 'estimated_co2_saved', 'verify_photo_hash', 'verify_photo_dhash', 'verify_photo_sha256', 'verify_photo_dhash_band1', 'verify_photo_dhash_band2', 'verify_photo_dhash_band3', 'verify_photo_dhash_band4', 'verify_photo_dhash_band5', 'verify_photo_dhash_band6', 'verify_outcome', 'verify_reason', 'created_at'],
+  user_actions: ['id', 'user_id', 'scan_id', 'action_type', 'impact_score', 'image_url', 'feedback', 'project_title', 'verify_match_confidence', 'verify_code_seen', 'verify_code_ok', 'packaging_type', 'estimated_co2_saved', 'verify_photo_hash', 'verify_photo_dhash', 'verify_photo_sha256', 'verify_photo_dhash_band1', 'verify_photo_dhash_band2', 'verify_photo_dhash_band3', 'verify_photo_dhash_band4', 'verify_photo_dhash_band5', 'verify_photo_dhash_band6', 'verify_photo_crop_dhash', 'verify_photo_crop_dhash_band1', 'verify_photo_crop_dhash_band2', 'verify_photo_crop_dhash_band3', 'verify_photo_crop_dhash_band4', 'verify_photo_crop_dhash_band5', 'verify_photo_crop_dhash_band6', 'verify_outcome', 'verify_reason', 'created_at'],
   usage_attempts: ['id', 'user_id', 'kind', 'scan_id', 'created_at'],
   alert_events: ['id', 'route', 'kind', 'created_at'],
   ai_metrics: ['id', 'route', 'outcome', 'provider', 'latency_ms', 'unavailable', 'created_at'],
@@ -181,6 +181,10 @@ for (const [table, cols] of Object.entries(REQUIRED)) {
     'user_actions_reject_duplicate_photo',
     'pg_advisory_xact_lock',
     'verify_photo_dhash_band6 = substr(candidate_dhash, 15, 2)',
+    // 0022 crop bands + cross-comparing trigger.
+    'verify_photo_crop_dhash_band6 = substr(candidate_crop_dhash, 15, 2)',
+    'verify_photo_crop_dhash_band1 = substr(candidate_dhash, 1, 3)',
+    'user_actions_photo_crop_band1_idx',
     // 0015 fail-closed: unexpected trigger errors reject the
     // award (retryable) instead of warning and allowing it.
     'duplicate-photo check unavailable, retry',

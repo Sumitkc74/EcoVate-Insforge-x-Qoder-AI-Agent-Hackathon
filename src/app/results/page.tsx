@@ -952,6 +952,14 @@ function ResultsContent() {
           )}
         </div>
 
+        {effectiveDisposal && (
+          <div className="bg-green-50 border border-green-200 rounded-2xl p-6 mb-6">
+            <h2 className="text-lg font-bold text-gray-900 mb-1">What to do: {disposalLabel(effectiveDisposal.disposal_recommendation)}</h2>
+            <p className="text-sm text-gray-700">{effectiveDisposal.disposal_note}</p>
+            <p className="text-xs text-gray-500 mt-2">Material and condition: {scanSourceLabel(scanData.scan_source) ?? 'AI observation'}. Weight, score, and savings below are estimates unless you corrected them.</p>
+          </div>
+        )}
+
         {/* Tabs */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
           <ResultsTabBar activeTab={activeTab} onSelect={updateActiveTab} />
