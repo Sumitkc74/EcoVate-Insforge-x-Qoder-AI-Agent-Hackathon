@@ -153,7 +153,7 @@ backfilled by inference. The Gemini disposal-prompt re-run
 (`eval/predictions-gemini-disposal-20261226.run.json`, deployed
 commit null — not verifiable at run time). No sidecar yet for
 the Groq 300: still in progress on 2026-12-31 (234 recorded /
-233 non-error, exact 0.833 partial); its sidecar is written
+235 non-error, exact 0.834 partial); its sidecar is written
 when it finishes, with deployed commit and prompt version
 recorded then. Benchmark cap is still raised to
 1000/day for those runs; restore the default 40/day only

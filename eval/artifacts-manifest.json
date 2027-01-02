@@ -4,9 +4,9 @@
   "regenerate": "node scripts/eval-manifest.mjs",
   "check": "node scripts/eval-manifest.mjs --check",
   "repository": {
-    "head_at_generation": "221ad03878bc58bd6222cd0f911939678954230e",
-    "results_last_commit": "221ad03878bc58bd6222cd0f911939678954230e",
-    "results_last_commit_subject": "Groq 231/300 record"
+    "head_at_generation": "6cedcbc448fde41e2120eddcbaf920c5c99a8399",
+    "results_last_commit": "6cedcbc448fde41e2120eddcbaf920c5c99a8399",
+    "results_last_commit_subject": "Record multi-project internet DIY recognition"
   },
   "results_doc": {
     "path": "eval/RESULTS.md",
@@ -87,19 +87,19 @@
     },
     {
       "run": "Groq 300 (partial, do not quote as final)",
-      "date": "2026-12-29",
+      "date": "2026-12-29–2027-01-01",
       "model": "qwen/qwen3.8-27b",
       "dataset": "trashnet",
       "sample_seed": 42,
-      "attempted_in_results": 234,
+      "attempted_in_results": 236,
       "fixtures": "eval/fixtures-trashnet.jsonl",
       "predictions": "eval/predictions-groq-300.jsonl",
       "fixtures_present": true,
       "fixtures_rows": 300,
       "fixtures_sha256": "424b96acc625c59e232c3ab4b8c57f478299e4b92864dffd7709f5b433dddc1c",
       "predictions_present": true,
-      "predictions_rows_local": 234,
-      "predictions_sha256": "270ff362d999f4c4540a4c8bebd0848bf50d06193b2b77f4bac80459549909a5",
+      "predictions_rows_local": 236,
+      "predictions_sha256": "ec892259b59a76375b83330280a4d33d0eb564c2ee73b99c179c99c486ccdc42",
       "predictions_rows_match_results": true,
       "deployed_commit": null
     },
@@ -154,8 +154,8 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 48896,
-      "sha256": "583a55fb23583b160105bcf3fb88beaa4b0e6ec757ac6ff2ba6632951bf944a4"
+      "bytes": 50493,
+      "sha256": "f50f264a5bfca27fc61340e2393a59f525506511b67f58e6393f4a23dabd3a69"
     },
     {
       "path": "eval/check-disposal-thresholds.mjs",
@@ -683,16 +683,16 @@
       "tracked_by_git": false,
       "gitignored": true,
       "present": true,
-      "bytes": 41360,
-      "sha256": "270ff362d999f4c4540a4c8bebd0848bf50d06193b2b77f4bac80459549909a5",
+      "bytes": 42265,
+      "sha256": "ec892259b59a76375b83330280a4d33d0eb564c2ee73b99c179c99c486ccdc42",
       "jsonl": {
-        "rows": 234,
+        "rows": 236,
         "unparseable_rows": 0,
-        "unique_ids": 234,
+        "unique_ids": 236,
         "duplicate_id_rows": 0,
         "provider_model_counts": {
           "groq/(none)": 1,
-          "groq/qwen/qwen3.8-27b": 233
+          "groq/qwen/qwen3.8-27b": 235
         },
         "error_rows": 1,
         "empty_materials_rows": 12
@@ -703,16 +703,16 @@
       "tracked_by_git": false,
       "gitignored": true,
       "present": true,
-      "bytes": 19848,
-      "sha256": "ff1c045621a748a82531d7094767d79078350900d7a66e4208011ace30c067bc",
+      "bytes": 22967,
+      "sha256": "45fad43d007d92a0f52d9da56e66c2c06412c4e32c693451e55f64460e6e220d",
       "jsonl": {
-        "rows": 28,
+        "rows": 32,
         "unparseable_rows": 0,
         "unique_ids": 0,
         "duplicate_id_rows": 0,
         "provider_model_counts": {
-          "groq/(none)": 14,
-          "groq/qwen/qwen3.8-27b": 14
+          "groq/(none)": 16,
+          "groq/qwen/qwen3.8-27b": 16
         },
         "error_rows": 0
       }
@@ -722,8 +722,8 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 1217,
-      "sha256": "787abe541141148611a248026f098dd5740729f7c83adff5fc38b2e692a74ef1"
+      "bytes": 1265,
+      "sha256": "e5584be431b0e0002967a24b38dc6f24178dc3574a251bacf69afac5efbc25ec"
     },
     {
       "path": "eval/predictions-groq.jsonl",
@@ -796,8 +796,8 @@
       "tracked_by_git": true,
       "gitignored": false,
       "present": true,
-      "bytes": 11611,
-      "sha256": "51f23674fa089d1ef23530edcd3dc5a540e07f0d6f51e39e7b301d0d80cc480d"
+      "bytes": 11624,
+      "sha256": "414b29d2558a7fb038b958c173bf3f76484d429c8dbd44a5f4e029c6c00efa70"
     }
   ],
   "warnings": []

@@ -5,6 +5,21 @@ Dates are when the change landed on `main`.
 
 ## Unreleased
 
+- Groq benchmark leg (local, unpushed): 233 → 235/300
+  non-error (236 recorded incl. 1 error row, 65 remain),
+  capped at 30 calls, paced 10s, stopped by repeated
+  HTTP 503 after 4 calls; benchmark cap 2/1000 at last
+  success (new daily window), not the blocker. Exact
+  0.834 partial [non-error recorded rows matching label]
+  (196/235), valid-only 0.875 [usable concrete
+  predictions correct] (196/224), macro F1 0.853
+  [per-class precision/recall balance]. Attempt log
+  32 attempts: 16 success, 16 provider_error, head_hash
+  `6db1fd09...` in the run manifest; 20/32 attributed
+  (latest deployed `6cedcbc`, prompt
+  `disposal-guidance-v2-item-form`). Partial and
+  availability-confounded — not final Groq accuracy.
+
 - Multi-project internet DIY recognition proxy (local,
   unpushed): 18 real internet project depictions across
   plastic bottle, steel can, glass jar, and cardboard were
